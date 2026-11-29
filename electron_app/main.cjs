@@ -695,7 +695,7 @@ function stopActiveWindowDrag(savePos = true) {
                 currentSettings = s;
             } catch (e) { }
         }
-        try { win.webContents.send('overlay:force-end-drag'); } catch (e) {}
+        try { win.webContents.send('overlay:force-end-drag'); } catch (e) { }
     }
 }
 
@@ -734,7 +734,7 @@ function stopWidgetMainDrag() {
     if (interval) clearInterval(interval);
     if (win && !win.isDestroyed()) {
         dragLockedWinIds.delete(win.id);
-        try { win.webContents.send('overlay:force-end-drag'); } catch (e) {}
+        try { win.webContents.send('overlay:force-end-drag'); } catch (e) { }
     }
 }
 
@@ -769,7 +769,7 @@ ipcMain.on('overlay:widget-drag-start', (event, payload) => {
         const nextY = Math.max(0, Math.min(Math.max(0, bounds.height - 40), Math.round(startY + (cur.y - startCursor.y))));
         try {
             win.webContents.send('overlay:widget-drag-pos', { id: payload.id, x: nextX, y: nextY });
-        } catch (e) {}
+        } catch (e) { }
     }, 16);
     activeWidgetDrag = { win, id: payload.id, interval };
 });

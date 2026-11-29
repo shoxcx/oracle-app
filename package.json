@@ -42,7 +42,6 @@
       "oneClick": true
     },
     "asarUnpack": [
-      "**/*.py",
       "**/*.ps1"
     ]
   },
