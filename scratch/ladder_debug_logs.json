@@ -1,0 +1,130 @@
+{
+  "logs": [
+    "Finding table...",
+    "Table found!",
+    "Finding rows...",
+    "Rows found: 10",
+    "Row 0: cell count=7",
+    "Row 0: nameLink found, href=https://op.gg/fr/lol/summoners/euw/Sheiden-1234",
+    "Row 0: statsText=290V199D59%",
+    "Row 1: cell count=7",
+    "Row 1: nameLink found, href=https://op.gg/fr/lol/summoners/euw/J1HUIV-000",
+    "Row 1: statsText=631V502D56%",
+    "Row 2: cell count=7",
+    "Row 2: nameLink found, href=https://op.gg/fr/lol/summoners/euw/Phanta-107",
+    "Row 2: statsText=351V222D61%",
+    "Row 3: cell count=7",
+    "Row 3: nameLink found, href=https://op.gg/fr/lol/summoners/euw/Agurin-DND",
+    "Row 3: statsText=972V798D55%",
+    "Row 4: cell count=7",
+    "Row 4: nameLink found, href=https://op.gg/fr/lol/summoners/euw/Inmaculado-Guess",
+    "Row 4: statsText=515V420D55%",
+    "Row 5: cell count=7",
+    "Row 5: nameLink found, href=https://op.gg/fr/lol/summoners/euw/NattyNatt-2005",
+    "Row 5: statsText=515V387D57%",
+    "Row 6: cell count=7",
+    "Row 6: nameLink found, href=https://op.gg/fr/lol/summoners/euw/113-Kurii",
+    "Row 6: statsText=389V257D60%",
+    "Row 7: cell count=7",
+    "Row 7: nameLink found, href=https://op.gg/fr/lol/summoners/euw/Nano-AFW",
+    "Row 7: statsText=249V194D56%",
+    "Row 8: cell count=7",
+    "Row 8: nameLink found, href=https://op.gg/fr/lol/summoners/euw/bro-han",
+    "Row 8: statsText=616V514D55%",
+    "Row 9: cell count=7",
+    "Row 9: nameLink found, href=https://op.gg/fr/lol/summoners/euw/TWTV%20DETDERT-12MAJ",
+    "Row 9: statsText=518V451D53%"
+  ],
+  "data": [
+    {
+      "summonerName": "Sheiden\n#1234",
+      "summonerId": "Sheiden\n#1234",
+      "leaguePoints": 3028,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 6251,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "J1HUIV\n#000",
+      "summonerId": "J1HUIV\n#000",
+      "leaguePoints": 2811,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 29,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "Phanta\n#107",
+      "summonerId": "Phanta\n#107",
+      "leaguePoints": 2745,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 29,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "P\nAgurin\n#DND",
+      "summonerId": "P\nAgurin\n#DND",
+      "leaguePoints": 2699,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 4353,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "P\nInmaculado\n#Guess",
+      "summonerId": "P\nInmaculado\n#Guess",
+      "leaguePoints": 2677,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 4561,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "NattyNatt\n#2005",
+      "summonerId": "NattyNatt\n#2005",
+      "leaguePoints": 2641,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 3592,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "P\n113\n#Kurii",
+      "summonerId": "P\n113\n#Kurii",
+      "leaguePoints": 2577,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 22,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "Nano\n#AFW",
+      "summonerId": "Nano\n#AFW",
+      "leaguePoints": 2551,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 23,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "bro\n#han",
+      "summonerId": "bro\n#han",
+      "leaguePoints": 2532,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 6894,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "TWTV DETDERT\n#12MAJ",
+      "summonerId": "TWTV DETDERT\n#12MAJ",
+      "leaguePoints": 2516,
+      "wins": 0,
+      "losses": 0,
+      "iconId": 6804,
+      "region": "EUW"
+    }
+  ]
+}

@@ -144,7 +144,72 @@ class LCUConnector {
     async getRankedStats(puuid) { return this._request('GET', `/lol-ranked/v1/ranked-stats/${puuid}`); }
     async getChallengerLeague(queue = 'RANKED_SOLO_5x5') { return this._request('GET', `/lol-ranked/v1/challenger-league/${queue}`); }
     async acceptMatch() { return this._request('POST', '/lol-matchmaking/v1/ready-check/accept'); }
-    async getMatchHistory(puuid, beg = 0, end = 20) { return this._request('GET', `/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=${beg}&endIndex=${end}`); }
+    async getMatchHistory(puuid, beg = 0, end = 60) {
+        const direct = await this._request('GET', `/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=${beg}&endIndex=${end}`);
+        if (direct?.games?.games?.length) return direct;
+        // Fallback: some LCU builds cap a single request at 20 matches
+        if ((end - beg) > 20) {
+            const pages = [];
+            for (let b = beg; b < end; b += 20) {
+                const chunk = await this._request('GET', `/lol-match-history/v1/products/lol/${puuid}/matches?begIndex=${b}&endIndex=${b + 20}`);
+                const list = chunk?.games?.games || [];
+                pages.push(...list);
+                if (list.length < 15) break;
+            }
+            if (pages.length) return { games: { games: pages } };
+        }
+        return direct;
+    }
+    async getTftMatchHistory(puuid, beg = 0, end = 30) {
+        try {
+            const res = await this._request('GET', `/lol-match-history/v1/products/tft/${puuid}/matches?begIndex=${beg}&endIndex=${end}`);
+            const rawGames = Array.isArray(res?.games) ? res.games : (Array.isArray(res) ? res : []);
+            return rawGames.map(g => {
+                const info = g?.json || g?.info || g;
+                const me = (info?.participants || []).find(p => p.puuid === puuid) || (info?.participants || [])[0] || {};
+                const placement = me.placement || 4;
+                const queueId = info.queue_id || info.queueId || 1090;
+                const duration = Math.round(info.game_length || info.gameDuration || 1800);
+                return {
+                    gameId: info.game_id || g.metadata?.match_id || `tft_${info.game_datetime || Date.now()}`,
+                    gameCreation: info.game_datetime || info.gameCreation || Date.now(),
+                    gameDuration: duration,
+                    queueId,
+                    gameMode: 'TFT',
+                    gameType: 'TFT',
+                    isTft: true,
+                    tftPlacement: placement,
+                    tftLevel: me.level || 0,
+                    tftDamage: me.total_damage_to_players || 0,
+                    tftUnits: me.units || [],
+                    tftTraits: me.traits || [],
+                    participantIdentities: [{ participantId: 1, player: { puuid, gameName: me.riotIdGameName || 'TFT Player', tagLine: me.riotIdTagline || '' } }],
+                    participants: [{
+                        participantId: 1,
+                        championId: 0,
+                        championName: 'TFT',
+                        teamId: 100,
+                        spell1Id: 0,
+                        spell2Id: 0,
+                        stats: {
+                            win: placement <= 4,
+                            kills: me.players_eliminated || 0,
+                            deaths: placement,
+                            assists: me.level || 0,
+                            totalMinionsKilled: 0,
+                            neutralMinionsKilled: 0,
+                            totalDamageDealtToChampions: me.total_damage_to_players || 0,
+                            visionScore: 0,
+                            goldEarned: me.gold_left || 0,
+                            item0: 0, item1: 0, item2: 0, item3: 0, item4: 0, item5: 0, item6: 0
+                        }
+                    }]
+                };
+            });
+        } catch (e) {
+            return [];
+        }
+    }
     async getChampionMastery(puuid) { return this._request('GET', `/lol-collections/v1/inventories/${puuid}/champion-mastery`); }
     async getGame(gameId) { return this._request('GET', `/lol-match-history/v1/games/${gameId}`); }
     async getTimeline(gameId) { return this._request('GET', `/lol-match-history/v1/games/${gameId}/timeline`); }

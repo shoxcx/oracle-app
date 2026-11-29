@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import TutorialView from './TutorialView';
 import TrainingView from './TrainingView';
+import { VoiceOverlay } from './components/VoiceOverlay';
 
 const CHAMP_ID_TO_NAME = {
   1: "Annie", 2: "Olaf", 3: "Galio", 4: "TwistedFate", 5: "XinZhao", 6: "Urgot", 7: "LeBlanc", 8: "Vladimir", 9: "Fiddlesticks", 10: "Kayle",
@@ -102,17 +103,420 @@ import {
   User,
   LogOut,
   UserPlus,
-  Map,
+  Map as MapIcon,
   Route,
   Palette,
   CreditCard,
   ArrowLeftRight,
   Download,
   Ban,
-  FileText
+  FileText,
+  Copy,
+  RotateCcw,
+  Crown,
+  Award,
+  Info,
+  BarChart3,
+  TrendingUp,
+  TrendingDown,
+  Snowflake,
+  Mic,
+  Volume2
 } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+
+const ROLE_ICON_URLS = {
+  TOP: 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-champ-select/global/default/svg/position-top.svg',
+  JUNGLE: 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-champ-select/global/default/svg/position-jungle.svg',
+  MID: 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-champ-select/global/default/svg/position-middle.svg',
+  ADC: 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-champ-select/global/default/svg/position-bottom.svg',
+  SUPPORT: 'https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-champ-select/global/default/svg/position-utility.svg'
+};
+
+function normalizeRoleKey(r) {
+  const up = String(r || '').toUpperCase().trim();
+  if (up === 'TOP') return 'TOP';
+  if (up === 'JUNGLE' || up === 'JGL') return 'JUNGLE';
+  if (up === 'MID' || up === 'MIDDLE') return 'MID';
+  if (up === 'ADC' || up === 'BOT' || up === 'BOTTOM' || up === 'DUO_CARRY') return 'ADC';
+  if (up === 'SUPPORT' || up === 'SUP' || up === 'UTILITY' || up === 'SUPPORTER' || up === 'DUO_SUPPORT') return 'SUPPORT';
+  return '';
+}
+
+function getRoleLabel(r) {
+  const k = normalizeRoleKey(r);
+  return ({ TOP: 'Top', JUNGLE: 'Jungle', MID: 'Mid', ADC: 'ADC', SUPPORT: 'Support' })[k] || String(r || '');
+}
+
+const SUMMONER_ID_TO_NAME = {
+  1: 'SummonerBoost',
+  3: 'SummonerExhaust',
+  4: 'SummonerFlash',
+  6: 'SummonerHaste',
+  7: 'SummonerHeal',
+  11: 'SummonerSmite',
+  12: 'SummonerTeleport',
+  13: 'SummonerMana',
+  14: 'SummonerDot',
+  21: 'SummonerBarrier',
+  30: 'SummonerPoroRecall',
+  31: 'SummonerPoroThrow',
+  32: 'SummonerSnowball',
+  2201: 'SummonerCherryHold',
+  2202: 'SummonerCherryFlash'
+};
+
+const ROLE_SLOT_SLUGS = ['top', 'jungle', 'mid', 'adc', 'support'];
+
+function inferPlayerRoleSlot(pl, champSlugHint = '') {
+  if (!pl) return -1;
+  // Detect Smite first because Blind/Bots/Practice often force 'TOP' position on junglers
+  const sp1 = String(pl.spell1Id || pl.summonerSpells?.summonerSpellOne?.rawDisplayName || pl.summonerSpells?.summonerSpellOne?.displayName || '').toLowerCase();
+  const sp2 = String(pl.spell2Id || pl.summonerSpells?.summonerSpellTwo?.rawDisplayName || pl.summonerSpells?.summonerSpellTwo?.displayName || '').toLowerCase();
+  const hasSmite = pl.spell1Id === 11 || pl.spell2Id === 11
+    || sp1.includes('smite') || sp2.includes('smite')
+    || sp1.includes('châtiment') || sp2.includes('châtiment') || sp1.includes('chatiment') || sp2.includes('chatiment');
+  if (hasSmite) return 1;
+
+  const explicitPos = String(pl.selectedPosition || pl.assignedPosition || pl.position || '').toUpperCase().trim();
+  const posMap = { TOP: 0, JUNGLE: 1, JGL: 1, MIDDLE: 2, MID: 2, BOTTOM: 3, BOT: 3, ADC: 3, UTILITY: 4, SUPPORT: 4, SUP: 4 };
+  if (posMap[explicitPos] !== undefined) return posMap[explicitPos];
+
+  const cSlug = String(champSlugHint || pl.championName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const supSet = new Set(['milio', 'lulu', 'nami', 'thresh', 'nautilus', 'leona', 'braum', 'morgana', 'soraka', 'yuumi', 'senna', 'rakan', 'janna', 'karma', 'sona', 'bard', 'pyke', 'blitzcrank', 'rell', 'alistar', 'taric', 'renata', 'zyra', 'seraphine', 'lux', 'xerath', 'velkoz', 'zilean']);
+  const adcSet = new Set(['jinx', 'caitlyn', 'ashe', 'ezreal', 'kaisa', 'missfortune', 'jhin', 'vayne', 'tristana', 'lucian', 'sivir', 'xayah', 'aphelios', 'zeri', 'samira', 'nilah', 'smolder', 'varus', 'kogmaw', 'draven', 'kalista', 'twitch', 'corki']);
+  const jglSet = new Set(['evelynn', 'leesin', 'viego', 'kayn', 'khazix', 'rengar', 'ekko', 'elise', 'nidalee', 'graves', 'kindred', 'hecarim', 'jarvaniv', 'nocturne', 'reksai', 'shaco', 'vi', 'lillia', 'briar', 'belveth', 'karthus', 'amumu', 'sejuani', 'zac', 'rammus', 'ivern', 'udyr', 'xinzao', 'xinzhao', 'masteryi', 'warwick', 'fiddlesticks', 'nunu', 'skarner', 'diana', 'brand', 'taliyah', 'zyra']);
+  const topSet = new Set(['aatrox', 'darius', 'garen', 'sett', 'mordekaiser', 'fiora', 'jax', 'camille', 'irelia', 'riven', 'renekton', 'ornn', 'malphite', 'shen', 'sion', 'nasus', 'volibear', 'chogath', 'illaoi', 'kled', 'ksante', 'ambessa', 'urgot', 'yorick', 'tryndamere', 'olaf', 'trundle', 'gnar', 'gwen', 'gangplank', 'teemo', 'quinn', 'singed', 'poppy', 'drmundo', 'tahmkench', 'maokai', 'kayle', 'kennen', 'jayce', 'pantheon', 'wukong']);
+  if (supSet.has(cSlug)) return 4;
+  if (adcSet.has(cSlug)) return 3;
+  if (topSet.has(cSlug)) return 0;
+  if (jglSet.has(cSlug)) return 1;
+  return 2;
+}
+
+function sortTeamIntoRoleSlots(rawTeam, getSlugFn) {
+  const list = Array.isArray(rawTeam) ? rawTeam.filter(Boolean) : [];
+  const buckets = [null, null, null, null, null];
+  const overflow = [];
+  const hasExplicitPos = (pl) => {
+    const p = String(pl.selectedPosition || pl.assignedPosition || pl.position || '').toUpperCase().trim();
+    return Boolean(p && p !== 'NONE' && p !== 'INVALID' && p !== 'FILL');
+  };
+  const hasSmiteSpell = (pl) => {
+    const sp1 = String(pl.spell1Id || pl.summonerSpells?.summonerSpellOne?.rawDisplayName || pl.summonerSpells?.summonerSpellOne?.displayName || '').toLowerCase();
+    const sp2 = String(pl.spell2Id || pl.summonerSpells?.summonerSpellTwo?.rawDisplayName || pl.summonerSpells?.summonerSpellTwo?.displayName || '').toLowerCase();
+    return pl.spell1Id === 11 || pl.spell2Id === 11
+      || sp1.includes('smite') || sp2.includes('smite')
+      || sp1.includes('châtiment') || sp2.includes('châtiment') || sp1.includes('chatiment') || sp2.includes('chatiment');
+  };
+
+  // Priority pass: Smite holders -> explicit role -> champion role inference (never shift Jungle to Top when fewer than 5 players)
+  const ordered = [
+    ...list.filter(hasSmiteSpell),
+    ...list.filter(p => !hasSmiteSpell(p) && hasExplicitPos(p)),
+    ...list.filter(p => !hasSmiteSpell(p) && !hasExplicitPos(p))
+  ];
+
+  ordered.forEach(pl => {
+    const slug = getSlugFn ? getSlugFn(pl) : '';
+    const slot = inferPlayerRoleSlot(pl, slug);
+    const tagged = { ...pl, _inferredSlot: slot };
+    if (slot >= 0 && slot < 5 && !buckets[slot]) buckets[slot] = tagged;
+    else overflow.push(tagged);
+  });
+
+  overflow.forEach(pl => {
+    const emptyIdx = buckets.findIndex(x => x === null);
+    if (emptyIdx !== -1) buckets[emptyIdx] = { ...pl, _inferredSlot: emptyIdx };
+    else buckets.push(pl);
+  });
+
+  return buckets;
+}
+
+function RoleIconImg({ role, size = 14, className = '' }) {
+  const k = normalizeRoleKey(role);
+  const url = ROLE_ICON_URLS[k];
+  if (!url) return <Swords size={size} className={className} />;
+  return <img src={url} alt={k} style={{ width: size, height: size }} className={cn('object-contain shrink-0 brightness-125', className)} />;
+}
+
+function getRankCrestSvgUrl(tier) {
+  const t = String(tier || 'unranked').toLowerCase().trim();
+  const valid = ['iron', 'bronze', 'silver', 'gold', 'platinum', 'emerald', 'diamond', 'master', 'grandmaster', 'challenger'];
+  const cleanT = valid.includes(t) ? t : 'silver';
+  return `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/${cleanT}.svg`;
+}
+
+function RegionFlagBadge({ region, size = 16 }) {
+  const r = String(region || 'EUW').toUpperCase();
+  if (r === 'WORLD') return <Globe size={size} className="text-accent-primary shrink-0" />;
+  const svgs = {
+    KR: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#f8fafc" />
+        <path d="M12 6a6 6 0 0 1 6 6c0 1.66-1.34 3-3 3s-3-1.34-3-3a3 3 0 0 0-6 0 6 6 0 0 1 6-6z" fill="#dc2626" />
+        <path d="M12 18a6 6 0 0 1-6-6c0 1.66 1.34 3 3 3s3-1.34 3 3a3 3 0 0 0 6 0 6 6 0 0 1-6 6z" fill="#2563eb" />
+      </svg>
+    ),
+    EUW: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#1d4ed8" />
+        <circle cx="12" cy="12" r="6" fill="none" stroke="#facc15" strokeWidth="2" strokeDasharray="1.8 2.2" />
+      </svg>
+    ),
+    EUNE: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#1e40af" />
+        <circle cx="12" cy="12" r="5.5" fill="none" stroke="#fde047" strokeWidth="2" strokeDasharray="2 2" />
+        <circle cx="12" cy="12" r="2" fill="#38bdf8" />
+      </svg>
+    ),
+    NA: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#ef4444" />
+        <rect y="5" width="24" height="3" fill="#fff" />
+        <rect y="11" width="24" height="3" fill="#fff" />
+        <rect y="17" width="24" height="3" fill="#fff" />
+        <rect width="12" height="12" fill="#1e3a8a" />
+      </svg>
+    ),
+    BR: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#16a34a" />
+        <polygon points="12,4 21,12 12,20 3,12" fill="#facc15" />
+        <circle cx="12" cy="12" r="3.6" fill="#1d4ed8" />
+      </svg>
+    ),
+    TR: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#dc2626" />
+        <circle cx="11" cy="12" r="4.8" fill="#fff" />
+        <circle cx="12.6" cy="12" r="3.8" fill="#dc2626" />
+        <polygon points="16.5,10.2 17.1,11.6 18.6,11.6 17.4,12.5 17.9,14 16.5,13.1 15.1,14 15.6,12.5 14.4,11.6 15.9,11.6" fill="#fff" />
+      </svg>
+    ),
+    JP: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#f8fafc" />
+        <circle cx="12" cy="12" r="5" fill="#dc2626" />
+      </svg>
+    ),
+    TW: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#dc2626" />
+        <rect width="12" height="12" fill="#1e3a8a" />
+        <circle cx="6.5" cy="6.5" r="3" fill="#fff" />
+      </svg>
+    ),
+    LAN: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="8" height="24" fill="#16a34a" />
+        <rect x="8" width="8" height="24" fill="#fff" />
+        <rect x="16" width="8" height="24" fill="#dc2626" />
+      </svg>
+    ),
+    LAS: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="8" fill="#38bdf8" />
+        <rect y="8" width="24" height="8" fill="#fff" />
+        <rect y="16" width="24" height="8" fill="#38bdf8" />
+        <circle cx="12" cy="12" r="2.5" fill="#eab308" />
+      </svg>
+    ),
+    OCE: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="24" rx="12" fill="#1e3a8a" />
+        <circle cx="16.5" cy="9" r="1.4" fill="#fff" />
+        <circle cx="18" cy="15" r="1.4" fill="#fff" />
+        <circle cx="13" cy="16.5" r="1.4" fill="#fff" />
+        <rect width="11" height="11" fill="#dc2626" />
+      </svg>
+    ),
+    RU: (
+      <svg viewBox="0 0 24 24" className="w-full h-full">
+        <rect width="24" height="8" fill="#f8fafc" />
+        <rect y="8" width="24" height="8" fill="#2563eb" />
+        <rect y="16" width="24" height="8" fill="#dc2626" />
+      </svg>
+    )
+  };
+  const node = svgs[r];
+  if (!node) return <Globe size={size} className="text-gray-400 shrink-0" />;
+  return (
+    <span style={{ width: size, height: size }} className="inline-flex rounded-full overflow-hidden shrink-0 border border-white/20 shadow-sm">
+      {node}
+    </span>
+  );
+}
+
+function formatDisplayPatch(p) {
+  const s = String(p || '26.23');
+  const parts = s.split('.');
+  const maj = parseInt(parts[0], 10);
+  if (!isNaN(maj) && maj >= 15 && maj < 25) return `${maj + 10}.${parts[1] || '1'}`;
+  return parts.length >= 2 ? `${parts[0]}.${parts[1]}` : s;
+}
+
+const RUNE_SHARD_META = {
+  '5008': {
+    name: '+9 Force Adaptative',
+    desc: 'Octroie +5,4 Dégâts d\'attaque ou +9 Puissance (adaptatif selon vos statistiques bonus).',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodsadaptiveforceicon.png'
+  },
+  '5005': {
+    name: "+10% Vitesse d'attaque",
+    desc: "Octroie +10% de Vitesse d'attaque bonus dès le niveau 1 (utile pour le clear jungle et les échanges).",
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodsattackspeedicon.png'
+  },
+  '5007': {
+    name: '+8 Accélération de compétence',
+    desc: 'Réduit les délais de récupération de vos compétences de base et ultime.',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodscdrscalingicon.png'
+  },
+  '5010': {
+    name: '+2% Vitesse de déplacement',
+    desc: 'Augmente votre vitesse de déplacement de 2% pour les rotations et ganks.',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodsmovementspeedicon.png'
+  },
+  '5011': {
+    name: '+65 PV fixes',
+    desc: 'Ajoute 65 Points de Vie bonus dès le niveau 1 pour survivre aux premiers niveaux.',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodshealthplusicon.png'
+  },
+  '5001': {
+    name: '+10–180 PV (selon niveau)',
+    desc: 'Octroie entre 10 et 180 PV supplémentaires selon votre niveau actuel.',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodshealthscalingicon.png'
+  },
+  '5013': {
+    name: '+10% Ténacité & Résistance aux slows',
+    desc: 'Réduit la durée des contrôles de foule et ralentissements de 10%.',
+    icon: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/perk-images/statmods/statmodstenacityicon.png'
+  }
+};
+
+function useClampedTooltipPos(open, triggerRef, tipRef, preferBelow = false, estWidth = 300, estHeight = 160) {
+  const [pos, setPos] = useState({ left: 12, top: 12, ready: false });
+
+  useLayoutEffect(() => {
+    if (!open || !triggerRef.current) {
+      setPos(p => (p.ready ? { ...p, ready: false } : p));
+      return;
+    }
+
+    const compute = () => {
+      if (!triggerRef.current) return;
+      const tr = triggerRef.current.getBoundingClientRect();
+      const tipRect = tipRef.current ? tipRef.current.getBoundingClientRect() : null;
+      const w = tipRect && tipRect.width > 0 ? tipRect.width : estWidth;
+      const h = tipRect && tipRect.height > 0 ? tipRect.height : estHeight;
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const margin = 12;
+      const gap = 10;
+
+      let left = tr.left + tr.width / 2 - w / 2;
+      left = Math.max(margin, Math.min(vw - w - margin, left));
+
+      const spaceAbove = tr.top - margin - gap;
+      const spaceBelow = vh - tr.bottom - margin - gap;
+      const placeBelow = preferBelow
+        ? (spaceBelow >= h || spaceBelow >= spaceAbove)
+        : (spaceAbove < h && spaceBelow > spaceAbove);
+
+      let top = placeBelow ? tr.bottom + gap : tr.top - h - gap;
+      top = Math.max(margin, Math.min(vh - h - margin, top));
+
+      setPos({ left: Math.round(left), top: Math.round(top), ready: true });
+    };
+
+    compute();
+    const raf = requestAnimationFrame(compute);
+    return () => cancelAnimationFrame(raf);
+  }, [open, preferBelow, estWidth, estHeight, triggerRef, tipRef]);
+
+  return pos;
+}
+
+function OracleTooltip({ title, subtitle, badges = [], description, statsRows = [], footer, children, widthClass = 'w-72', triggerClassName = 'inline-flex', preferBelow = false }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const tipRef = useRef(null);
+  const pos = useClampedTooltipPos(open, triggerRef, tipRef, preferBelow, 290, 150);
+
+  const handleEnter = () => {
+    if (!title && !description) return;
+    setOpen(true);
+  };
+
+  return (
+    <>
+      <div
+        ref={triggerRef}
+        onMouseEnter={handleEnter}
+        onMouseLeave={() => setOpen(false)}
+        className={triggerClassName}
+      >
+        {children}
+      </div>
+      {open && (title || description) && createPortal(
+        <div
+          ref={tipRef}
+          style={{
+            position: 'fixed',
+            left: pos.left,
+            top: pos.top,
+            visibility: pos.ready ? 'visible' : 'hidden',
+            zIndex: 999999
+          }}
+          className={cn(
+            'pointer-events-none rounded-2xl border border-white/15 bg-[#0e1017]/[0.97] backdrop-blur-2xl p-3.5 shadow-[0_16px_40px_rgba(0,0,0,0.75)] text-left max-w-[calc(100vw-24px)]',
+            widthClass
+          )}
+        >
+          <div className="flex items-start justify-between gap-2 mb-1.5">
+            <div>
+              {title && <div className="text-xs font-black text-white leading-snug">{title}</div>}
+              {subtitle && <div className="text-[10px] font-bold text-accent-primary mt-0.5">{subtitle}</div>}
+            </div>
+            {badges.length > 0 && (
+              <div className="flex flex-wrap gap-1 justify-end shrink-0">
+                {badges.map((b, i) => (
+                  <span key={i} className="px-1.5 py-0.5 rounded-md bg-white/10 border border-white/10 text-[9px] font-black text-amber-300 font-mono">
+                    {b}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+          {statsRows.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 my-2">
+              {statsRows.map((sr, i) => (
+                <span key={i} className="px-2 py-0.5 rounded-md bg-accent-primary/10 border border-accent-primary/25 text-[10px] font-bold text-cyan-300">
+                  {sr}
+                </span>
+              ))}
+            </div>
+          )}
+          {description && (
+            <div className="text-[11px] leading-relaxed text-gray-300 whitespace-pre-line">
+              {description}
+            </div>
+          )}
+          {footer && (
+            <div className="mt-2 pt-1.5 border-t border-white/10 text-[10px] font-bold text-gray-400">
+              {footer}
+            </div>
+          )}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
 
 const HeaderTimer = ({ gameTime }) => {
   const [time, setTime] = useState(gameTime || 0);
@@ -244,10 +648,10 @@ const translations = {
     chooseLang: "Select Language", startupDesc: "Auto-launch behavior",
     auto_accept: "Auto Accept", auto_accept_desc: "Automatically accept matches when they are found.",
     auto_import: "Auto Import Runes", auto_import_desc: "Automatically import the best runes for your champion.",
-    flash_position: "Flash Position", flash_left: "Left (D)", flash_right: "Right (F)",
+    flash_position: "Flash Position", flash_left: "Left", flash_right: "Right",
     reset_layout: "Reset to Default",
     loading_screen: "Loading Screen Overlay", loading_desc: "Show player stats while loading",
-    winrate_toggle: "Win% Overlay (CTRL+X)", winrate_desc: "Estimated win percentage",
+    winrate_toggle: "Win% Overlay", winrate_desc: "Estimated win percentage",
     jungle_pathing: "Jungle Pathing", jungle_pathing_desc: "Best clear routes and timers",
     ward_timer: "Ward Reminder", ward_timer_desc: "Alert when to swap/place wards",
     metaTierList: "Meta Tier List", proReplays: "Pro Replays", waitingMatch: "Waiting for Match",
@@ -391,6 +795,22 @@ const translations = {
     beh_activity: "Team Activity", beh_activity_sub: "Kill Participation",
     beh_survival: "Survival", beh_survival_sub: "Death Avoidance",
     beh_aggression: "Aggression", beh_aggression_sub: "Impact / Min",
+    beh_val_Resilient: "Resilient", beh_val_Prone: "Tilt Prone", beh_val_Untested: "Untested", beh_val_Unknown: "Unknown",
+    beh_val_Immortal: "Immortal", beh_val_Safe: "Safe", beh_val_Balanced: "Balanced", beh_val_Risky: "Risky", beh_val_Feeder: "Vulnerable",
+    beh_val_Hyper: "Hyper Aggro", beh_val_High: "Aggressive", beh_val_Medium: "Medium", beh_val_Passive: "Passive",
+    tag_main_role: "Main", tag_otp: "OTP", tag_main_champ: "Main",
+    tag_win_streak: "Win Streak", tag_loss_streak: "Loss Streak",
+    tag_kda_high: "High KDA", tag_kp_high: "Teamfighter", tag_vision_pro: "Eagle Eye",
+    tag_farm_elite: "Farm Machine", tag_aggressive: "Bloodthirsty", tag_safe: "Unkillable",
+    tag_versatile: "Versatile Pool", tag_specialist: "Specialist", tag_veteran: "Veteran",
+    tag_hot_form: "Hot Form",
+    tag_copy_id: "Copy LoL ID", tag_copied_id: "Copied!",
+    global_winrate_lbl: "Global Winrate", recent_short: "recent", matches_count: "Matches",
+    most_played_lbl: "Most Played", loading_history_lbl: "Loading history...",
+    no_recent_champ_stats: "No recent champion stats",
+    queue_ranked5c5: "Ranked 5v5", queue_aram_arena: "ARAM / Arena", queue_others: "Others",
+    playstyle_curves_title: "Playstyle Evolution (Linear Charts)", playstyle_curves_sub: "Game-by-game progression across your key styles",
+    all_curves: "All Styles", impact_objectives: "Impact & Objectives",
     // Lens
     playstyle_berserker: "Berserker", playstyle_kda_player: "KDA Player", playstyle_supportive: "Supportive Soul",
     playstyle_resource_hoard: "Resource Hoarder", playstyle_obj_melter: "Objective Melter", playstyle_map_architect: "Map Architect",
@@ -583,12 +1003,12 @@ const translations = {
     chooseLang: "Sélectionner la langue", startupDesc: "Comportement au démarrage",
     auto_accept: "Acceptation Auto", auto_accept_desc: "Accepter automatiquement les parties dès qu'elles sont trouvées.",
     auto_import: "Import Auto Runes", auto_import_desc: "Importer automatiquement les meilleures runes pour votre champion.",
-    flash_position: "Position du Flash", flash_left: "Gauche (D)", flash_right: "Droite (F)",
+    flash_position: "Position du Flash", flash_left: "Gauche", flash_right: "Droite",
     overlay_settings: "Paramètres d'Overlay", ingame_modules: "Modules en jeu",
     edit_layout: "Modifier la Disposition", save_layout: "Sauvegarder & Quitter",
     reset_layout: "Réinitialiser",
     loading_screen: "Overlay Chargement", loading_desc: "Stats des joueurs pendant le chargement",
-    winrate_toggle: "Prédiction de Victoire (CTRL+X ou ALT+X)", winrate_desc: "Pourcentage de chance de victoire en temps réel",
+    winrate_toggle: "Prédiction de Victoire", winrate_desc: "Pourcentage de chance de victoire en temps réel",
     jungle_pathing: "Chemin Jungle", jungle_pathing_desc: "Meilleures routes et timers",
     ward_timer: "Rappel de Balise", ward_timer_desc: "Alerte quand changer/poser une balise",
     metaTierList: "Meta Tier List", proReplays: "Replays Pro", waitingMatch: "En attente du match",
@@ -742,11 +1162,27 @@ const translations = {
     tip_default_title: "Optimisation Or", tip_default_desc: "Concentrez-vous sur le farm.",
     // Behavioral
     beh_consistency: "Constance", beh_consistency_sub: "Stabilité Performance",
-    beh_tilt: "Résit. Tilt", beh_tilt_sub: "Winrate après défaite",
+    beh_tilt: "Résist. Tilt", beh_tilt_sub: "Winrate après défaite",
     beh_farming: "Farming", beh_farming_sub: "CS Par Minute",
     beh_activity: "Activité Équipe", beh_activity_sub: "Participation Kills",
     beh_survival: "Survie", beh_survival_sub: "Évitement Morts",
-    beh_aggression: "Aggression", beh_aggression_sub: "Impact / Min",
+    beh_aggression: "Agression", beh_aggression_sub: "Impact / Min",
+    beh_val_Resilient: "Résilient", beh_val_Prone: "Sensible Tilt", beh_val_Untested: "Non testé", beh_val_Unknown: "Inconnu",
+    beh_val_Immortal: "Immortel", beh_val_Safe: "Prudent", beh_val_Balanced: "Équilibré", beh_val_Risky: "Risqué", beh_val_Feeder: "Vulnérable",
+    beh_val_Hyper: "Hyper Agressif", beh_val_High: "Élevé", beh_val_Medium: "Moyen", beh_val_Passive: "Passif",
+    tag_main_role: "Rôle Principal", tag_otp: "OTP", tag_main_champ: "Main",
+    tag_win_streak: "Victoires d'affilée", tag_loss_streak: "Défaites d'affilée",
+    tag_kda_high: "KDA Élevé", tag_kp_high: "Présence Teamfight", tag_vision_pro: "Œil de Lynx",
+    tag_farm_elite: "Farm Élite", tag_aggressive: "Agressif", tag_safe: "Indestructible",
+    tag_versatile: "Polyvalent", tag_specialist: "Spécialiste", tag_veteran: "Vétéran",
+    tag_hot_form: "En Forme",
+    tag_copy_id: "Copier l'ID LoL", tag_copied_id: "Copié !",
+    global_winrate_lbl: "Winrate Global", recent_short: "récentes", matches_count: "Parties",
+    most_played_lbl: "Plus joués", loading_history_lbl: "Chargement de l'historique...",
+    no_recent_champ_stats: "Aucune stat récente sur champion",
+    queue_ranked5c5: "Ranked 5C5", queue_aram_arena: "ARAM / Arena", queue_others: "Autres",
+    playstyle_curves_title: "Évolution des Styles de Jeu (Graphiques Linéaires)", playstyle_curves_sub: "Progression partie par partie sur tous vos axes de jeu",
+    all_curves: "Toutes les courbes", impact_objectives: "Impact & Objectifs",
     // Verdicts
     // Verdicts
     verdict_pivot: "Oracle : Pivot Stratégique. Vous étiez le véritable moteur de votre équipe. Votre participation aux kills a défini le tempo global du match. En étant littéralement partout, vous avez su transformer chaque escarmouche locale en un avantage décisif sur la carte.",
@@ -1464,7 +1900,7 @@ function App() {
   const [theme, setTheme] = useState(localStorage.getItem('oracle_theme') || 'classic');
   const [visualMode, setVisualMode] = useState(localStorage.getItem('oracle_visual_mode') || 'glass');
   const [language, setLanguage] = useState(localStorage.getItem('oracle_language') || 'en');
-  const [ddragonVersion, setDdragonVersion] = useState("14.2.1");
+  const [ddragonVersion, setDdragonVersion] = useState("16.23.1");
 
   // --- Global LCU State ---
   const [isConnected, setIsConnected] = useState(false);
@@ -1502,6 +1938,11 @@ function App() {
     lastConnected.current = isConnected;
   }, [isConnected, appMode]);
 
+  const lastHeavySyncRef = useRef(0);
+  const lastSyncPuuidRef = useRef(null);
+  const lastSyncedPhaseRef = useRef(null);
+  const lastHistorySigRef = useRef('');
+
   useEffect(() => {
     const fetchVersion = async () => {
       try {
@@ -1512,13 +1953,16 @@ function App() {
     };
     fetchVersion();
 
-    if (window.ipcRenderer && appMode === 'window') {
+    if (appMode !== 'window') return;
+
+    if (window.ipcRenderer) {
       window.ipcRenderer.invoke('app:version').then(v => {
         document.title = `Oracle (${v})`;
       }).catch(() => { });
     }
 
-    // Polling LCU State
+    // Polling LCU State (lightweight heartbeat every 3.5s; heavy stats/150-game history every 45s or on user/postgame change)
+    let friendsTick = 0;
     const syncState = async () => {
       if (!window.ipcRenderer) return;
       try {
@@ -1526,7 +1970,12 @@ function App() {
         setIsConnected(connected);
 
         if (connected) {
-          const user = await window.ipcRenderer.invoke('lcu:get-current-summoner');
+          const [user, phase] = await Promise.all([
+            window.ipcRenderer.invoke('lcu:get-current-summoner'),
+            window.ipcRenderer.invoke('lcu:get-gameflow-phase')
+          ]);
+          if (phase) setGamePhase(phase);
+
           if (user && user.puuid) {
             setCurrentUser(prev => {
               if (prev?.puuid !== user.puuid) {
@@ -1536,40 +1985,54 @@ function App() {
               return prev;
             });
 
-            const [stats, history] = await Promise.all([
-              window.ipcRenderer.invoke('lcu:get-ranked-stats', user.puuid),
-              window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 0, 150)
-            ]);
+            const now = Date.now();
+            const postGameTransition =
+              ['InProgress', 'WaitingForStats', 'EndOfGame', 'GameStart'].includes(lastSyncedPhaseRef.current) &&
+              ['None', 'Lobby', 'EndOfGame', 'PreEndOfGame'].includes(phase);
+            const needHeavySync =
+              lastSyncPuuidRef.current !== user.puuid ||
+              postGameTransition ||
+              (now - lastHeavySyncRef.current >= 45000);
 
-            if (stats) {
-              setUserRank(prev => JSON.stringify(prev) !== JSON.stringify(stats) ? stats : prev);
-              localStorage.setItem('oracle_last_rank', JSON.stringify(stats));
-            }
+            if (needHeavySync) {
+              lastHeavySyncRef.current = now;
+              lastSyncPuuidRef.current = user.puuid;
+              const [stats, history] = await Promise.all([
+                window.ipcRenderer.invoke('lcu:get-ranked-stats', user.puuid),
+                window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 0, 150)
+              ]);
 
-            if (history && (history.games || Array.isArray(history))) {
-              const gamesList = history.games?.games || history.games || (Array.isArray(history) ? history : []);
-              const newGames = gamesList.slice(0, 150);
-              setCurrentUserHistory(prev => {
-                if (JSON.stringify(prev) !== JSON.stringify(newGames)) {
+              if (stats) {
+                setUserRank(prev => JSON.stringify(prev) !== JSON.stringify(stats) ? stats : prev);
+                localStorage.setItem('oracle_last_rank', JSON.stringify(stats));
+              }
+
+              if (history && (history.games || Array.isArray(history))) {
+                const gamesList = history.games?.games || history.games || (Array.isArray(history) ? history : []);
+                const newGames = gamesList.slice(0, 150);
+                const sig = `${newGames.length}:${newGames[0]?.gameId || 0}:${newGames[newGames.length - 1]?.gameId || 0}`;
+                if (lastHistorySigRef.current !== sig) {
+                  lastHistorySigRef.current = sig;
+                  setCurrentUserHistory(newGames);
                   localStorage.setItem('oracle_last_history', JSON.stringify(newGames));
-                  return newGames;
                 }
-                return prev;
-              });
+              }
+              localStorage.setItem('oracle_last_user', JSON.stringify(user));
             }
-            localStorage.setItem('oracle_last_user', JSON.stringify(user));
           } else if (currentUserRef.current) {
             setCurrentUser(null);
             setUserRank(null);
           }
 
-          const phase = await window.ipcRenderer.invoke('lcu:get-gameflow-phase');
-          if (phase) setGamePhase(phase);
+          lastSyncedPhaseRef.current = phase;
 
-          const friendsList = await window.ipcRenderer.invoke('lcu:get-friends');
-          if (Array.isArray(friendsList)) {
-            setFriends(friendsList);
-            prevFriendsRef.current = friendsList;
+          friendsTick++;
+          if (friendsTick === 1 || friendsTick % 4 === 0) {
+            const friendsList = await window.ipcRenderer.invoke('lcu:get-friends');
+            if (Array.isArray(friendsList)) {
+              setFriends(friendsList);
+              prevFriendsRef.current = friendsList;
+            }
           }
 
           if (phase === 'ChampSelect') {
@@ -1578,7 +2041,6 @@ function App() {
           }
         } else {
           setIsConnected(false);
-          // Keep currentUser and userRank from cache/last state instead of clearing them
           setGamePhase('None');
           setFriends([]);
         }
@@ -1586,12 +2048,13 @@ function App() {
     };
 
     syncState();
-    const interval = setInterval(syncState, 2000);
+    const interval = setInterval(syncState, 3500);
     return () => clearInterval(interval);
-  }, []);
+  }, [appMode]);
 
-  // Polling Premium Status
+  // Polling Premium Status (desktop window only, every 2 min)
   useEffect(() => {
+    if (appMode !== 'window') return;
     const fetchGold = async () => {
       try {
         const res = await fetch(`${getApiUrl()}/gold`);
@@ -1600,9 +2063,9 @@ function App() {
       } catch (e) { }
     };
     fetchGold();
-    const interval = setInterval(fetchGold, 10000);
+    const interval = setInterval(fetchGold, 120000);
     return () => clearInterval(interval);
-  }, []);
+  }, [appMode]);
 
   useEffect(() => {
     if (!currentUser) {
@@ -1679,6 +2142,9 @@ function App() {
       wardTimer: true,
       objectiveTimer: true,
       testMode: false,
+      overlayOpacity: 0.85,
+      adaptiveOpacity: true,
+      winProbabilityShortcut: 'Alt+O',
       positions: {
         winrate: { x: 40, y: 5 },
         jungle: { x: 2, y: 40 },
@@ -1703,13 +2169,14 @@ function App() {
         });
       }
 
-      if (['CTRL+X', 'CommandOrControl+Shift+O', 'CommandOrControl+X', '.'].includes(parsed.winProbabilityShortcut)) {
+      if (['CTRL+X', 'CommandOrControl+X', '.'].includes(parsed.winProbabilityShortcut)) {
         parsed.winProbabilityShortcut = 'Alt+O';
       }
 
       return {
         ...defaults,
         ...parsed,
+        testMode: false, // Never restore stale testMode across app launches
         positions: mergedPos
       };
     } catch (e) {
@@ -1728,7 +2195,7 @@ function App() {
 
     let currentShortcut = overlaySettings.winProbabilityShortcut || 'Alt+O';
     // Clean up broken or dangerous bindings (Cut/Paste keys, or accidental dots)
-    if (['CTRL+X', 'CommandOrControl+Shift+O', 'CommandOrControl+X', '.'].includes(currentShortcut)) {
+    if (['CTRL+X', 'CommandOrControl+X', '.'].includes(currentShortcut)) {
       currentShortcut = 'Alt+O';
     }
 
@@ -1785,6 +2252,8 @@ function App() {
     content = <SocialToastOverlay ddragonVersion={ddragonVersion} />;
   } else if (appMode === 'music') {
     content = <MusicOverlay />;
+  } else if (appMode === 'voice') {
+    content = <VoiceOverlay />;
   } else if (appMode === 'skills' || appMode === 'ingame') {
     content = <InGameHelper ddragonVersion={ddragonVersion} />;
   } else {
@@ -1967,7 +2436,7 @@ function App() {
         </div>
       )}
 
-      {(appMode === 'music' || appMode === 'toast' || appMode === 'live' || appMode === 'skills' || appMode === 'ingame') && (
+      {(appMode === 'music' || appMode === 'toast' || appMode === 'live' || appMode === 'skills' || appMode === 'ingame' || appMode === 'voice') && (
         <style>{`
   html, body, #root {
     background-color: transparent !important;
@@ -2178,8 +2647,9 @@ function MusicOverlay() {
     }, 3500);
   };
 
-  // Hide overlay if no track or if it's the "En pause" dummy state with no actual music
-  if (!track || (track.title === 'En pause' && track.artist === 'Spotify' && !track.durationMs)) return null;
+  // Render a sleek paused mini-card rather than null so the overlay never turns into a black frame
+  const displayTrack = track || { title: 'En attente de lecture', artist: 'Spotify / Média', isPlaying: false, cover: null, durationMs: 0 };
+  const isIdle = !displayTrack.title || (displayTrack.title === 'En pause' && !displayTrack.durationMs);
 
   const formatTime = (ms) => {
     if (!ms) return '0:00';
@@ -2189,61 +2659,114 @@ function MusicOverlay() {
     return `${minutes}:${seconds.toString().padStart(2, '0')} `;
   };
 
-  const handleCoverClick = () => {
-    if (track) {
-      const query = encodeURIComponent(`${track.artist} ${track.title} `);
-      // Use spotify:search: URI scheme to open desktop app
-      window.location.href = `spotify: search:${query} `;
+  const musicDragRef = useRef(false);
+  const musicHoverRef = useRef(false);
+
+  const endMusicDrag = useCallback(() => {
+    if (!musicDragRef.current) return;
+    musicDragRef.current = false;
+    if (window.ipcRenderer) {
+      window.ipcRenderer.send('music:drag-end');
+      if (!musicHoverRef.current) {
+        window.ipcRenderer.send('window:set-ignore-mouse-events-sync', true, { forward: true });
+      }
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pointerup', endMusicDrag, true);
+    window.addEventListener('pointercancel', endMusicDrag, true);
+    window.addEventListener('mouseup', endMusicDrag, true);
+    window.addEventListener('blur', endMusicDrag);
+    const onForceEnd = () => { musicDragRef.current = false; };
+    if (window.ipcRenderer) window.ipcRenderer.on('overlay:force-end-drag', onForceEnd);
+    return () => {
+      window.removeEventListener('pointerup', endMusicDrag, true);
+      window.removeEventListener('pointercancel', endMusicDrag, true);
+      window.removeEventListener('mouseup', endMusicDrag, true);
+      window.removeEventListener('blur', endMusicDrag);
+      if (window.ipcRenderer) window.ipcRenderer.removeListener('overlay:force-end-drag', onForceEnd);
+    };
+  }, [endMusicDrag]);
 
   const handleMouseEnter = () => {
+    musicHoverRef.current = true;
     if (window.ipcRenderer) {
-      window.ipcRenderer.invoke('window:set-ignore-mouse-events', false);
+      window.ipcRenderer.send('window:set-ignore-mouse-events-sync', false);
     }
   };
 
   const handleMouseLeave = () => {
+    musicHoverRef.current = false;
+    if (!musicDragRef.current && window.ipcRenderer) {
+      window.ipcRenderer.send('window:set-ignore-mouse-events-sync', true, { forward: true });
+    }
+  };
+
+  const handleMusicPointerDown = (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button') || e.target.closest('.no-drag')) return;
+    if (musicDragRef.current) return;
+    e.preventDefault();
+    musicHoverRef.current = true;
+    musicDragRef.current = true;
     if (window.ipcRenderer) {
-      window.ipcRenderer.invoke('window:set-ignore-mouse-events', true, { forward: true });
+      window.ipcRenderer.send('window:set-ignore-mouse-events-sync', false);
+      window.ipcRenderer.send('music:drag-start');
+    }
+  };
+
+  const handleMusicPointerMove = (e) => {
+    if (!musicHoverRef.current && window.ipcRenderer) {
+      musicHoverRef.current = true;
+      window.ipcRenderer.send('window:set-ignore-mouse-events-sync', false);
+    }
+    if (musicDragRef.current && typeof e.buttons === 'number' && e.buttons === 0) {
+      endMusicDrag();
     }
   };
 
   return (
     <div
-      className="w-full h-full p-2 select-none"
-      style={{ WebkitAppRegion: 'drag' }}
+      className="w-full h-full p-2 select-none bg-transparent cursor-grab active:cursor-grabbing"
+      draggable={false}
+      onDragStart={(e) => e.preventDefault()}
       onContextMenu={(e) => e.preventDefault()}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onMouseDown={handleMusicPointerDown}
+      onPointerDown={handleMusicPointerDown}
+      onPointerMove={handleMusicPointerMove}
+      onMouseMove={handleMusicPointerMove}
     >
       <div
-        className="bg-black/50 hover:bg-black/60 dark:bg-[#080a14]/80 dark:hover:bg-[#080a14]/90 backdrop-blur-[24px] rounded-3xl border border-white/20 p-3 flex flex-col justify-between relative h-full transition-all duration-500 overflow-hidden shadow-[inset_0_1px_2px_rgba(255,255,255,0.2)]"
-        style={{ transform: 'translateZ(0)' }}
+        className="bg-[#0b0e17]/92 hover:bg-[#0b0e17]/98 rounded-3xl border border-white/15 p-3 flex flex-col justify-between relative h-full transition-colors duration-300 overflow-hidden shadow-none"
       >
 
-        {/* Semi-transparent logo background */}
-        <div className="absolute -right-8 -bottom-8 opacity-10 pointer-events-none rotate-12 mix-blend-screen scale-150">
-          <img src={track.cover} className="w-48 h-48 grayscale" alt="" />
-        </div>
+        {/* Semi-transparent logo background only when a valid cover exists */}
+        {displayTrack.cover && (
+          <div className="absolute -right-8 -bottom-8 opacity-10 pointer-events-none rotate-12 scale-150">
+            <img src={displayTrack.cover} className="w-48 h-48 grayscale" alt="" />
+          </div>
+        )}
 
         <div className="absolute inset-0 bg-gradient-to-br from-accent-primary/10 via-transparent to-accent-primary/5 pointer-events-none"></div>
 
         {/* Top: Cover + Info */}
-        <div className="flex gap-4 items-center px-1">
-          {/* Cover Art - Non Clickable */}
+        <div className="flex gap-4 items-center px-1 relative z-10">
           <div
-            className="group relative overflow-hidden rounded-md shadow-lg shrink-0 pointer-events-none"
+            className="group relative overflow-hidden rounded-md shrink-0 pointer-events-none"
             style={{ WebkitAppRegion: 'no-drag' }}
           >
-            {track.cover ? (
+            {displayTrack.cover ? (
               <img
-                src={track.cover}
+                src={displayTrack.cover}
                 alt="Cover"
-                className={`w-[52px] h-[52px] rounded-md object-cover border border-white/10 ${track.isPlaying ? 'shadow-green-500/20' : ''}`}
+                className={`w-[52px] h-[52px] rounded-md object-cover border border-white/10`}
+                onError={(e) => { e.target.style.display = 'none'; }}
               />
             ) : (
-              <div className={`w-[52px] h-[52px] rounded-md bg-accent-primary/10 flex items-center justify-center border border-accent-primary/30 ${track.isPlaying ? 'shadow-accent-primary/20' : ''}`}>
+              <div className={`w-[52px] h-[52px] rounded-md bg-accent-primary/15 flex items-center justify-center border border-accent-primary/30`}>
                 <Music size={24} className="text-accent-primary" />
               </div>
             )}
@@ -2251,20 +2774,20 @@ function MusicOverlay() {
 
           {/* Info */}
           <div className="flex-1 min-w-0 pr-1 flex flex-col justify-center">
-            <div className="text-white text-[15px] font-bold truncate leading-tight drop-shadow-md">{track.title}</div>
-            <div className="text-gray-400 text-[12px] font-medium truncate mt-0.5">{track.artist}</div>
+            <div className="text-white text-[15px] font-bold truncate leading-tight">{isIdle ? 'Aucune musique en cours' : displayTrack.title}</div>
+            <div className="text-gray-400 text-[12px] font-medium truncate mt-0.5">{displayTrack.artist}</div>
           </div>
         </div>
 
         {/* Bottom: Controls & Progress Bar */}
-        <div className="flex flex-col gap-2 mt-2 w-full px-1">
+        <div className="flex flex-col gap-2 mt-2 w-full px-1 relative z-10">
           {/* Center Controls */}
           <div style={{ WebkitAppRegion: 'no-drag' }} className="flex justify-center items-center gap-6">
             <button onClick={() => handleAction('prev')} className="text-white/60 hover:text-white transition-colors cursor-pointer outline-none">
               <SkipBack size={18} fill="currentColor" />
             </button>
-            <button onClick={() => handleAction('playpause')} className="w-9 h-9 rounded-full bg-white hover:scale-105 text-black flex items-center justify-center transition-transform cursor-pointer outline-none shadow-md" style={{ paddingLeft: track.isPlaying ? '0' : '2px' }}>
-              {track.isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
+            <button onClick={() => handleAction('playpause')} className="w-9 h-9 rounded-full bg-white hover:scale-105 text-black flex items-center justify-center transition-transform cursor-pointer outline-none" style={{ paddingLeft: displayTrack.isPlaying ? '0' : '2px' }}>
+              {displayTrack.isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
             </button>
             <button onClick={() => handleAction('next')} className="text-white/60 hover:text-white transition-colors cursor-pointer outline-none">
               <SkipForward size={18} fill="currentColor" />
@@ -2274,21 +2797,22 @@ function MusicOverlay() {
           {/* Progress Bar & Timestamps */}
           <div className="flex items-center gap-2 w-full">
             <span className="text-[10px] text-white/50 font-medium tabular-nums min-w-[32px] text-left">
-              {track.durationMs ? formatTime(progressMs) : '0:00'}
+              {displayTrack.durationMs ? formatTime(progressMs) : '0:00'}
             </span>
             <div
-              className="h-1.5 flex-1 bg-white/10 rounded-full overflow-hidden shrink-0 relative"
+              onClick={handleSeek}
+              className="h-1.5 flex-1 bg-white/10 rounded-full overflow-hidden shrink-0 relative cursor-pointer no-drag"
               style={{ WebkitAppRegion: 'no-drag' }}
             >
-              {track.durationMs && (
+              {displayTrack.durationMs > 0 && (
                 <div
                   className="h-full bg-white transition-all duration-300 ease-linear rounded-full"
-                  style={{ width: `${Math.min(100, (progressMs / track.durationMs) * 100)}% ` }}
+                  style={{ width: `${Math.min(100, (progressMs / displayTrack.durationMs) * 100)}%` }}
                 />
               )}
             </div>
             <span className="text-[10px] text-white/50 font-medium tabular-nums min-w-[32px] text-right">
-              {track.durationMs ? formatTime(track.durationMs) : '0:00'}
+              {displayTrack.durationMs ? formatTime(displayTrack.durationMs) : '0:00'}
             </span>
           </div>
         </div>
@@ -2401,7 +2925,7 @@ function SocialToastOverlay({ ddragonVersion }) {
                   </div>
                 ) : (
                   <img
-                    src={toast.icon || `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || '14.2.1'}/img/profileicon/29.png`}
+                    src={toast.icon || `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || '16.23.1'}/img/profileicon/29.png`}
                     className="w-14 h-14 rounded-xl border border-white/10 shadow-lg object-cover bg-gray-900"
                     alt="Avatar"
                     onError={(e) => { e.target.onerror = null; e.target.src = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/29.jpg" }}
@@ -2539,8 +3063,17 @@ function MainApp({
       };
       window.ipcRenderer.on('admin:broadcast', handler);
 
-      const navHandler = (_, name) => {
-        setTargetSummoner({ name, region: searchRegion, skipLcu: false });
+      const navHandler = (_, payload) => {
+        if (payload && typeof payload === 'object') {
+          setTargetSummoner({
+            name: payload.name || payload.displayName || '',
+            puuid: payload.puuid || undefined,
+            region: payload.region || searchRegion,
+            skipLcu: !!payload.skipLcu
+          });
+        } else if (payload) {
+          setTargetSummoner({ name: payload, region: searchRegion, skipLcu: false });
+        }
         setActiveTab('profile');
       };
       window.ipcRenderer.on('app:navigate-to-profile', navHandler);
@@ -2567,7 +3100,10 @@ function MainApp({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchRegion, setSearchRegion] = useState('EUW');
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [targetChamp, setTargetChamp] = useState('Olaf');
+  const [remotePlayerSuggestions, setRemotePlayerSuggestions] = useState([]);
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false);
+  const acRequestSeqRef = useRef(0);
+  const [targetChamp, setTargetChamp] = useState(null);
   const [isMinimizing, setIsMinimizing] = useState(false);
   const panelClass = visualMode === 'glass' ? 'glass-panel' : 'opaque-panel';
   const [showSplash, setShowSplash] = useState(true);
@@ -2658,6 +3194,10 @@ function MainApp({
   const [musicOverlayEnabled, setMusicOverlayEnabled] = useState(() => {
     const val = localStorage.getItem('oracle_music_overlay');
     return val === 'true'; // Defaults to false
+  });
+  const [voiceAssistantEnabled, setVoiceAssistantEnabled] = useState(() => {
+    const val = localStorage.getItem('oracle_voice_overlay');
+    return val !== 'false'; // Defaults to true
   });
 
   useEffect(() => {
@@ -2783,6 +3323,13 @@ function MainApp({
   }, [musicOverlayEnabled]);
 
   useEffect(() => {
+    localStorage.setItem('oracle_voice_overlay', voiceAssistantEnabled);
+    if (window.ipcRenderer) {
+      window.ipcRenderer.invoke('window:toggle-voice', voiceAssistantEnabled);
+    }
+  }, [voiceAssistantEnabled]);
+
+  useEffect(() => {
     localStorage.setItem('oracle_flash_position', flashPosition);
     if (window.ipcRenderer) {
       window.ipcRenderer.invoke('app:get-settings').then(s => {
@@ -2821,7 +3368,7 @@ function MainApp({
           const cName = p.riotIdGameName || p.summonerName;
           if (!cName) return;
 
-          const cTag = p.riotIdTagline ? `#${p.riotIdTagline}` : "";
+          const cTag = (p.riotIdTagLine || p.riotIdTagline) ? `#${p.riotIdTagLine || p.riotIdTagline}` : "";
           const fullName = `${cName}${cTag}`;
 
           // Do not suggest the user themselves
@@ -2830,7 +3377,7 @@ function MainApp({
           if (fullName.toLowerCase().includes(lowerQuery) && !suggestionsMap.has(fullName.toLowerCase())) {
             suggestionsMap.set(fullName.toLowerCase(), {
               name: fullName,
-              champName: p.championName || Object.values(championMap || {}).find(c => c.key === p.championId?.toString())?.id,
+              champName: p.championName || CHAMP_ID_TO_NAME[p.championId] || 'Unknown',
               iconId: p.profileIcon
             });
           }
@@ -2857,14 +3404,65 @@ function MainApp({
       .slice(0, 3);
   }, [searchQuery, currentUserHistory, currentUser]);
 
-  const hasSuggestions = champSuggestions.length > 0 || friendSuggestions.length > 0 || recentSuggestions.length > 0 || teammateSuggestions.length > 0;
+  const navigateToSummonerProfile = useCallback((rawName, regionOverride = searchRegion, extra = {}) => {
+    const clean = String(rawName || '').trim().replace(/\s*#\s*/g, '#');
+    if (!clean) return;
+    const effRegion = String(regionOverride || searchRegion || 'EUW').toUpperCase();
+    const myRegion = currentUser?.platformId ? currentUser.platformId.replace(/[0-9]/g, '').toUpperCase() : 'EUW';
+    const skipLcu = extra.skipLcu !== undefined ? extra.skipLcu : (effRegion !== myRegion);
+
+    setRecentSearches(prev => {
+      const filtered = prev.filter(s => s.name.toLowerCase() !== clean.toLowerCase());
+      return [{ name: clean, region: effRegion, iconId: extra.iconId, tier: extra.tier, division: extra.division, timestamp: Date.now() }, ...filtered].slice(0, 50);
+    });
+    setTargetSummoner({ name: clean, region: effRegion, skipLcu });
+    setActiveTab('profile');
+    setSearchQuery('');
+    setShowSuggestions(false);
+  }, [searchRegion, currentUser]);
 
   useEffect(() => {
-    if ((gamePhase === 'GameStart' || gamePhase === 'InProgress') && overlaySettings.loadingScreen) {
-      window.ipcRenderer.invoke('app:show-live');
-    } else if (overlaySettings.testMode) {
-      window.ipcRenderer.invoke('app:show-live');
-    } else if (gamePhase === 'None') {
+    const q = searchQuery.trim();
+    if (!showSuggestions || q.length < 2 || !window.ipcRenderer) {
+      if (q.length < 2) {
+        setRemotePlayerSuggestions([]);
+        setIsLoadingSuggestions(false);
+      }
+      return;
+    }
+
+    const reqId = ++acRequestSeqRef.current;
+    setIsLoadingSuggestions(true);
+    const timer = setTimeout(async () => {
+      try {
+        const list = await window.ipcRenderer.invoke('scraper:autocomplete-summoners', q, searchRegion);
+        if (acRequestSeqRef.current !== reqId) return;
+        setRemotePlayerSuggestions(Array.isArray(list) ? list : []);
+      } catch (e) {
+        if (acRequestSeqRef.current === reqId) setRemotePlayerSuggestions([]);
+      } finally {
+        if (acRequestSeqRef.current === reqId) setIsLoadingSuggestions(false);
+      }
+    }, 200);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchRegion, showSuggestions]);
+
+  const focusedRecentSuggestions = useMemo(() => {
+    if (searchQuery.trim()) return [];
+    return recentSearches.slice(0, 5);
+  }, [searchQuery, recentSearches]);
+
+  const hasSuggestions = champSuggestions.length > 0
+    || friendSuggestions.length > 0
+    || recentSuggestions.length > 0
+    || teammateSuggestions.length > 0
+    || remotePlayerSuggestions.length > 0
+    || isLoadingSuggestions
+    || focusedRecentSuggestions.length > 0;
+
+  useEffect(() => {
+    if (gamePhase === 'None') {
       window.ipcRenderer.invoke('app:hide-live');
       
       // Auto-revert to dashboard when game ends if user was on the live match tracker
@@ -2872,7 +3470,7 @@ function MainApp({
         setActiveTab('dashboard');
       }
     }
-  }, [gamePhase, overlaySettings.loadingScreen, overlaySettings.testMode, activeTab]);
+  }, [gamePhase, activeTab]);
 
 
 
@@ -2998,7 +3596,7 @@ function MainApp({
             <div className="space-y-1">
               <div className="px-4 text-[10px] font-medium text-white/20 uppercase tracking-[0.2em] mb-3">ORACLE CORE</div>
               <NavItem active={activeTab === 'dashboard'} onClick={() => setActiveTab('dashboard')} icon={<LayoutDashboard size={18} />} label="Dashboard" />
-              <NavItem active={activeTab === 'tierlist'} onClick={() => { }} icon={<Trophy size={18} />} label="Tierlist & Builds" disabled={true} />
+              <NavItem active={activeTab === 'tierlist'} onClick={() => setActiveTab('tierlist')} icon={<Trophy size={18} />} label="Tierlist & Builds" />
               <NavItem active={activeTab === 'leaderboards'} onClick={() => { setActiveTab('leaderboards'); }} icon={<Trophy size={18} />} label="Leaderboards" />
               <NavItem active={activeTab === 'matchups'} onClick={() => setActiveTab('matchups')} icon={<Gamepad2 size={18} />} label="Matchups" />
             </div>
@@ -3114,7 +3712,7 @@ function MainApp({
                   <input
                     type="text"
                     placeholder={t('search_hint')}
-                    className="bg-transparent outline-none text-gray-900 dark:text-gray-900 dark:text-gray-100 placeholder:text-gray-500 w-64 text-sm"
+                    className="bg-transparent outline-none text-gray-900 dark:text-gray-100 placeholder:text-gray-500 w-64 text-sm"
                     value={searchQuery}
                     onChange={e => { setSearchQuery(e.target.value); setShowSuggestions(true); }}
                     onKeyDown={e => {
@@ -3124,27 +3722,13 @@ function MainApp({
                         if (exactChamp) {
                           setTargetChamp(exactChamp.id || exactChamp);
                           setActiveTab('tierlist');
+                          setShowSuggestions(false);
+                          setSearchQuery('');
                         } else {
-                          // Otherwise assume it's a summoner search
-                          const name = searchQuery.trim();
-                          // PASSIVE NORMALIZATION: Remove spaces around # if user typed them
-                          const sanitizedName = name.replace(/\s*#\s*/g, '#');
-
-                          // Determine if we should enforce external search (skip LCU)
-                          const myRegion = currentUser?.platformId ? currentUser.platformId.replace(/[0-9]/g, '').toUpperCase() : 'EUW';
-                          const skipLcu = searchRegion !== myRegion;
-
-                          setRecentSearches(prev => {
-                            const filtered = prev.filter(s => s.name.toLowerCase() !== sanitizedName.toLowerCase());
-                            return [{ name: sanitizedName, region: searchRegion, timestamp: Date.now() }, ...filtered].slice(0, 50);
-                          });
-
-                          // Pass skipLcu flag in the target object so ProfileView can use it
-                          setTargetSummoner({ name: sanitizedName, region: searchRegion, skipLcu });
-                          setActiveTab('profile');
+                          navigateToSummonerProfile(searchQuery.trim(), searchRegion);
                         }
+                      } else if (e.key === 'Escape') {
                         setShowSuggestions(false);
-                        setSearchQuery('');
                       }
                     }}
                     onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
@@ -3152,98 +3736,178 @@ function MainApp({
                   />
                 </div>
                 {/* Suggestions Dropdown */}
-                {showSuggestions && searchQuery && hasSuggestions && (
-                  <div className="absolute top-full left-0 w-full mt-2 bg-[#1C1C21] border border-gray-200 dark:border-white/10 rounded-xl shadow-2xl overflow-hidden z-50 no-drag max-h-64 overflow-y-auto custom-scrollbar">
+                {showSuggestions && hasSuggestions && (
+                  <div
+                    onMouseDown={e => e.preventDefault()}
+                    className="absolute top-full left-0 w-full min-w-[390px] mt-2 bg-white dark:bg-[#14151a] border border-gray-200 dark:border-white/10 rounded-xl shadow-2xl overflow-hidden z-50 no-drag max-h-96 overflow-y-auto custom-scrollbar divide-y divide-gray-100 dark:divide-white/5"
+                  >
 
-                    {/* Champion Suggestions */}
-                    {/* Champion Suggestions */}
-                    {champSuggestions.map(s => {
-                      const cName = s.name || s;
-                      const cId = s.id || s;
-                      return (
-                        <div key={`champ-${cId}`} onClick={() => {
-                          setTargetChamp(cId); // Passing ID string
-                          setActiveTab('tierlist');
-                          setSearchQuery('');
-                          setShowSuggestions(false);
-                        }} className="px-4 py-3 flex items-center gap-3 hover:bg-white/10 cursor-pointer transition-colors group">
-                          <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${cId}.png`} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 group-hover:border-accent-primary" />
-                          <div className="flex flex-col">
-                            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{cName}</span>
-                            <span className="text-[9px] text-gray-500 uppercase tracking-widest group-hover:text-accent-primary">Champion</span>
+                    {/* Empty-focus Recent History */}
+                    {focusedRecentSuggestions.length > 0 && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 text-[9px] font-black uppercase tracking-widest text-gray-400">Recherches récentes</div>
+                        {focusedRecentSuggestions.map(s => (
+                          <div key={`f-recent-${s.name}-${s.region}`} onClick={() => navigateToSummonerProfile(s.name, s.region || searchRegion, s)} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                            <div className="flex items-center gap-3 min-w-0">
+                              {s.iconId ? (
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${s.iconId}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${s.iconId}.jpg`; }} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 shrink-0" alt="" />
+                              ) : (
+                                <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center justify-center shrink-0">
+                                  <History size={15} className="text-gray-400 group-hover:text-blue-400" />
+                                </div>
+                              )}
+                              <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{s.name}</span>
+                            </div>
+                            <span className="text-[10px] font-black px-2 py-0.5 rounded bg-gray-100 dark:bg-white/5 text-gray-500 uppercase shrink-0">{s.region || searchRegion}</span>
                           </div>
-                        </div>
-                      );
-                    })}
-
-
-
-                    {/* Recent Search Suggestions */}
-                    {recentSuggestions.map(s => (
-                      <div key={`recent-${s.name}`} onClick={() => {
-                        setTargetSummoner({ name: s.name, region: s.region });
-                        setActiveTab('profile');
-                        setSearchQuery('');
-                        setShowSuggestions(false);
-                      }} className="px-4 py-3 flex items-center gap-3 hover:bg-white/10 cursor-pointer transition-colors group">
-                        <div className="w-8 h-8 rounded-lg bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center justify-center group-hover:border-blue-400">
-                          <History size={16} className="text-gray-500 group-hover:text-blue-400" />
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase">{s.name}</span>
-                          <span className="text-[9px] text-gray-500 uppercase tracking-widest flex items-center gap-1 group-hover:text-blue-400">
-                            Profil Récents <span className="opacity-50">•</span> {s.region}
-                          </span>
-                        </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
+
+                    {/* Champion Suggestions */}
+                    {champSuggestions.length > 0 && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 text-[9px] font-black uppercase tracking-widest text-gray-400">Champions</div>
+                        {champSuggestions.map(s => {
+                          const cName = s.name || s;
+                          const cId = s.id || s;
+                          return (
+                            <div key={`champ-${cId}`} onClick={() => {
+                              setTargetChamp(cId);
+                              setActiveTab('tierlist');
+                              setSearchQuery('');
+                              setShowSuggestions(false);
+                            }} className="px-4 py-2.5 flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                              <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${cId}.png`} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 group-hover:border-accent-primary shrink-0" alt="" />
+                              <div className="flex flex-col">
+                                <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{cName}</span>
+                                <span className="text-[9px] text-gray-500 uppercase tracking-widest group-hover:text-accent-primary">Champion</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Live Online Summoner Profile Suggestions */}
+                    {(remotePlayerSuggestions.length > 0 || isLoadingSuggestions) && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 flex items-center justify-between text-[9px] font-black uppercase tracking-widest text-gray-400">
+                          <span>Profils correspondants • {searchRegion}</span>
+                          {isLoadingSuggestions && <RefreshCw size={11} className="animate-spin text-accent-primary" />}
+                        </div>
+                        {remotePlayerSuggestions.map(p => {
+                          const tierLower = (p.tier || 'unranked').toLowerCase();
+                          const crestKey = tierLower === 'emerald' ? 'platinum' : tierLower;
+                          const isRanked = p.tier && tierLower !== 'unranked';
+                          return (
+                            <div key={`remote-${p.fullName}-${p.region}`} onClick={() => navigateToSummonerProfile(p.fullName, p.region || searchRegion, { iconId: p.iconId, tier: p.tier, division: p.division })} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <img
+                                  src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${p.iconId || 29}.png`}
+                                  onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${p.iconId || 29}.jpg`; }}
+                                  className="w-8 h-8 rounded-full border border-gray-200 dark:border-white/10 group-hover:border-accent-primary shrink-0"
+                                  alt=""
+                                />
+                                <div className="flex flex-col min-w-0">
+                                  <span className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1 truncate">
+                                    <span className="truncate">{p.name}</span>
+                                    <span className="text-gray-400 font-normal text-xs shrink-0">#{p.tag}</span>
+                                  </span>
+                                  <span className="text-[10px] text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                                    <span className="text-accent-primary/90 font-bold">{p.region}</span>
+                                    {p.level > 0 && <span>• Niv. {p.level}</span>}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0 px-2 py-1 rounded-lg bg-gray-100 dark:bg-white/[0.04] border border-gray-200 dark:border-white/10">
+                                {isRanked && (
+                                  <img src={`https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/${crestKey}.png`} className="w-4 h-4 object-contain" alt="" />
+                                )}
+                                <span className={cn("text-[10px] font-black uppercase whitespace-nowrap", isRanked ? "text-gray-800 dark:text-gray-200" : "text-gray-400")}>
+                                  {isRanked ? `${p.tier}${p.division ? ` ${p.division}` : ''}` : 'Unranked'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {isLoadingSuggestions && remotePlayerSuggestions.length === 0 && (
+                          <div className="px-4 py-2.5 text-xs text-gray-400 flex items-center gap-2">
+                            <RefreshCw size={12} className="animate-spin text-accent-primary" />
+                            <span>Recherche de profils sur {searchRegion}...</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Friend Suggestions */}
-                    {friendSuggestions.map(f => {
-                      const name = f.gameName || f.summonerName || f.name;
-                      const tag = f.tagLine || f.gameTag;
-                      const searchName = tag ? `${name}#${tag}` : name;
-                      return (
-                        <div key={`friend-${f.puuid || f.summonerId}`} onClick={() => {
-                          setTargetSummoner({ name: searchName, region: null });
-                          setActiveTab('profile');
-                          setSearchQuery('');
-                          setShowSuggestions(false);
-                        }} className="px-4 py-3 flex items-center gap-3 hover:bg-white/10 cursor-pointer transition-colors group">
-                          <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/${f.icon || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${f.icon || 29}.jpg` }} className="w-8 h-8 rounded-full border border-gray-200 dark:border-white/10 group-hover:border-green-400" />
-                          <div className="flex flex-col">
-                            <span className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1">
-                              {name}
-                              {tag && <span className="text-gray-500 font-normal opacity-70">#{tag}</span>}
-                            </span>
-                            <span className="text-[9px] text-green-400/70 font-bold uppercase tracking-widest group-hover:text-green-400">Friend</span>
+                    {friendSuggestions.length > 0 && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 text-[9px] font-black uppercase tracking-widest text-emerald-500/80">Amis</div>
+                        {friendSuggestions.map(f => {
+                          const name = f.gameName || f.summonerName || f.name;
+                          const tag = f.tagLine || f.gameTag;
+                          const searchName = tag ? `${name}#${tag}` : name;
+                          return (
+                            <div key={`friend-${f.puuid || f.summonerId || searchName}`} onClick={() => navigateToSummonerProfile(searchName, currentUser?.platformId ? currentUser.platformId.replace(/[0-9]/g, '').toUpperCase() : searchRegion, { iconId: f.icon, skipLcu: false })} className="px-4 py-2.5 flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                              <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${f.icon || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${f.icon || 29}.jpg` }} className="w-8 h-8 rounded-full border border-gray-200 dark:border-white/10 group-hover:border-green-400 shrink-0" alt="" />
+                              <div className="flex flex-col min-w-0">
+                                <span className="text-sm font-bold text-gray-900 dark:text-gray-100 flex items-center gap-1 truncate">
+                                  <span className="truncate">{name}</span>
+                                  {tag && <span className="text-gray-500 font-normal opacity-70">#{tag}</span>}
+                                </span>
+                                <span className="text-[9px] text-green-400/80 font-bold uppercase tracking-widest group-hover:text-green-400">Ami LCU</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Recent Search Suggestions */}
+                    {recentSuggestions.length > 0 && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 text-[9px] font-black uppercase tracking-widest text-gray-400">Recherches récentes</div>
+                        {recentSuggestions.map(s => (
+                          <div key={`recent-${s.name}`} onClick={() => navigateToSummonerProfile(s.name, s.region || searchRegion, s)} className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 flex items-center justify-center group-hover:border-blue-400 shrink-0">
+                                <History size={16} className="text-gray-500 group-hover:text-blue-400" />
+                              </div>
+                              <div className="flex flex-col min-w-0">
+                                <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{s.name}</span>
+                                <span className="text-[9px] text-gray-500 uppercase tracking-widest flex items-center gap-1 group-hover:text-blue-400">
+                                  Profil récent <span className="opacity-50">•</span> {s.region}
+                                </span>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        ))}
+                      </div>
+                    )}
 
                     {/* Teammate Suggestions */}
-                    {teammateSuggestions.map(t => (
-                      <div key={`tm-${t.name}`} onClick={() => {
-                        setTargetSummoner({ name: t.name, region: searchRegion });
-                        setActiveTab('profile');
-                        setSearchQuery('');
-                        setShowSuggestions(false);
-                      }} className="px-4 py-3 flex items-center gap-3 hover:bg-white/10 cursor-pointer transition-colors group">
-                        <img src={t.champName ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${t.champName}.png` : `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/${t.iconId || 29}.png`} onError={(e) => {
-                          if (!t.champName) {
-                            e.target.onerror = null;
-                            e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${t.iconId || 29}.jpg`;
-                          }
-                        }} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 group-hover:border-accent-primary" />
-                        <div className="flex flex-col">
-                          <span className="text-sm font-bold text-gray-900 dark:text-gray-100 uppercase">{t.name}</span>
-                          <span className="text-[9px] text-gray-500 uppercase tracking-widest flex items-center gap-1 group-hover:text-accent-primary">
-                            Joueur Récent <span className="opacity-50">•</span> Match History
-                          </span>
-                        </div>
+                    {teammateSuggestions.length > 0 && (
+                      <div className="py-1">
+                        <div className="px-4 py-1.5 text-[9px] font-black uppercase tracking-widest text-gray-400">Joueurs récents</div>
+                        {teammateSuggestions.map(tm => (
+                          <div key={`tm-${tm.name}`} onClick={() => navigateToSummonerProfile(tm.name, searchRegion, { iconId: tm.iconId })} className="px-4 py-2.5 flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-white/10 cursor-pointer transition-colors group">
+                            <img src={tm.champName ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${tm.champName}.png` : `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${tm.iconId || 29}.png`} onError={(e) => {
+                              if (!tm.champName) {
+                                e.target.onerror = null;
+                                e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${tm.iconId || 29}.jpg`;
+                              }
+                            }} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 group-hover:border-accent-primary shrink-0" alt="" />
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">{tm.name}</span>
+                              <span className="text-[9px] text-gray-500 uppercase tracking-widest flex items-center gap-1 group-hover:text-accent-primary">
+                                Coéquipier / Adversaire récent
+                              </span>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
@@ -3254,7 +3918,7 @@ function MainApp({
               <button
                 onClick={() => {
                   try {
-                    require('electron').shell.openExternal('https://discord.gg/tUn9USj5pq');
+                    window.ipcRenderer?.invoke('app:open-url', 'https://discord.gg/tUn9USj5pq');
                   } catch (e) { window.open('https://discord.gg/tUn9USj5pq', '_blank'); }
                 }}
                 className={cn(
@@ -3324,7 +3988,8 @@ function MainApp({
                   isPremium={isPremium}
                   onSearch={(sum) => {
                     const isObj = typeof sum === 'object' && sum !== null;
-                    const finalObj = isObj ? { ...sum, region: sum.region || searchRegion } : { name: sum, region: searchRegion, skipLcu: false, puuid: null };
+                    const extReg = isObj && typeof sum.puuid === 'string' && sum.puuid.startsWith('ext~') ? sum.puuid.split('~')[2] : null;
+                    const finalObj = isObj ? { ...sum, region: sum.region || extReg || searchRegion } : { name: sum, region: searchRegion, skipLcu: false, puuid: null };
                     setTargetSummoner(finalObj);
                     setActiveTab('profile');
                   }}
@@ -3337,7 +4002,8 @@ function MainApp({
                   t={t}
                   onSearch={(sum) => {
                     const isObj = typeof sum === 'object' && sum !== null;
-                    setTargetSummoner(isObj ? { ...sum, region: sum.region || searchRegion } : { name: sum, region: searchRegion });
+                    const extReg = isObj && typeof sum.puuid === 'string' && sum.puuid.startsWith('ext~') ? sum.puuid.split('~')[2] : null;
+                    setTargetSummoner(isObj ? { ...sum, region: sum.region || extReg || searchRegion } : { name: sum, region: searchRegion });
                   }}
                   onChampClick={(c) => { setTargetChamp(c); setActiveTab('tierlist'); }}
                   onBack={() => setActiveTab('dashboard')}
@@ -3346,7 +4012,7 @@ function MainApp({
                   isPremium={isPremium}
                   onSubscribe={() => setActiveTab('subscription')}
                 />}
-                {activeTab === 'tierlist' && <BuildView panelClass={panelClass} t={t} initialChamp={targetChamp} ddragonVersion={ddragonVersion} championList={championList} />}
+                {activeTab === 'tierlist' && <BuildView panelClass={panelClass} t={t} initialChamp={targetChamp} ddragonVersion={ddragonVersion} championList={championList} onClearInitial={() => setTargetChamp(null)} onSelectPlayer={(sum) => { setTargetSummoner(sum); setActiveTab('profile'); }} />}
 
                 {/* V2 New Views */}
                 {activeTab === 'livematch' && <LiveMatchView t={t} autoImportRunes={autoImportRunes} flashPosition={flashPosition} currentUser={currentUser} setTargetChamp={setTargetChamp} setActiveTab={setActiveTab} />}
@@ -3392,6 +4058,8 @@ function MainApp({
                   setSocialOverlayEnabled={setSocialOverlayEnabled}
                   musicOverlayEnabled={musicOverlayEnabled}
                   setMusicOverlayEnabled={setMusicOverlayEnabled}
+                  voiceAssistantEnabled={voiceAssistantEnabled}
+                  setVoiceAssistantEnabled={setVoiceAssistantEnabled}
                   overlaySettings={overlaySettings}
                   setOverlaySettings={setOverlaySettings}
                   panelClass={panelClass}
@@ -3580,7 +4248,7 @@ function ProfileWindow({ summonerName, theme, visualMode, t, ddragonVersion }) {
         {user && (
           <div className="max-w-4xl mx-auto space-y-8 animate-in slide-in-from-bottom-5">
             <div className={cn("p-8 flex items-center gap-8", panelClass)}>
-              <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/${user.profileIconId}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${user.profileIconId}.jpg` }} className="w-32 h-32 rounded-3xl shadow-2xl" />
+              <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${user.profileIconId}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${user.profileIconId}.jpg` }} className="w-32 h-32 rounded-3xl shadow-2xl" />
               <div>
                 <h1 className="text-4xl font-bold">{user.displayName}</h1>
                 <div className="text-gray-500">Lvl {user.summonerLevel}</div>
@@ -3728,7 +4396,7 @@ function SidebarProfile({ currentUser, rankedStats, history, isConnected, appMod
 
         {/* Main Icon */}
         <img
-          src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/${currentUser.profileIconId}.png`}
+          src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${currentUser.profileIconId}.png`}
           onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${currentUser.profileIconId}.jpg` }}
           className="w-14 h-14 rounded-2xl border-2 border-[#1e1e24] shadow-lg"
           alt="Profile"
@@ -3918,7 +4586,7 @@ const getQueueName = (game, t) => {
 // --- New Screen 1: Dashboard View ---
 
 function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVersion, patchNotes, setActiveTab, setTargetChamp, onOpenUrl, onSearch, prefetchedData, userRank, userHistory, isPremium }) {
-  const version = ddragonVersion || "16.1.1";
+  const version = ddragonVersion || "16.23.1";
   /* DashboardView: Always show currentUser, ignoring search results */
   const displayUser = currentUser;
   const [rankedStats, setRankedStats] = useState(userRank);
@@ -3943,8 +4611,13 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
       const nameQuery = displayUser.gameName + "#" + displayUser.tagLine;
       const rKey = displayUser.region || 'euw';
 
+      const liveRanksPayload = (userRank || rankedStats)?.queueMap ? {
+        solo: (userRank || rankedStats).queueMap.RANKED_SOLO_5x5,
+        flex: (userRank || rankedStats).queueMap.RANKED_FLEX_SR
+      } : null;
+
       setIsLpLoading(true);
-      window.ipcRenderer.invoke('scraper:get-recent-lp', nameQuery, rKey)
+      window.ipcRenderer.invoke('scraper:get-recent-lp', nameQuery, rKey, null, liveRanksPayload)
         .then(res => {
           if (res && res.length > 0) {
             setLpGains(res);
@@ -3959,13 +4632,16 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
 
       // NEW: If external player, fetch their history too
       if (displayUser.puuid?.startsWith('ext~')) {
-        window.ipcRenderer.invoke('scraper:get-match-history', nameQuery, rKey)
-          .then(h => { if (h) setMatchHistory(h); });
+        window.ipcRenderer.invoke('scraper:get-match-history', nameQuery, rKey, 'all', 5)
+          .then(h => {
+            const list = Array.isArray(h) ? h : (h?.games?.games || h?.games || []);
+            if (list.length > 0) setMatchHistory(list);
+          }).catch(() => {});
       }
     } else {
       setLpGains([]);
     }
-  }, [displayUser]);
+  }, [displayUser, userRank?.queueMap?.RANKED_SOLO_5x5?.leaguePoints, userRank?.queueMap?.RANKED_FLEX_SR?.leaguePoints]);
 
   useEffect(() => {
     let active = true;
@@ -4576,7 +5252,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
             <div className="text-[10px] font-black text-gray-900 dark:text-gray-100/40 uppercase tracking-[0.2em]">{t('latest_games')}</div>
           </div>
           <div className="h-[575px] overflow-y-auto custom-scrollbar bg-black/5 dark:bg-black/20 p-2 space-y-2">
-            {matchHistory.slice(0, 20).map((g, i) => (
+            {matchHistory.slice(0, 100).map((g, i) => (
               <HistoryRowV2
                 key={i}
                 game={g}
@@ -4779,7 +5455,7 @@ function HistorySidebarCard({ game, t }) {
 function ChampSideCard({ name, win, loss, kda }) {
   return (
     <div className="flex flex-col items-center gap-2">
-      <img src={`https://ddragon.leagueoflegends.com/cdn/16.1.1/img/champion/${normalizeChampName(name)}.png`} className="w-10 h-10 rounded-2xl shadow-xl border border-gray-200 dark:border-white/10" />
+      <img src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(name)}.png`} className="w-10 h-10 rounded-2xl shadow-xl border border-gray-200 dark:border-white/10" />
       <div className="text-center">
         <div className="text-[10px] font-black text-gray-900 dark:text-gray-100 uppercase tracking-widest mb-0.5">{name}</div>
         <div className="text-[9px] font-black text-gray-900 dark:text-gray-100/40 uppercase mb-1">{win} - <span className="text-red-500">{loss}</span></div>
@@ -4818,6 +5494,28 @@ const PremiumOverlay = ({ title, text, onAction }) => (
   </div>
 );
 
+const PROFILE_SNAPSHOT_CACHE = new Map();
+const PROFILE_GAME_DETAIL_CACHE = new Map();
+
+function getPlaystyleKey(str) {
+  if (!str) return "playstyle_passive";
+  const map = {
+    "Aggressive Carry": "playstyle_aggressive",
+    "Consistent Farmer": "playstyle_resource_hoard",
+    "Tactical Specialist": "playstyle_tactical",
+    "Berserker": "playstyle_berserker",
+    "KDA Player": "playstyle_kda_player",
+    "Supportive Soul": "playstyle_supportive",
+    "Objective Melter": "playstyle_obj_melter",
+    "Map Architect": "playstyle_map_architect",
+    "Facechecker": "playstyle_facechecker",
+    "Complete Carry": "playstyle_complete_carry",
+    "Passive Player": "playstyle_passive",
+    "Unknown": "playstyle_passive"
+  };
+  return map[str] || "playstyle_passive";
+}
+
 function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onChampClick, onBack, overlaySettings, ddragonVersion, isPremium, onSubscribe, serverGoldUsers }) {
   const [displayUser, setDisplayUser] = useState(null);
   const [rankedStats, setRankedStats] = useState(null);
@@ -4827,10 +5525,14 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
   const fetchedIconCache = useRef({});
   const [topChamps, setTopChamps] = useState([]);
   const [roleStats, setRoleStats] = useState({ TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, SUPPORT: 0, total: 0 });
+  const [masteryList, setMasteryList] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
   const [lastChampId, setLastChampId] = useState(null);
   const [lastChampName, setLastChampName] = useState("");
   const [selectedGame, setSelectedGame] = useState(null);
+  const [showLiveCardsModal, setShowLiveCardsModal] = useState(false);
 
   const [filter, setFilter] = useState('All');
   const [activeGame, setActiveGame] = useState(null);
@@ -4845,52 +5547,39 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
   useEffect(() => {
     let active = true;
     (async () => {
-      if (!teammates || teammates.length === 0) return;
+      if (!teammates || teammates.length === 0 || displayUser?.isExternal) return;
 
-      const top20 = teammates.slice(0, 20);
+      const top10 = teammates.slice(0, 10);
       let mapChangedCache = false;
-      const cachedRecovery = top20.map(t => {
-        if (t.icon === 29 && t.searchName in fetchedIconCache.current) {
-          if (fetchedIconCache.current[t.searchName] !== 29) mapChangedCache = true;
-          return { ...t, icon: fetchedIconCache.current[t.searchName] };
+      const cachedRecovery = top10.map(tItem => {
+        if (tItem.icon === 29 && tItem.searchName in fetchedIconCache.current) {
+          if (fetchedIconCache.current[tItem.searchName] !== 29) mapChangedCache = true;
+          return { ...tItem, icon: fetchedIconCache.current[tItem.searchName] };
         }
-        return t;
+        return tItem;
       });
       if (mapChangedCache) {
-        setTeammates(cachedRecovery);
+        setTeammates(prev => prev.map((p, idx) => idx < cachedRecovery.length ? cachedRecovery[idx] : p));
         return;
       }
 
-      const needed = cachedRecovery.filter(t => t.icon === 29 && !(t.searchName in fetchedIconCache.current));
+      const needed = cachedRecovery.filter(tItem => !tItem.isInfo && tItem.icon === 29 && !(tItem.searchName in fetchedIconCache.current)).slice(0, 7);
       if (needed.length === 0) return;
 
-      const logFrontend = (msg) => { window.ipcRenderer.invoke('scraper:log', `[Frontend FastIcon] ${msg}`).catch(() => { }); };
-      logFrontend(`Attempting to fetch ${needed.length} icons...`);
-
       const newMap = {};
-      const newAttempted = new Map();
-      for (const t of needed) {
-        if (!active) break;
+      const region = displayUser?.region || currentUser?.region || 'EUW';
+      await Promise.all(needed.map(async (tItem) => {
         try {
-          const region = displayUser?.region || currentUser?.region || 'euw';
-          const res = await window.ipcRenderer.invoke('scraper:fast-icon-fetch', t.searchName, region);
-          newAttempted.set(t.searchName, res || 29);
-          if (res && res !== 29) {
-            logFrontend(`Success for ${t.searchName}: ${res}`);
-            newMap[t.name] = res;
-          }
+          const res = await window.ipcRenderer.invoke('scraper:fast-icon-fetch', tItem.searchName, region);
+          fetchedIconCache.current[tItem.searchName] = res || 29;
+          if (res && res !== 29) newMap[tItem.name] = res;
         } catch (e) {
-          logFrontend(`Error for ${t.searchName}: ${e}`);
-          newAttempted.set(t.searchName, 29);
+          fetchedIconCache.current[tItem.searchName] = 29;
         }
-      }
+      }));
 
-      if (active) {
-        newAttempted.forEach((id, name) => { fetchedIconCache.current[name] = id; });
-        if (Object.keys(newMap).length > 0) {
-          console.log(`[FastIcon] Updating UI with ${Object.keys(newMap).length} new icons.`);
-          setTeammates(prev => [...prev].map(p => newMap[p.name] ? { ...p, icon: newMap[p.name] } : p));
-        }
+      if (active && Object.keys(newMap).length > 0) {
+        setTeammates(prev => prev.map(p => newMap[p.name] ? { ...p, icon: newMap[p.name] } : p));
       }
     })();
     return () => { active = false; };
@@ -4926,7 +5615,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       totalVision += stats.visionScore || 0;
       totalAssists += stats.assists || 0;
       totalKills += stats.kills || 0;
-      totalObjDmg += stats.damageDealtToObjectives || 0;
+      totalObjDmg += (stats.totalDamageDealtToObjectives ?? stats.damageDealtToObjectives ?? stats.damageDealtToBuildings ?? stats.damageDealtToTurrets ?? 0);
       totalGold.push(stats.goldEarned);
 
       // Tilt calc: Check loss streak or win after loss
@@ -5005,21 +5694,46 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       .catch(console.error);
   }, []);
 
+  const targetKey = targetSummoner
+    ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.puuid || targetSummoner.name || targetSummoner).toLowerCase()}`
+    : (currentUser?.puuid ? `self:${currentUser.puuid}` : '');
+
   useEffect(() => {
     let intervalId;
     let isFetching = false;
+    let isCancelled = false;
     let cachedUser = null;
+    const snapKey = targetSummoner
+      ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.name || targetSummoner.puuid || targetSummoner).toLowerCase()}`
+      : (currentUser?.puuid ? `self:${currentUser.puuid}` : null);
 
     async function fetchData(isInitial = false) {
       if (isFetching) return;
       isFetching = true;
 
       try {
-        if (isInitial) setLoading(true); // Only show spinner on first load/search change
-        setError(null); // Clear previous errors
+        // Instant 0ms restore from snapshot cache if visited recently
+        let hadSnapshot = false;
+        if (isInitial && snapKey && PROFILE_SNAPSHOT_CACHE.has(snapKey)) {
+          const snap = PROFILE_SNAPSHOT_CACHE.get(snapKey);
+          if (Date.now() - snap.ts < 600000) {
+            hadSnapshot = true;
+            setDisplayUser(snap.displayUser);
+            if (snap.rankedStats) setRankedStats(snap.rankedStats);
+            if (snap.history) { setHistory(snap.history); setFullHistory(snap.history); }
+            if (snap.teammates) setTeammates(snap.teammates);
+            if (snap.topChamps) setTopChamps(snap.topChamps);
+            if (snap.roleStats) setRoleStats(snap.roleStats);
+            if (snap.masteryList) setMasteryList(snap.masteryList);
+            if (snap.lpGains) setLpGains(snap.lpGains);
+            setLoading(false);
+            setHistoryLoading(false);
+          }
+        }
+
+        if (isInitial && !hadSnapshot) setLoading(true);
+        setError(null);
         let user = null;
-        // CRITICAL: If we only have a name (from search bar), we MUST treat it as an external search
-        // and generate a PUUID to trigger the fetch logic below.
         let localTarget = targetSummoner;
         if (localTarget && !localTarget.puuid && localTarget.name) {
           localTarget = { ...localTarget, puuid: `ext~${localTarget.name}~${localTarget.region || 'EUW'}`, isExternal: true };
@@ -5029,215 +5743,293 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           if (cachedUser) {
             user = cachedUser;
           } else {
-            console.log("[ProfileView] Searching for targetSummoner:", localTarget);
             const { name, region, skipLcu, puuid } = (typeof localTarget === 'string')
               ? { name: localTarget, region: null, skipLcu: false, puuid: null }
               : localTarget;
-
             const currentRegion = currentUser?.region || 'EUW';
-
             let parsedRegion = region;
             if (!parsedRegion && puuid && puuid.startsWith('ext~')) {
               const parts = puuid.split('~');
-              if (parts.length >= 3) {
-                parsedRegion = parts[2];
-              }
+              if (parts.length >= 3) parsedRegion = parts[2];
             }
             const finalRegion = parsedRegion || currentRegion;
             const skipLcuFinal = skipLcu || (puuid && puuid.startsWith('ext~')) || (finalRegion !== currentRegion);
 
-            console.log(`[ProfileView] Search Params - Name: ${name}, Region: ${finalRegion}, skipLcu: ${skipLcuFinal}`);
+            // Optimistic seed when clicking a leaderboard/teammate row with a displayable name so page paints immediately
+            if (isInitial && !hadSnapshot && name) {
+              setDisplayUser({
+                displayName: name,
+                gameName: String(name).split('#')[0],
+                tagLine: String(name).includes('#') ? String(name).split('#')[1] : finalRegion,
+                region: finalRegion,
+                puuid: puuid || `ext~${name}~${finalRegion}`,
+                profileIconId: localTarget.iconId || 29,
+                summonerLevel: localTarget.level || 0,
+                isExternal: true
+              });
+              if (localTarget.tier && localTarget.tier !== 'UNRANKED') {
+                setRankedStats({
+                  queueMap: {
+                    RANKED_SOLO_5x5: {
+                      tier: localTarget.tier,
+                      division: localTarget.division || '',
+                      leaguePoints: localTarget.lp || 0,
+                      wins: localTarget.wins || 0,
+                      losses: localTarget.losses || 0
+                    },
+                    RANKED_FLEX_SR: { tier: 'UNRANKED', division: '' }
+                  }
+                });
+              }
+              setLoading(false);
+              setHistoryLoading(true);
+            }
 
-            // Force timeout after 45s to prevent infinite loading
             const searchPromise = window.ipcRenderer.invoke('lcu:search-summoner', name, finalRegion, skipLcuFinal, puuid);
-            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Search timed out")), 45000));
-
+            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("Search timed out")), 15000));
             try {
               user = await Promise.race([searchPromise, timeoutPromise]);
               cachedUser = user;
-              console.log("[ProfileView] Search successful. Result for", name, ":", user ? user.displayName : "NULL");
             } catch (err) {
-              console.error("[ProfileView] Search failed or timed out for", name, err);
               user = null;
             }
           }
         } else {
           user = currentUser;
-          console.log("[ProfileView] Using current profile:", user ? user.displayName : "NULL");
         }
 
-        if (user && (user.puuid || user.accountId)) { // Robust check
+        if (isCancelled) return;
+        if (user && (user.puuid || user.accountId)) {
           setDisplayUser(user);
-        } else {
-          console.warn("User not found or invalid", user);
-          setDisplayUser(null);
           setLoading(false);
-          return; // Stop here if user not found
+        } else {
+          if (!hadSnapshot) setDisplayUser(null);
+          setLoading(false);
+          setHistoryLoading(false);
+          return;
         }
 
-        // Safety Break: If puuid is missing (e.g. Scraper returned null/error object that wasn't caught), stop.
         if (!user.puuid) {
-          console.error("User object missing PUUID", user);
           setError(t('summoner_not_found'));
-          setDisplayUser(null); // Ensure we fall to error screen
+          setDisplayUser(null);
           setLoading(false);
           return;
         }
 
-        // Fetch phase first to set activeGame ASAP
-        const phase = await window.ipcRenderer.invoke('lcu:get-gameflow-phase');
-        setDebugPhase(phase || "Unknown");
-
-        // Live Game Check
-        let foundActiveGame = null;
-
-        // Fetch Friends to check status if not me
         const isMe = currentUser && user.puuid === currentUser.puuid;
+        const isExternal = Boolean(!isMe && (user?.isExternal || user?.accountId === 'external' || String(user.puuid).startsWith('ext~') || targetSummoner?.skipLcu));
+        const hasRiotKey = !!(overlaySettings?.riotApiKey);
+        const extId = user.isExternal ? user.puuid : (user.gameName ? `${user.gameName}#${user.tagLine || user.region || 'EUW'}` : user.displayName);
+        const userReg = user.region || currentUser?.region || 'EUW';
 
-        // 1. Check local session (Classic check)
-        // This covers "Me" and "Anyone in my game"
-        if (phase === 'InProgress') {
-          const session = await window.ipcRenderer.invoke('lcu:get-gameflow-session');
-          if (session && session.gameData) {
-            const allPlayers = [...(session.gameData.teamOne || []), ...(session.gameData.teamTwo || [])];
-            const isTargetInGame = allPlayers.some(p => p.puuid === user.puuid);
-
-            if (isTargetInGame) {
-              const liveData = isMe ? await window.ipcRenderer.invoke('live:get-all-data').catch(() => null) : null;
-              foundActiveGame = { session, liveData, phase };
+        if (isExternal && user.ranks) {
+          const soloR = user.ranks.solo || {};
+          const flexR = user.ranks.flex || {};
+          setRankedStats({
+            queueMap: {
+              RANKED_SOLO_5x5: {
+                tier: soloR.tier || user.tier || "UNRANKED",
+                division: soloR.division || user.division || "",
+                leaguePoints: soloR.lp || user.lp || 0,
+                wins: soloR.wins || user.wins || 0,
+                losses: soloR.losses || user.losses || 0,
+                winRatio: soloR.wins ? Math.round((soloR.wins / Math.max(1, soloR.wins + soloR.losses)) * 100) : 0
+              },
+              RANKED_FLEX_SR: {
+                tier: flexR.tier || "UNRANKED",
+                division: flexR.division || "",
+                leaguePoints: flexR.lp || 0,
+                wins: flexR.wins || 0,
+                losses: flexR.losses || 0
+              }
             }
-          }
+          });
+          setPresenceStatus('offline');
+          setLoading(false);
+          if (!hadSnapshot) setHistoryLoading(true);
         }
 
-        // 2. If NOT found locally, and NOT me, checks Friends Presence
-        if (!foundActiveGame && !isMe) {
-          try {
-            const friends = await window.ipcRenderer.invoke('lcu:get-friends');
-            if (friends && Array.isArray(friends)) {
-              const friend = friends.find(f => f.puuid === user.puuid);
-
-              if (friend) {
-                // Friend Found! Check status
-                // availability: 'chat' | 'dnd' | 'away' | 'mobile' | 'offline'
-                // lol: { gameStatus: 'inGame' | 'outOfGame', gameQueueType, timeStamp, ... }
-
-                // We can optionally force "Offline" UI if availability is offline, handled by render logic later
-                // But if gameStatus is inGame, we override Offline visual with "Partie en cours"
-
-                const lol = friend.lol || {};
-
-                if (lol.gameStatus === 'inGame') {
-                  // Champion Resolution Logic
-                  let champName = t('unknown');
-                  let isTFT = (lol.gameQueueType || "").includes("TFT");
-
-                  if (!isTFT) {
-                    // Try skinname first if valid string (sometimes empty)
-                    // skinname usually holds the champ name like "Ahri"
-                    if (lol.skinname && lol.skinname.length > 2) {
-                      champName = lol.skinname;
-                    } else if (lol.championId && championMap[lol.championId]) {
-                      // Fallback to ID map
-                      champName = championMap[lol.championId];
-                    }
-                  } else {
-                    champName = t('unknown'); // TFT specific request
-                  }
-
-                  // Queue Resolution
-                  const queueType = lol.gameQueueType || "";
-                  let qID = 0;
-                  if (queueType === 'RANKED_SOLO_5x5') qID = 420;
-                  else if (queueType === 'RANKED_FLEX_SR') qID = 440;
-                  else if (queueType === 'ARAM_UNRANKED_5x5') qID = 450;
-                  else if (queueType === 'NORMAL' || queueType === 'NORMAL_5x5_BLIND') qID = 430;
-                  else if (queueType === 'NORMAL_5x5_DRAFT') qID = 400;
-                  else if (queueType === 'PRACTICETOOL') qID = -1; // Custom
-
-                  // Construct Mock Session
-                  foundActiveGame = {
-                    phase: 'InProgress',
-                    liveData: {
-                      gameData: {
-                        gameTime: (Date.now() - (lol.timeStamp || Date.now())) / 1000
-                      },
-                      activePlayer: {
-                        championName: champName // Fixes visual display directly
-                      }
-                    },
-                    session: {
-                      gameData: {
-                        gameType: qID === -1 ? 'CUSTOM_GAME' : 'CLASSIC',
-                        queue: { id: qID },
-                        isCustomGame: qID === -1
-                      }
-                    },
-                    isFriendPresence: true,
-                    friendData: {
-                      ...friend,
-                      gameId: lol.gameId,
-                      platformId: friend.platformId || 'EUW1' // Fallback for EUW users
-                    }
-                  };
+        // Non-blocking background live presence check
+        if (!isExternal) {
+          (async () => {
+            try {
+              const phase = await window.ipcRenderer.invoke('lcu:get-gameflow-phase').catch(() => 'None');
+              if (isCancelled) return;
+              setDebugPhase(phase || "Unknown");
+              let foundActiveGame = null;
+              if (phase === 'InProgress') {
+                const session = await window.ipcRenderer.invoke('lcu:get-gameflow-session').catch(() => null);
+                const allPlayers = [...(session?.gameData?.teamOne || []), ...(session?.gameData?.teamTwo || [])];
+                if (allPlayers.some(p => p.puuid === user.puuid)) {
+                  const liveData = isMe ? await window.ipcRenderer.invoke('live:get-all-data').catch(() => null) : null;
+                  foundActiveGame = { session, liveData, phase };
                 }
               }
-
-              // Set presence status
-              if (foundActiveGame) {
-                setPresenceStatus('ingame');
-              } else if (friend.availability === 'chat' || friend.availability === 'away' || friend.availability === 'dnd') {
-                setPresenceStatus('online');
-              } else {
-                setPresenceStatus('offline');
+              if (!foundActiveGame && !isMe) {
+                const friends = await window.ipcRenderer.invoke('lcu:get-friends').catch(() => null);
+                const friend = Array.isArray(friends) ? friends.find(f => f.puuid === user.puuid) : null;
+                if (friend?.lol?.gameStatus === 'inGame') {
+                  const lol = friend.lol;
+                  const queueType = lol.gameQueueType || "";
+                  const qMap = { RANKED_SOLO_5x5: 420, RANKED_FLEX_SR: 440, ARAM_UNRANKED_5x5: 450, NORMAL: 430, NORMAL_5x5_BLIND: 430, NORMAL_5x5_DRAFT: 400, PRACTICETOOL: -1 };
+                  const qID = qMap[queueType] || 0;
+                  foundActiveGame = {
+                    phase: 'InProgress',
+                    liveData: { gameData: { gameTime: (Date.now() - (lol.timeStamp || Date.now())) / 1000 }, activePlayer: { championName: lol.skinname || championMap[lol.championId] || t('unknown') } },
+                    session: { gameData: { gameType: qID === -1 ? 'CUSTOM_GAME' : 'CLASSIC', queue: { id: qID }, isCustomGame: qID === -1 } },
+                    isFriendPresence: true,
+                    friendData: { ...friend, gameId: lol.gameId, platformId: friend.platformId || 'EUW1' }
+                  };
+                  setPresenceStatus('ingame');
+                } else if (friend && ['chat', 'away', 'dnd'].includes(friend.availability)) setPresenceStatus('online');
+                else setPresenceStatus('offline');
               }
-            }
-          } catch (e) {
-            console.warn("Failed to check friends status", e);
-          }
+              if (!isCancelled) setActiveGame(foundActiveGame);
+            } catch (e) {}
+          })();
+        } else {
+          setActiveGame(null);
         }
 
-        setActiveGame(foundActiveGame);
+        const applyProcessedGames = (rawGamesList, resolvedStats, resolvedMastery) => {
+          if (isCancelled) return;
+          const gamesList = [...(rawGamesList || [])].sort((a, b) => (b.gameCreation || 0) - (a.gameCreation || 0));
+          setHistory(gamesList);
+          setFullHistory(gamesList);
+
+          if (gamesList.length > 0) {
+            const lastGame = gamesList[0];
+            const identity = lastGame.participantIdentities?.find(i => i.player.puuid === user.puuid);
+            const part = identity ? lastGame.participants?.find(p => p.participantId === identity.participantId) : null;
+            if (part) {
+              setLastChampId(part.championId || 157);
+              setLastChampName(part.championName || CHAMP_ID_TO_NAME[part.championId] || "Yasuo");
+            }
+
+            const champStats = {};
+            const roleCounts = { TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, SUPPORT: 0, total: 0 };
+            gamesList.slice(0, 50).forEach(g => {
+              const iden = g.participantIdentities?.find(i => i.player.puuid === user.puuid);
+              const pt = iden ? g.participants?.find(p => p.participantId === iden.participantId) : null;
+              if (!pt) return;
+              const cName = pt.championName && pt.championName !== "Unknown" ? pt.championName : (championMap[pt.championId] || CHAMP_ID_TO_NAME[pt.championId] || "Unknown");
+              if (!champStats[cName]) champStats[cName] = { name: cName, count: 0, wins: 0, k: 0, d: 0, a: 0 };
+              const s = champStats[cName];
+              s.count++;
+              if (pt.stats?.win) s.wins++;
+              if (pt.stats) { s.k += pt.stats.kills || 0; s.d += pt.stats.deaths || 0; s.a += pt.stats.assists || 0; }
+
+              if ([400, 420, 440].includes(parseInt(g.queueId))) {
+                const exp = (pt.teamPosition || pt.individualPosition || pt.position || "").toUpperCase();
+                const pos = exp || (pt.timeline?.lane || pt.lane || "").toUpperCase();
+                const subRole = (pt.timeline?.role || pt.role || "").toUpperCase();
+                const hasSmite = pt.spell1Id === 11 || pt.spell2Id === 11;
+                if (exp === 'UTILITY' || subRole.includes('SUPPORT') || pos === 'UTILITY' || pos === 'SUPPORT') { roleCounts.SUPPORT++; roleCounts.total++; }
+                else if (exp === 'BOTTOM' || exp === 'BOT' || subRole === 'DUO_CARRY' || pos === 'BOTTOM' || pos === 'BOT') { roleCounts.BOTTOM++; roleCounts.total++; }
+                else if (exp === 'JUNGLE' || exp === 'JGL' || ((pos === 'JUNGLE' || pos === 'JGL') && hasSmite)) { roleCounts.JUNGLE++; roleCounts.total++; }
+                else if (exp === 'TOP' || pos === 'TOP') { roleCounts.TOP++; roleCounts.total++; }
+                else if (exp === 'MIDDLE' || exp === 'MID' || pos === 'MIDDLE' || pos === 'MID') { roleCounts.MIDDLE++; roleCounts.total++; }
+              }
+            });
+            const sortedChamps = Object.values(champStats).sort((a, b) => b.count - a.count).slice(0, 7);
+            setTopChamps(sortedChamps);
+            setRoleStats(roleCounts);
+
+            // Compute teammates fast (skip redundant LCU calls via in-memory detail cache)
+            const gamesForTeammates = gamesList.filter(g => g.queueId !== 0 && !g.isTft).slice(0, 40);
+            Promise.all(gamesForTeammates.map(g => {
+              if (g.isExternal || (g.participants && g.participants.length > 5)) return Promise.resolve(g);
+              const cid = String(g.gameId);
+              if (PROFILE_GAME_DETAIL_CACHE.has(cid)) return Promise.resolve(PROFILE_GAME_DETAIL_CACHE.get(cid));
+              return window.ipcRenderer.invoke('lcu:get-game', g.gameId)
+                .then(res => {
+                  const resolvedG = res?.participants ? res : g;
+                  if (PROFILE_GAME_DETAIL_CACHE.size >= 120) {
+                    PROFILE_GAME_DETAIL_CACHE.delete(PROFILE_GAME_DETAIL_CACHE.keys().next().value);
+                  }
+                  PROFILE_GAME_DETAIL_CACHE.set(cid, resolvedG);
+                  return resolvedG;
+                })
+                .catch(() => g);
+            })).then(fullGames => {
+              if (isCancelled) return;
+              const partnerCounts = {};
+              const clean = s => (s || "").toLowerCase().replace(/\s/g, '').split('#')[0];
+              const userName = clean(user.gameName || user.displayName || user.summonerName);
+              fullGames.filter(g => g?.participants?.length > 1).forEach(g => {
+                const identities = g.participantIdentities || [];
+                const participants = g.participants || [];
+                let myPart = null;
+                if (user.puuid) {
+                  const id = identities.find(i => i.player?.puuid == user.puuid);
+                  myPart = id ? participants.find(p => p.participantId == id.participantId) : participants.find(p => p.puuid == user.puuid);
+                }
+                if (!myPart && userName) {
+                  const id = identities.find(i => i.player && clean(i.player.gameName || i.player.summonerName) === userName);
+                  myPart = id ? participants.find(p => p.participantId == id.participantId) : participants.find(p => clean(p.gameName || p.summonerName || p.riotIdGameName) === userName);
+                }
+                if (!myPart) return;
+                const team = g.teams?.find(tm => tm.teamId == myPart.teamId);
+                const won = team ? (team.win === 'Win' || team.win === true || team.win === "true") : !!myPart.stats?.win;
+                participants.forEach(p => {
+                  if (p.teamId != myPart.teamId || p.participantId == myPart.participantId) return;
+                  const id = identities.find(i => i.participantId == p.participantId);
+                  const puuid = p.puuid || id?.player?.puuid;
+                  if (p.botDifficulty || puuid === "0" || puuid === "00000000-0000-0000-0000-000000000000") return;
+                  if (id?.player && (id.player.summonerId === 0 || id.player.summonerId === "0" || id.player.summonerId === "")) return;
+                  const name = id?.player?.gameName || id?.player?.summonerName || p.gameName || p.riotIdGameName || p.summonerName;
+                  const tag = id?.player?.tagLine || p.riotIdTagLine || "";
+                  const icon = id?.player?.profileIcon || p.profileIconId || 29;
+                  if (!name) return;
+                  const displayName = name.trim();
+                  if (userName && clean(displayName) === userName) return;
+                  const searchName = tag ? `${displayName}#${tag}` : displayName;
+                  const key = searchName.toLowerCase().replace(/\s+/g, '');
+                  if (!partnerCounts[key]) {
+                    partnerCounts[key] = { name: displayName, searchName, puuid, championId: p.championId, count: 0, wins: 0, icon, lastSeen: g.gameCreation || 0 };
+                  } else if ((g.gameCreation || 0) > partnerCounts[key].lastSeen) {
+                    partnerCounts[key].lastSeen = g.gameCreation || 0;
+                    if (icon && icon !== 29) partnerCounts[key].icon = icon;
+                  }
+                  partnerCounts[key].count++;
+                  if (won) partnerCounts[key].wins++;
+                });
+              });
+              const calculatedTeammates = Object.values(partnerCounts).sort((a, b) => b.count - a.count || (b.wins / Math.max(1, b.count)) - (a.wins / Math.max(1, a.count))).slice(0, 10);
+              setTeammates(calculatedTeammates);
+              if (snapKey) {
+                const prev = PROFILE_SNAPSHOT_CACHE.get(snapKey) || {};
+                PROFILE_SNAPSHOT_CACHE.set(snapKey, { ...prev, displayUser: user, rankedStats: resolvedStats || prev.rankedStats, history: gamesList, teammates: calculatedTeammates, topChamps: sortedChamps, roleStats: roleCounts, masteryList: resolvedMastery || prev.masteryList, ts: Date.now() });
+              }
+            }).catch(() => {});
+          }
+        };
 
         if (user && user.puuid) {
-          const isExternal = user?.isExternal || targetSummoner?.skipLcu;
-          const hasRiotKey = !!(overlaySettings?.riotApiKey);
-
-          const [stats, matches, mastery] = await Promise.all([
+          // STAGE 1 (FAST < 400ms): Fetch Rank + Page 0 (20 recent games lightweight) + LCU Mastery in parallel
+          const [stats, fastMatches, lcuMastery] = await Promise.all([
             isExternal
               ? Promise.resolve({ error: "scraper has stats in user object" })
-              : window.ipcRenderer.invoke('lcu:get-ranked-stats', user.puuid),
-
+              : window.ipcRenderer.invoke('lcu:get-ranked-stats', user.puuid).catch(() => null),
             isExternal
-              ? window.ipcRenderer.invoke('scraper:get-match-history', user.isExternal ? user.puuid : (user.gameName ? `${user.gameName}#${user.tagLine}` : user.displayName), user.region)
-              : window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 0, 150),
-
+              ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 1, 0, false).catch(() => null)
+              : window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 0, 20).catch(() => null),
             isExternal
               ? Promise.resolve([])
-              : window.ipcRenderer.invoke('lcu:get-champion-mastery', user.puuid)
+              : window.ipcRenderer.invoke('lcu:get-champion-mastery', user.puuid).catch(() => [])
           ]);
 
-          // Normalize League Stats if from Riot API or Scraper
+          if (isCancelled) return;
+          if (Array.isArray(lcuMastery) && lcuMastery.length > 0) setMasteryList(lcuMastery);
+
           let normalizedStats = stats;
-          if (isExternal) { // FIXED!
+          if (isExternal) {
             const solo = user.ranks?.solo || {};
             const flex = user.ranks?.flex || {};
             normalizedStats = {
               queueMap: {
-                RANKED_SOLO_5x5: {
-                  tier: solo.tier || user.tier || "UNRANKED",
-                  division: solo.division || user.division || "",
-                  leaguePoints: solo.lp || user.lp || 0,
-                  wins: solo.wins || user.wins || 0,
-                  losses: solo.losses || user.losses || 0,
-                  winRatio: solo.wins ? Math.round((solo.wins / (solo.wins + solo.losses)) * 100) : 0
-                },
-                RANKED_FLEX_SR: { 
-                  tier: flex.tier || "UNRANKED", 
-                  division: flex.division || "",
-                  leaguePoints: flex.lp || 0,
-                  wins: flex.wins || 0,
-                  losses: flex.losses || 0
-                }
+                RANKED_SOLO_5x5: { tier: solo.tier || user.tier || "UNRANKED", division: solo.division || user.division || "", leaguePoints: solo.lp || user.lp || 0, wins: solo.wins || user.wins || 0, losses: solo.losses || user.losses || 0, winRatio: solo.wins ? Math.round((solo.wins / Math.max(1, solo.wins + solo.losses)) * 100) : 0 },
+                RANKED_FLEX_SR: { tier: flex.tier || "UNRANKED", division: flex.division || "", leaguePoints: flex.lp || 0, wins: flex.wins || 0, losses: flex.losses || 0 }
               }
             };
           } else if (hasRiotKey && Array.isArray(stats)) {
@@ -5250,306 +6042,129 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               }
             };
           }
+          if (normalizedStats?.queueMap) setRankedStats(normalizedStats);
 
-          setRankedStats(normalizedStats);
-
-          if (!matches) {
-            console.warn("Matches returned null");
+          const stage1Games = fastMatches?.games?.games || fastMatches?.games || (Array.isArray(fastMatches) ? fastMatches : []);
+          if (stage1Games.length > 0) {
+            applyProcessedGames(stage1Games, normalizedStats, lcuMastery);
           }
+          setLoading(false);
+          setHistoryLoading(false);
 
-          if (matches) {
-            const gamesList = matches.games?.games || matches.games || (Array.isArray(matches) ? matches : []);
+          // STAGE 2 (BACKGROUND HYDRATION): Fetch ONLY remaining pages (startPage=1, NOT repeating Page 0!) + Mastery + LP gains once
+          const regionForLp = user.region || currentUser?.region || 'EUW';
+          const nameForLp = (user.gameName && user.tagLine) ? `${user.gameName}#${user.tagLine}` : (user.gameName || user.displayName || user.summonerName);
 
-            if (gamesList.length > 0) {
-              const recentGames = gamesList; // Use all 50
+          Promise.all([
+            isExternal ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 3, 1, false).catch(() => null)
+              : window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 20, 80).catch(() => null),
+            !isExternal && extId ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 3, 0, false).catch(() => null) : Promise.resolve(null),
+            !isExternal ? window.ipcRenderer.invoke('lcu:get-tft-match-history', user.puuid, 0, 30).catch(() => []) : Promise.resolve([]),
+            (!lcuMastery || lcuMastery.length === 0) && extId ? window.ipcRenderer.invoke('scraper:get-external-mastery', extId, userReg).catch(() => []) : Promise.resolve(lcuMastery)
+          ]).then(([deepMatches, extraExtMatches, tftMatches, finalMastery]) => {
+            if (isCancelled) return;
+            if (Array.isArray(finalMastery) && finalMastery.length > 0) setMasteryList(finalMastery);
 
-              const gamesForTeammates = recentGames.filter(g => g.queueId !== 0).slice(0, 15);
-
-              setHistory(recentGames.slice(0, 20)); // Show 20 in history list
-              setFullHistory(recentGames); // All 50 for the rank estimators / graphs
-
-              // Set Last Champ ID
-              const lastGame = recentGames[0];
-              const identity = lastGame.participantIdentities.find(i => i.player.puuid === user.puuid);
-              if (identity) {
-                const part = lastGame.participants.find(p => p.participantId === identity.participantId);
-                if (part) {
-                  setLastChampId(part.championId || 157);
-                  setLastChampName(part.championName || CHAMP_ID_TO_NAME[part.championId] || "Yasuo");
+            let combined = [...stage1Games];
+            const appendUnique = (arr) => {
+              const seen = new Set(combined.map(g => String(g.gameId)));
+              (arr || []).forEach(g => {
+                if (!seen.has(String(g.gameId))) {
+                  seen.add(String(g.gameId));
+                  combined.push(g);
                 }
-              }
-
-              // --- CALC TOP CHAMPS FROM ALL RECENT GAMES (Summary) ---
-              // This runs immediately without waiting for full game details
-              try {
-                const champStats = {};
-                const roleCounts = { TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, SUPPORT: 0, total: 0 };
-
-                recentGames.slice(0, 50).forEach(g => {
-                  // Find self in summary
-                  const iden = g.participantIdentities.find(i => i.player.puuid === user.puuid);
-                  if (!iden) return;
-
-                  const part = g.participants.find(p => p.participantId === iden.participantId);
-                  if (!part) return;
-
-                  // Champ Stats
-                  const cid = part.championId;
-                  // Scraper provides part.championName, if native LCU we use championMap
-                  const cName = part.championName && part.championName !== "Unknown" ? part.championName : (championMap[cid] || "Unknown");
-
-                  if (!champStats[cName]) {
-                    champStats[cName] = { name: cName, count: 0, wins: 0, k: 0, d: 0, a: 0 };
-                  }
-
-                  const s = champStats[cName];
-                  s.count++;
-                  if (part.stats && part.stats.win) s.wins++;
-                  if (part.stats) {
-                    s.k += part.stats.kills || 0;
-                    s.d += part.stats.deaths || 0;
-                    s.a += part.stats.assists || 0;
-                  }
-
-                  // Role Stats - User exactly requested Draft, SoloQ, Flex
-                  const qId = parseInt(g.queueId);
-                  const isSR = [400, 420, 440].includes(qId);
-
-                  if (isSR) {
-                    const explicitTeamPos = (part.teamPosition || part.individualPosition || part.position || "").toUpperCase();
-                    const pos = explicitTeamPos || (part.timeline?.lane || part.lane || "").toUpperCase();
-                    const subRole = (part.timeline?.role || part.role || "").toUpperCase();
-                    const hasSmite = part.spell1Id === 11 || part.spell2Id === 11;
-
-                    let validRole = true;
-                    if (explicitTeamPos === 'UTILITY' || subRole === 'DUO_SUPPORT' || subRole === 'SUPPORT' || pos === 'UTILITY' || pos === 'SUPPORT') {
-                      roleCounts.SUPPORT++;
-                    } else if (explicitTeamPos === 'BOTTOM' || explicitTeamPos === 'BOT' || subRole === 'DUO_CARRY' || pos === 'BOTTOM' || pos === 'BOT') {
-                      roleCounts.BOTTOM++;
-                    } else if (explicitTeamPos === 'JUNGLE' || explicitTeamPos === 'JGL' || ((pos === 'JUNGLE' || pos === 'JGL') && hasSmite)) {
-                      roleCounts.JUNGLE++;
-                    } else if (explicitTeamPos === 'TOP' || pos === 'TOP') {
-                      roleCounts.TOP++;
-                    } else if (explicitTeamPos === 'MIDDLE' || explicitTeamPos === 'MID' || pos === 'MIDDLE' || pos === 'MID') {
-                      roleCounts.MIDDLE++;
-                    } else {
-                      validRole = false;
-                    }
-
-                    if (validRole) {
-                      roleCounts.total++;
-                    }
-                  }
-                });
-
-                const sortedChamps = Object.values(champStats).sort((a, b) => b.count - a.count).slice(0, 7);
-                setTopChamps(sortedChamps);
-                setRoleStats(roleCounts);
-              } catch (e) {
-                console.error("Top Champ Calc Error", e);
-              }
-
-              // Fetch LP Gains & Rank History parallel - Optimized: Only if missing or search
-              const regionForLp = user.region || currentUser?.region || 'EUW';
-              const nameForLp = (user.gameName && user.tagLine) ? `${user.gameName}#${user.tagLine}` : (user.gameName || user.displayName || user.summonerName);
-
-              if (!lpGainsFetchedRef.current || isInitial) {
-                window.ipcRenderer.invoke('scraper:get-recent-lp', nameForLp, regionForLp)
-                  .then(data => { 
-                    if (data?.length) {
-                      setLpGains(data);
-                      lpGainsFetchedRef.current = true;
-                    }
-                  })
-                  .catch(err => console.log('LP error', err));
-              }
-
-              // Pre-fetch rank history so it's ready for the graph modal
-              if (isInitial) {
-                window.ipcRenderer.invoke('scraper:get-rank-history', nameForLp, regionForLp)
-                  .catch(err => console.log('Rank history pre-fetch error', err));
-              }
-
-              // Fetch full games parallel for TEAMMATES
-              Promise.all(gamesForTeammates.map(g =>
-                window.ipcRenderer.invoke('lcu:get-game', g.gameId)
-                  .then(res => (res && res.participants) ? res : g)
-                  .catch(() => g)
-              )).then(fullGames => {
-                const validGames = fullGames.filter(g => g && g.participants && g.participants.length > 1);
-                const partnerCounts = {};
-
-                validGames.forEach(g => {
-                  try {
-
-                    const identities = g.participantIdentities || [];
-                    const participants = g.participants || [];
-
-                    if (!user || !participants.length) return;
-
-                    const clean = s => (s || "").toLowerCase().replace(/\s/g, '').split('#')[0];
-                    const userName = clean(user.gameName || user.displayName || user.summonerName);
-                    const userPuuid = user.puuid;
-                    const userSummonerId = user.summonerId;
-
-                    let myPart = null;
-
-                    // Strategy 1: PUUID (Best)
-                    if (userPuuid) {
-                      const id = identities.find(i => i.player && i.player.puuid == userPuuid);
-                      if (id) {
-                        myPart = participants.find(p => p.participantId == id.participantId);
-                      } else {
-                        myPart = participants.find(p => p.puuid == userPuuid);
-                      }
-                    }
-
-                    // Strategy 2: Summoner ID
-                    if (!myPart && userSummonerId) {
-                      const id = identities.find(i => i.player && i.player.summonerId == userSummonerId);
-                      if (id) {
-                        myPart = participants.find(p => p.participantId == id.participantId);
-                      }
-                    }
-
-                    // Strategy 3: Name
-                    if (!myPart && userName) {
-                      const id = identities.find(i => i.player && clean(i.player.gameName || i.player.summonerName) === userName);
-                      if (id) {
-                        myPart = participants.find(p => p.participantId == id.participantId);
-                      } else {
-                        myPart = participants.find(p => {
-                          const pName = clean(p.gameName || p.summonerName || p.riotIdGameName);
-                          return pName === userName;
-                        });
-                      }
-                    }
-
-                    if (!myPart) return;
-
-                    const myTeamId = myPart.teamId;
-
-                    // Determine win via Team (more robust than stats.win)
-                    const team = g.teams ? g.teams.find(t => t.teamId == myTeamId) : null;
-                    const won = team ? (team.win === 'Win' || team.win === true || team.win === "true") : (myPart.stats && myPart.stats.win);
-
-                    // Scan for teammates
-                    // Scan for teammates
-                    participants.forEach(p => {
-                      if (p.teamId != myTeamId) return;
-                      if (p.participantId == myPart.participantId) return; // Skip self
-
-                      // Detect and skip bots instantly
-                      const id = identities.find(i => i.participantId == p.participantId);
-                      let puuid = p.puuid || (id && id.player && id.player.puuid);
-
-                      // Only filter if we POSITIVELY know it's a bot. Missing PUUID does not mean bot in LCU match format.
-                      if (p.botDifficulty || puuid === "0" || puuid === "00000000-0000-0000-0000-000000000000") return;
-                      if (id && id.player && (id.player.summonerId === 0 || id.player.summonerId === "0" || id.player.summonerId === "")) return;
-
-                      // Try to get Name + Tag
-                      let name = p.gameName || p.riotIdGameName || p.summonerName;
-                      let tag = p.riotIdTagLine || "";
-                      let icon = p.profileIconId || 29;
-
-                      if (id && id.player) {
-                        name = id.player.gameName || id.player.summonerName || name;
-                        tag = id.player.tagLine || tag;
-                        icon = id.player.profileIcon || icon;
-                      }
-
-                      if (!name) return;
-
-                      // Ensure tag exists if possible (default to region if needed, but let's try empty first)
-                      // Actually, for search we WANT the tag.
-
-                      const displayName = name.trim();
-                      const searchName = tag ? `${displayName}#${tag}` : displayName;
-
-                      // Extra safety: Skip if name matches user
-                      if (userName && clean(displayName) === userName) return;
-
-                      // Key by searchName to handle duplicates of same name different tag
-                      const key = searchName;
-
-                      if (!partnerCounts[key]) {
-                        partnerCounts[key] = {
-                          name: displayName,      // Visual Name
-                          searchName: searchName, // Actual ID for API
-                          puuid: puuid,
-                          championId: p.championId,
-                          count: 0,
-                          wins: 0,
-                          icon: icon,
-                          lastSeen: g.gameCreation || 0
-                        };
-                      }
-
-                      partnerCounts[key].count++;
-                      if (won) {
-                        partnerCounts[key].wins++;
-                      }
-                    });
-                  } catch (e) {
-                    console.error("Error processing game for teammates", e);
-                  }
-                });
-
-                const calculatedTeammates = Object.values(partnerCounts).sort((a, b) => b.count - a.count || b.lastSeen - a.lastSeen).slice(0, 7);
-
-                setTeammates(calculatedTeammates);
-              }).catch(err => console.error("Teammates error", err));
-            } else {
+              });
+            };
+            appendUnique(deepMatches?.games?.games || deepMatches?.games || (Array.isArray(deepMatches) ? deepMatches : []));
+            appendUnique(extraExtMatches?.games?.games || []);
+            appendUnique(tftMatches);
+            if (combined.length > stage1Games.length) {
+              applyProcessedGames(combined, normalizedStats, finalMastery);
+            } else if (combined.length === 0) {
               setHistory([]);
-              setTeammates([{
-                name: `No recent players found`,
-                count: 0,
-                wins: 0,
-                icon: 29,
-                isInfo: true
-              }]);
+              setTeammates([{ name: t('no_partners') || 'No recent players found', count: 0, wins: 0, icon: 29, isInfo: true }]);
             }
+          }).catch(() => {});
+
+          if (!lpGainsFetchedRef.current) {
+            lpGainsFetchedRef.current = true;
+            const liveRanksPayload = normalizedStats?.queueMap ? {
+              solo: normalizedStats.queueMap.RANKED_SOLO_5x5,
+              flex: normalizedStats.queueMap.RANKED_FLEX_SR
+            } : null;
+            window.ipcRenderer.invoke('scraper:get-recent-lp', nameForLp, regionForLp, null, liveRanksPayload, isExternal ? null : user.puuid)
+              .then(data => {
+                if (!isCancelled && data?.length) {
+                  setLpGains(data);
+                }
+              }).catch(() => {});
           }
         }
-
       } catch (e) {
         console.error("Profile Fetch Error", e);
         setError(e.message);
       } finally {
         isFetching = false;
-        if (isInitial) setLoading(false);
+        if (isInitial) {
+          setLoading(false);
+          setHistoryLoading(false);
+        }
       }
     }
 
-    // Reset Critical States on prop change to avoid stale data
-    setHistory([]);
-    setFullHistory([]);
-    setActiveGame(null);
-    setTeammates([]);
-    setLpGains([]);
+    // Only reset if we have no instant cached snapshot — wipe ALL previous user state cleanly to prevent flicker
+    const hasFreshSnap = snapKey && PROFILE_SNAPSHOT_CACHE.has(snapKey) && (Date.now() - PROFILE_SNAPSHOT_CACHE.get(snapKey).ts < 600000);
+    if (!hasFreshSnap) {
+      if (targetSummoner) setDisplayUser(null);
+      setRankedStats(null);
+      setHistory([]);
+      setFullHistory([]);
+      setTopChamps([]);
+      setRoleStats({ TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, SUPPORT: 0, total: 0 });
+      setLastChampId(null);
+      setLastChampName('');
+      setActiveGame(null);
+      setTeammates([]);
+      setMasteryList([]);
+      setLpGains([]);
+      setHistoryLoading(true);
+    }
     lpGainsFetchedRef.current = false;
 
-    fetchData(true); // Initial run IS initial
-    intervalId = setInterval(() => fetchData(false), 10000); // Interval runs are NOT initial
-    return () => clearInterval(intervalId);
-  }, [currentUser, targetSummoner, championMap]);
+    fetchData(true);
+    const isExtTarget = Boolean(targetSummoner && (targetSummoner.skipLcu || targetSummoner.isExternal || String(targetSummoner.puuid || '').startsWith('ext~')));
+    if (!isExtTarget) {
+      intervalId = setInterval(() => fetchData(false), 30000);
+    }
+    return () => { isCancelled = true; if (intervalId) clearInterval(intervalId); };
+  }, [currentUser?.puuid, targetKey]);
 
   const solo = rankedStats?.queueMap?.RANKED_SOLO_5x5 || { tier: 'UNRANKED', division: '' };
   const tierIcon = (solo.tier && solo.tier !== 'UNRANKED')
     ? `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-${solo.tier.toLowerCase()}.png`
     : `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-emblem/emblem-unranked.png`;
 
-  // Cache-bust banner to ensure update
   const lastChampNameLocal = lastChampName || CHAMP_ID_TO_NAME[lastChampId] || "Yasuo";
-  const bannerSrc = lastChampId ? `https://cdn.communitydragon.org/latest/champion/${lastChampId}/splash-art/centered?ts=${Date.now()}` : `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(lastChampNameLocal)}_0.jpg`;
+  const bannerSrc = lastChampId ? `https://cdn.communitydragon.org/latest/champion/${lastChampId}/splash-art/centered` : `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(lastChampNameLocal)}_0.jpg`;
 
   // Filter Logic
   const filteredHistory = history.filter(game => {
+    const q = Number(game.queueId ?? -1);
+    const mode = String(game.gameMode || '').toUpperCase();
+    const gType = String(game.gameType || '').toUpperCase();
+    const isTft = Boolean(game.isTft || mode === 'TFT' || [1090, 1100, 1110, 1130, 1160, 1170, 1210, 1220].includes(q));
+    const isAramArena = !isTft && ([450, 900, 1020, 1700, 1710, 1900].includes(q) || mode === 'ARAM' || mode === 'CHERRY' || mode === 'URF');
+    const isRanked5c5 = [410, 460, 470, 700, 720, 740, 40].includes(q);
+    const isDraft = [400, 430, 490].includes(q);
+    const isCustomOrClassic = isTft || q === 0 || gType === 'CUSTOM_GAME' || [830, 840, 850, 870, 880, 890, 2000, 2010, 2020, 2, 14].includes(q);
+
     if (filter === 'All') return true;
-    if (filter === 'Solo') return game.queueId === 420;
-    if (filter === 'Flex') return game.queueId === 440;
-    if (filter === 'Draft') return game.queueId === 400;
-    if (filter === 'Others') return ![420, 440, 400].includes(game.queueId);
+    if (filter === 'Solo') return q === 420;
+    if (filter === 'Flex') return q === 440;
+    if (filter === 'Ranked5c5') return isRanked5c5;
+    if (filter === 'Draft') return isDraft;
+    if (filter === 'AramArena') return isAramArena;
+    if (filter === 'Others') return isCustomOrClassic;
     return true;
   });
 
@@ -5579,61 +6194,93 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
   }, [history, displayUser]);
 
   const lensData = React.useMemo(() => {
-    if (!history || history.length === 0) return { aggression: 50, survival: 50, vision: 50, farming: 50, objective: 50, playstyle: "Unknown", focus: "Play More" };
+    if (!history || history.length === 0) {
+      return { aggression: 50, survival: 50, vision: 50, farming: 50, objective: 50, recentWinRate: 0.5, gamesAnalyzed: 0, dominantRole: 'MIDDLE', playstyle: "Unknown", focus: "Play More" };
+    }
 
     let totalKills = 0, totalDeaths = 0, totalAssists = 0;
     let totalVision = 0, totalCS = 0, totalTime = 0;
-    let totalObjDmg = 0;
-    let gameCount = history.length;
+    let totalObjDmg = 0, winsCount = 0, gameCount = 0;
+    let kpSum = 0, kpGames = 0;
+    const roleTally = { TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, UTILITY: 0 };
+
+    const cleanTargetName = (displayUser?.gameName || displayUser?.displayName || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
 
     history.forEach(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
+      const id = g.participantIdentities?.find(i => i.player?.puuid === displayUser?.puuid)?.participantId;
+      let p = g.participants?.find(part => part.participantId === id || part.puuid === displayUser?.puuid);
+      if (!p && cleanTargetName) {
+        p = g.participants?.find(part => (part.summonerName || '').toLowerCase().replace(/\s+/g, '').split('#')[0] === cleanTargetName);
+      }
       if (p && p.stats) {
+        gameCount++;
+        if (p.stats.win) winsCount++;
         totalKills += (p.stats.kills || 0);
         totalDeaths += (p.stats.deaths || 0);
         totalAssists += (p.stats.assists || 0);
         totalVision += (p.stats.visionScore || 0);
         totalCS += ((p.stats.totalMinionsKilled || 0) + (p.stats.neutralMinionsKilled || 0));
-        const durationSec = g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration;
+        const durationSec = (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 1200;
         totalTime += durationSec;
-        totalObjDmg += (p.stats.damageDealtToObjectives || 0);
+        totalObjDmg += (p.stats.totalDamageDealtToObjectives ?? p.stats.damageDealtToObjectives ?? 0);
+
+        const rawPos = String(p.teamPosition || p.individualPosition || p.timeline?.lane || '').toUpperCase();
+        if (rawPos.includes('TOP')) roleTally.TOP++;
+        else if (rawPos.includes('JUNGLE') || p.spell1Id === 11 || p.spell2Id === 11) roleTally.JUNGLE++;
+        else if (rawPos.includes('SUPP') || rawPos.includes('UTIL')) roleTally.UTILITY++;
+        else if (rawPos.includes('BOT') || rawPos.includes('ADC')) roleTally.BOTTOM++;
+        else if (rawPos.includes('MID')) roleTally.MIDDLE++;
+
+        if (g.participants?.length > 1) {
+          const teamKills = g.participants.filter(tp => tp.teamId === p.teamId).reduce((acc, tp) => acc + (tp.stats?.kills || 0), 0);
+          if (teamKills > 0) {
+            kpSum += ((p.stats.kills || 0) + (p.stats.assists || 0)) / teamKills;
+            kpGames++;
+          }
+        }
       }
     });
 
+    if (gameCount === 0) {
+      return { aggression: 50, survival: 50, vision: 50, farming: 50, objective: 50, recentWinRate: 0.5, gamesAnalyzed: 0, dominantRole: 'MIDDLE', playstyle: "Unknown", focus: "Play More" };
+    }
+
+    const dominantRole = Object.entries(roleTally).sort((a, b) => b[1] - a[1])[0]?.[0] || 'MIDDLE';
     const avgKDA = (totalKills + totalAssists) / Math.max(1, totalDeaths);
     const avgVision = totalVision / gameCount;
-    const avgCSM = totalCS / (Math.max(1, totalTime) / 60);
+    const totalMin = Math.max(1, totalTime / 60);
+    const avgCSM = totalCS / totalMin;
     const avgDeaths = totalDeaths / gameCount;
     const avgObjDmg = totalObjDmg / gameCount;
+    const avgKP = kpGames > 0 ? kpSum / kpGames : 0.45;
+    const recentWinRate = winsCount / gameCount;
 
     let playstyle = "Tactical Specialist";
     if (avgKDA > 4.5 && avgCSM > 7) playstyle = "Complete Carry";
     else if (avgKDA > 4) playstyle = "Aggressive Carry";
-    else if (avgKDA > 3.5 && avgDeaths > 6) playstyle = "Berserker";
+    else if (avgKDA > 3.2 && avgDeaths > 6) playstyle = "Berserker";
     else if (avgCSM > 8) playstyle = "Resource Hoarder";
     else if (avgCSM > 7) playstyle = "Consistent Farmer";
-    else if (avgVision > 25) playstyle = "Map Architect";
-    else if (avgObjDmg > 8000) playstyle = "Objective Melter";
-    else if (avgKDA > 3 && avgDeaths < 4) playstyle = "KDA Player";
-    else if (avgDeaths < 5 && avgKDA < 2.5) playstyle = "Supportive Soul";
+    else if (avgVision > 28) playstyle = "Map Architect";
+    else if (avgObjDmg > 10000) playstyle = "Objective Melter";
+    else if (avgKDA > 3 && avgDeaths < 4.5) playstyle = "KDA Player";
+    else if (dominantRole === 'UTILITY' || (avgDeaths < 5.5 && avgKDA < 2.6)) playstyle = "Supportive Soul";
     else if (avgDeaths > 8) playstyle = "Facechecker";
     else if (avgKDA < 2) playstyle = "Passive Player";
 
     const possibleFocuses = [];
-    if (avgDeaths > 7.5) possibleFocuses.push("Die Less");
-    if (avgDeaths > 6 && avgKDA < 2.5) possibleFocuses.push("Survival First");
-    if (avgVision < 10) possibleFocuses.push("Buy Wards");
-    if (avgVision < 18 && (avgDeaths > 5 || avgKDA < 3)) possibleFocuses.push("Vision Control");
-    if (avgCSM < 5) possibleFocuses.push("Fix Farming");
-    if (avgObjDmg < 4000) possibleFocuses.push("Objective Push");
+    if (avgDeaths > 6.5) possibleFocuses.push("Die Less");
+    if (avgDeaths > 5.5 && avgKDA < 2.5) possibleFocuses.push("Survival First");
+    if (avgVision < 12) possibleFocuses.push("Buy Wards");
+    if (avgVision < 20 && (avgDeaths > 5 || avgKDA < 3)) possibleFocuses.push("Vision Control");
+    if (dominantRole !== 'UTILITY' && avgCSM < 5.5) possibleFocuses.push("Fix Farming");
+    if (avgObjDmg < 4500) possibleFocuses.push("Objective Push");
     if (avgObjDmg < 2500) possibleFocuses.push("Hit Towers");
     if (avgKDA > 3.5 && avgObjDmg < 5000) possibleFocuses.push("Group Up");
-    if (avgKDA > 4 && avgVision < 15) possibleFocuses.push("More Roaming");
-    if (avgDeaths > 6 && avgKDA > 3) possibleFocuses.push("Positioning");
-    if (avgCSM > 8 && avgKDA < 2) possibleFocuses.push("Teamfight Presence");
+    if (avgDeaths > 5.5 && avgKDA >= 2.8) possibleFocuses.push("Positioning");
+    if (dominantRole !== 'UTILITY' && avgCSM > 7.5 && avgKDA < 2) possibleFocuses.push("Teamfight Presence");
 
-    let focus = "Consistent Growth";
+    let focus = "Improve Macro";
     if (possibleFocuses.length > 0) {
       focus = possibleFocuses[Math.floor(((totalKills * 3) + totalDeaths) % possibleFocuses.length)];
     } else {
@@ -5641,12 +6288,29 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       focus = goodFocuses[Math.floor(totalTime % goodFocuses.length)];
     }
 
+    const farmScore = dominantRole === 'UTILITY'
+      ? Math.min(100, Math.max(30, (avgCSM / 2.2) * 75))
+      : Math.min(100, (avgCSM / (dominantRole === 'BOTTOM' || dominantRole === 'MIDDLE' ? 9.5 : 8.5)) * 100);
+    const visionBench = dominantRole === 'UTILITY' ? 48 : dominantRole === 'JUNGLE' ? 30 : 24;
+    const visionScoreNorm = Math.min(100, (avgVision / visionBench) * 100);
+    const objBench = dominantRole === 'JUNGLE' ? 22000 : 12000;
+    const objectiveScore = totalObjDmg > 0
+      ? Math.min(100, (avgObjDmg / objBench) * 100)
+      : Math.min(85, Math.max(25, (recentWinRate * 55) + (avgKP * 40)));
+    const aggressionScore = Math.min(100, ((avgKDA / 5.5) * 65) + (avgKP * 55));
+    const survivalScore = Math.max(12, Math.min(100, 100 - (avgDeaths * 8.5)));
+
     return {
-      aggression: Math.min(100, (avgKDA / 6) * 100),
-      survival: Math.max(0, 100 - (avgDeaths / 10) * 100),
-      vision: Math.min(100, (avgVision / 25) * 100),
-      farming: Math.min(100, (avgCSM / 8.5) * 100),
-      objective: Math.min(100, (avgObjDmg / 12000) * 100),
+      aggression: aggressionScore,
+      survival: survivalScore,
+      vision: visionScoreNorm,
+      farming: farmScore,
+      objective: objectiveScore,
+      recentWinRate,
+      gamesAnalyzed: gameCount,
+      dominantRole,
+      avgKDA,
+      avgCSM,
       playstyle,
       focus
     };
@@ -5898,10 +6562,10 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
         </div>
 
         {/* User Info Overlay */}
-        <div className="relative h-full flex items-center px-8 z-10">
-          <div className="flex items-start gap-6">
+        <div className="relative h-full flex items-center justify-between gap-6 px-8 z-10">
+          <div className="flex items-start gap-6 shrink-0">
             <div className="relative group">
-              <img src={`https://ddragon.leagueoflegends.com/cdn/15.4.1/img/profileicon/${displayUser?.profileIconId || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${displayUser?.profileIconId || 29}.jpg` }} className={cn("w-28 h-28 rounded-[2rem] border-4 shadow-2xl relative z-10 transition-all", isDisplayUserPremium ? "border-yellow-500 shadow-[0_0_15px_rgba(234,179,8,0.4)]" : "border-[#1e1e24]")} />
+              <img src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/profileicon/${displayUser?.profileIconId || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${displayUser?.profileIconId || 29}.jpg` }} className={cn("w-28 h-28 rounded-[2rem] border-4 shadow-2xl relative z-10 transition-all", isDisplayUserPremium ? "border-yellow-500 shadow-[0_0_15px_rgba(234,179,8,0.4)]" : "border-[#1e1e24]")} />
               <div className="absolute -top-3 -left-3 bg-[#5c7ce5] text-white font-bold px-2 py-0.5 rounded-lg text-xs shadow-lg z-20 uppercase">{displayUser?.region || "EUW"}</div>
               {isDisplayUserPremium && (
                 <div className="absolute -top-3 -right-3 z-20 animate-in zoom-in duration-300">
@@ -5915,10 +6579,31 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               )}
             </div>
             <div className="mt-2 text-left">
-              <div className="relative group mb-0 leading-tight">
+              <div className="relative group mb-0 leading-tight flex items-center gap-2.5">
                 <h1 className={cn("text-3xl font-semibold tracking-tight italic inline-block", isDisplayUserPremium ? "text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 via-yellow-400 to-yellow-600 drop-shadow-sm" : "text-gray-900 dark:text-gray-100")}>{displayUser?.gameName || displayUser?.displayName || "Summoner"}</h1>
+                <OracleTooltip
+                  title={copiedId ? t('tag_copied_id') : t('tag_copy_id')}
+                  description="Copie le Riot ID complet (Nom#Tag) dans le presse-papiers."
+                  widthClass="w-56"
+                  preferBelow
+                >
+                  <button
+                    onClick={() => {
+                      const gName = displayUser?.gameName || String(displayUser?.displayName || '').split('#')[0] || 'Summoner';
+                      const tagVal = displayUser?.tagLine || displayUser?.region || 'EUW';
+                      const riotId = `${gName}#${tagVal}`;
+                      navigator.clipboard?.writeText(riotId).then(() => {
+                        setCopiedId(true);
+                        setTimeout(() => setCopiedId(false), 1800);
+                      }).catch(() => { });
+                    }}
+                    className="p-1.5 rounded-lg bg-black/5 dark:bg-white/10 hover:bg-accent-primary/20 border border-gray-200 dark:border-white/10 hover:border-accent-primary/40 text-gray-600 dark:text-gray-300 hover:text-accent-primary transition-all cursor-pointer"
+                  >
+                    {copiedId ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                  </button>
+                </OracleTooltip>
               </div>
-              <div className="text-lg text-gray-600 dark:text-gray-400 font-normal uppercase flex items-center gap-3">
+              <div className="text-lg text-gray-600 dark:text-gray-400 font-normal uppercase flex items-center gap-2">
                 <span>#{displayUser?.tagLine || displayUser?.region || "EUW"}</span>
               </div>
               {/* Partial Profile Warning */}
@@ -5928,62 +6613,72 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                 </div>
               )}
               {/* Online Status Badge */}
-              {/* Online Status Badge */}
               <div className="flex items-center gap-2 mt-3">
                 {activeGame && activeGame.phase === 'InProgress' ? (
-                  <>
-                    <div className="relative">
-                      <div className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.6)] z-10 relative"></div>
-                      <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping opacity-75"></div>
-                    </div>
-                    <span className="text-xs font-semibold text-orange-400 tracking-wide uppercase">
-                      {t('ingame')} ({(() => {
-                        const getQKey = (g) => {
-                          if (!g) return 'queue_unknown';
-                          if (g.gameType === 'CUSTOM_GAME' || g.gameType === 'PRACTICETOOL' || !g.queue || !g.queue.id || g.queue.id === 0 || g.queue.id === -1) return 'queue_custom';
-                          const q = parseInt(g.queue.id);
-                          const map = {
-                            400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
-                            450: 'queue_aram', 490: 'queue_draft', 1700: 'queue_arena', 1900: 'queue_urf', 900: 'queue_urf', 1020: 'queue_custom'
+                  <OracleTooltip
+                    title="Vue cartes en direct"
+                    subtitle="Partie en cours"
+                    description="Cliquez pour ouvrir les 10 cartes détaillées des joueurs avec rangs, winrates, séries et tags de style."
+                    preferBelow
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setShowLiveCardsModal(true)}
+                      className="flex items-center gap-2 hover:bg-orange-500/10 px-2 py-1 -ml-2 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <div className="relative">
+                        <div className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.6)] z-10 relative"></div>
+                        <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping opacity-75"></div>
+                      </div>
+                      <span className="text-xs font-semibold text-orange-400 tracking-wide uppercase">
+                        {t('ingame')} ({(() => {
+                          const getQKey = (g) => {
+                            if (!g) return 'queue_unknown';
+                            if (g.gameType === 'CUSTOM_GAME' || g.gameType === 'PRACTICETOOL' || !g.queue || !g.queue.id || g.queue.id === 0 || g.queue.id === -1) return 'queue_custom';
+                            const q = parseInt(g.queue.id);
+                            const map = {
+                              400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
+                              450: 'queue_aram', 490: 'queue_draft', 1700: 'queue_arena', 1900: 'queue_urf', 900: 'queue_urf', 1020: 'queue_custom'
+                            };
+                            if (map[q]) return map[q];
+                            if (q >= 830 && q <= 850) return 'queue_coop';
+                            return 'queue_unknown';
                           };
-                          if (map[q]) return map[q];
-                          if (q >= 830 && q <= 850) return 'queue_coop';
-                          return 'queue_unknown';
-                        };
 
-                        let qKey = 'queue_unknown';
-                        if (activeGame.isFriendPresence) {
-                          const qId = activeGame.session.gameData.queue.id;
-                          const map = {
-                            400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
-                            450: 'queue_aram', 1700: 'queue_arena', 1900: 'queue_urf'
-                          };
-                          qKey = map[qId] || 'queue_custom';
-                        } else {
-                          qKey = getQKey(activeGame.session?.gameData);
-                        }
-                        return t(qKey);
-                      })()}) - {t('playing')} <span className="text-orange-400">
-                        {activeGame.liveData?.activePlayer?.championName || (() => {
+                          let qKey = 'queue_unknown';
                           if (activeGame.isFriendPresence) {
-                            return activeGame.friendData?.lol?.skinname || t('champion');
+                            const qId = activeGame.session.gameData.queue.id;
+                            const map = {
+                              400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
+                              450: 'queue_aram', 1700: 'queue_arena', 1900: 'queue_urf'
+                            };
+                            qKey = map[qId] || 'queue_custom';
+                          } else {
+                            qKey = getQKey(activeGame.session?.gameData);
                           }
-                          const s = activeGame.session?.gameData;
-                          if (!s) return t('champion');
-                          const players = [...(s.teamOne || []), ...(s.teamTwo || [])];
-                          const me = players.find(p => p.puuid === displayUser?.puuid);
-                          return me ? (championMap[me.championId] || t('champion')) : t('champion');
-                        })()}
-                      </span>
-                      {activeGame.isFriendPresence ? (
-                        <span className="ml-2 text-gray-500 font-normal">
-                          {Math.floor(activeGame.liveData.gameData.gameTime / 60)}m {Math.floor(activeGame.liveData.gameData.gameTime % 60)}s
+                          return t(qKey);
+                        })()}) - {t('playing')} <span className="text-orange-400">
+                          {activeGame.liveData?.activePlayer?.championName || (() => {
+                            if (activeGame.isFriendPresence) {
+                              return activeGame.friendData?.lol?.skinname || t('champion');
+                            }
+                            const s = activeGame.session?.gameData;
+                            if (!s) return t('champion');
+                            const players = [...(s.teamOne || []), ...(s.teamTwo || [])];
+                            const me = players.find(p => p.puuid === displayUser?.puuid);
+                            return me ? (championMap[me.championId] || t('champion')) : t('champion');
+                          })()}
                         </span>
-                      ) : (
-                        <HeaderTimer gameTime={activeGame.liveData?.gameData?.gameTime} />
-                      )}
-                    </span>
-                  </>
+                        {activeGame.isFriendPresence ? (
+                          <span className="ml-2 text-gray-500 font-normal">
+                            {Math.floor(activeGame.liveData.gameData.gameTime / 60)}m {Math.floor(activeGame.liveData.gameData.gameTime % 60)}s
+                          </span>
+                        ) : (
+                          <HeaderTimer gameTime={activeGame.liveData?.gameData?.gameTime} />
+                        )}
+                      </span>
+                    </button>
+                  </OracleTooltip>
                 ) : (
                   /* Show Online badge if it is Me OR Friend is online */
                   (currentUser && displayUser && currentUser.puuid === displayUser.puuid) || presenceStatus === 'online' ? (
@@ -6004,100 +6699,392 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               </div>
             </div>
           </div>
+
+          {/* Dynamic Player Badges (Playstyle, Main Role, OTP, Streak, Combat/Macro/Pool KPIs, 800k+ Mastery) */}
+          {(() => {
+            const topRoleEntry = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'SUPPORT']
+              .map(rk => ({ role: rk, count: roleStats?.[rk] || 0 }))
+              .sort((a, b) => b.count - a.count)[0];
+            const mainRoleKey = topRoleEntry?.count > 0 ? topRoleEntry.role : (lensData?.dominantRole || '');
+
+            const totalRecentChampGames = topChamps.reduce((acc, c) => acc + (c.count || 0), 0);
+            const mainChamp = topChamps[0];
+            const otpPct = totalRecentChampGames > 0 && mainChamp ? Math.round((mainChamp.count / totalRecentChampGames) * 100) : 0;
+            const isOtp = mainChamp && mainChamp.count >= 4 && otpPct >= 40;
+
+            let streakCount = 0;
+            let streakWin = null;
+            let gCount = 0, wins20 = 0, sumK = 0, sumD = 0, sumA = 0, sumCs = 0, sumVis = 0, sumMin = 0, kpSum = 0, kpGames = 0;
+            const champPool20 = new Set();
+            const cleanN = (displayUser?.gameName || displayUser?.displayName || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
+
+            for (const g of history.slice(0, 20)) {
+              const durS = (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 0;
+              if (g.isRemake || durS < 300) continue;
+              const id = g.participantIdentities?.find(i => i.player?.puuid === displayUser?.puuid)?.participantId;
+              let pt = g.participants?.find(part => part.participantId === id || part.puuid === displayUser?.puuid);
+              if (!pt && cleanN) pt = g.participants?.find(part => (part.summonerName || '').toLowerCase().replace(/\s+/g, '').split('#')[0] === cleanN);
+              if (!pt?.stats) continue;
+
+              const w = !!pt.stats.win;
+              if (streakWin === null) { streakWin = w; streakCount = 1; }
+              else if (w === streakWin && gCount === streakCount) streakCount++;
+
+              gCount++;
+              if (w) wins20++;
+              sumK += pt.stats.kills || 0;
+              sumD += pt.stats.deaths || 0;
+              sumA += pt.stats.assists || 0;
+              sumCs += (pt.stats.totalMinionsKilled || 0) + (pt.stats.neutralMinionsKilled || 0);
+              sumVis += pt.stats.visionScore || 0;
+              sumMin += durS / 60;
+              if (pt.championId) champPool20.add(pt.championId);
+              if (Array.isArray(g.participants)) {
+                const teamKills = g.participants.filter(x => x.teamId === pt.teamId).reduce((acc, x) => acc + (x.stats?.kills || 0), 0);
+                if (teamKills > 0) {
+                  kpSum += Math.min(1, ((pt.stats.kills || 0) + (pt.stats.assists || 0)) / teamKills);
+                  kpGames++;
+                }
+              }
+            }
+
+            const avgKda = gCount > 0 ? (sumK + sumA) / Math.max(1, sumD) : 0;
+            const avgKills = gCount > 0 ? sumK / gCount : 0;
+            const avgDeaths = gCount > 0 ? sumD / gCount : 99;
+            const avgCsMin = sumMin > 0 ? sumCs / sumMin : 0;
+            const avgVisMin = sumMin > 0 ? sumVis / sumMin : 0;
+            const avgKpPct = kpGames > 0 ? Math.min(100, Math.round((kpSum / kpGames) * 100)) : 0;
+            const recentWrPct = gCount > 0 ? Math.round((wins20 / gCount) * 100) : 0;
+
+            const highMasteries = (masteryList || []).filter(m => (m.championPoints || 0) >= 800000).slice(0, 3);
+
+            return (
+              <div className="flex flex-wrap justify-end items-center gap-2 max-w-[60%] self-start mt-4">
+                {lensData?.gamesAnalyzed > 0 && lensData?.playstyle && lensData.playstyle !== 'Unknown' && (
+                  <OracleTooltip
+                    title={t(getPlaystyleKey(lensData.playstyle)) || lensData.playstyle}
+                    subtitle={t('playstyle') || 'Style de jeu'}
+                    badges={[`${lensData.gamesAnalyzed} parties`]}
+                    description="Style global déterminé par votre profil Oracle Lens (agression, objectifs, farm, vision et survie)."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-500/15 border border-blue-400/30 text-blue-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Sparkles size={12} /> {t(getPlaystyleKey(lensData.playstyle)) || lensData.playstyle}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {mainRoleKey && (
+                  <OracleTooltip
+                    title={`${t('tag_main_role')} : ${getRoleLabel(mainRoleKey)}`}
+                    subtitle="Poste dominant"
+                    badges={topRoleEntry?.count ? [`${topRoleEntry.count} games`] : []}
+                    description="Poste le plus joué sur l'historique récent analysé."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <RoleIconImg role={mainRoleKey} size={13} /> {t('tag_main_role')} : {getRoleLabel(mainRoleKey)}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {mainChamp && (
+                  <OracleTooltip
+                    title={isOtp ? `OTP ${mainChamp.name}` : `Main ${mainChamp.name}`}
+                    subtitle={isOtp ? 'One-Trick-Pony (≥ 40% des parties)' : 'Champion le plus joué'}
+                    badges={[`${mainChamp.count}G`, `${otpPct}%`]}
+                    description={isOtp
+                      ? `Joue très majoritairement ${mainChamp.name} (${otpPct}% de ses parties récentes, au moins 4 parties).`
+                      : `Champion le plus fréquemment choisi récemment (${otpPct}% des parties).`}
+                    preferBelow
+                  >
+                    <span className={cn("inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-black tracking-wide cursor-help",
+                      isOtp ? "bg-purple-500/20 border-purple-400/40 text-purple-200" : "bg-white/10 border-white/15 text-gray-200")}>
+                      <img src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(mainChamp.name)}.png`} className="w-4 h-4 rounded" />
+                      {isOtp ? `${t('tag_otp')} ${mainChamp.name} (${otpPct}%)` : `${t('tag_main_champ')} ${mainChamp.name}`}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {streakCount >= 2 && (
+                  <OracleTooltip
+                    title={`${streakCount} ${streakWin ? t('tag_win_streak') : t('tag_loss_streak')}`}
+                    subtitle={streakWin ? 'Dynamique positive' : 'Série difficile'}
+                    badges={[streakWin ? 'WIN STREAK' : 'LOSS STREAK']}
+                    description={streakWin
+                      ? `Enchaîne actuellement ${streakCount} victoires consécutives sur les parties récentes.`
+                      : `Enchaîne actuellement ${streakCount} défaites consécutives sur les parties récentes.`}
+                    preferBelow
+                  >
+                    <span className={cn("inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wide cursor-help",
+                      streakWin ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300" : "bg-sky-500/20 border-sky-400/40 text-sky-200")}>
+                      {streakWin ? <Flame size={12} /> : <Snowflake size={12} />} {streakCount} {streakWin ? t('tag_win_streak') : t('tag_loss_streak')}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && recentWrPct >= 60 && (
+                  <OracleTooltip
+                    title={t('tag_hot_form')}
+                    subtitle="Winrate récent élevé"
+                    badges={[`${recentWrPct}% WR`, `${wins20}V/${gCount}G`]}
+                    description="Attribué dès 60% de victoires ou plus sur les 20 dernières parties valides."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <TrendingUp size={12} /> {t('tag_hot_form')} ({recentWrPct}%)
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgKda >= 3.2 && (
+                  <OracleTooltip
+                    title={t('tag_kda_high')}
+                    subtitle="Ratio Kills + Assists / Morts"
+                    badges={[`${avgKda.toFixed(1)} KDA`]}
+                    description="Attribué lorsque le KDA moyen sur les 20 dernières parties atteint au moins 3.2."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-yellow-500/15 border border-yellow-400/35 text-yellow-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Star size={12} /> {t('tag_kda_high')} ({avgKda.toFixed(1)})
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgKpPct >= 56 && (
+                  <OracleTooltip
+                    title={t('tag_kp_high')}
+                    subtitle="Kill Participation élevée"
+                    badges={[`${avgKpPct}% KP`]}
+                    description="Participe à 56% ou plus des éliminations de son équipe en moyenne (présence en escarmouches et teamfights)."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-indigo-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Users size={12} /> {t('tag_kp_high')} ({avgKpPct}%)
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgVisMin >= 1.15 && (
+                  <OracleTooltip
+                    title={t('tag_vision_pro')}
+                    subtitle="Contrôle de carte supérieur"
+                    badges={[`${avgVisMin.toFixed(2)} / min`]}
+                    description="Score de vision moyen supérieur à 1.15 point par minute sur les dernières parties."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/15 border border-teal-400/35 text-teal-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Eye size={12} /> {t('tag_vision_pro')}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgCsMin >= 6.8 && (
+                  <OracleTooltip
+                    title={t('tag_farm_elite')}
+                    subtitle="Revenu en sbires / monstres"
+                    badges={[`${avgCsMin.toFixed(1)} CS/m`]}
+                    description="Moyenne de 6.8 CS/min ou plus, assurant une avance constante en or et expérience."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-lime-500/15 border border-lime-400/35 text-lime-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Crosshair size={12} /> {t('tag_farm_elite')} ({avgCsMin.toFixed(1)})
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgKills >= 7.5 && (
+                  <OracleTooltip
+                    title={t('tag_aggressive')}
+                    subtitle="Potentiel d'élimination élevé"
+                    badges={[`${avgKills.toFixed(1)} kills/g`]}
+                    description="Obtient 7.5 éliminations ou plus par partie en moyenne : cherche activement le snowball."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 border border-rose-400/35 text-rose-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Sword size={12} /> {t('tag_aggressive')}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 5 && avgDeaths <= 3.6 && (
+                  <OracleTooltip
+                    title={t('tag_safe')}
+                    subtitle="Très faible nombre de morts"
+                    badges={[`${avgDeaths.toFixed(1)} morts/g`]}
+                    description="Meurt 3.6 fois ou moins par partie en moyenne : concède très peu de primes à l'ennemi."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Shield size={12} /> {t('tag_safe')}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {gCount >= 8 && (champPool20.size >= 8 || champPool20.size <= 3) && (
+                  <OracleTooltip
+                    title={champPool20.size >= 8 ? t('tag_versatile') : t('tag_specialist')}
+                    subtitle="Taille du pool de champions"
+                    badges={[`${champPool20.size} champions`]}
+                    description={champPool20.size >= 8
+                      ? `A joué ${champPool20.size} champions différents sur les 20 dernières parties (pool très varié).`
+                      : `Concentre ses parties sur seulement ${champPool20.size} champion(s) récemment (forte maîtrise).`}
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/30 text-fuchsia-300 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Layers size={12} /> {champPool20.size >= 8 ? `${t('tag_versatile')} (${champPool20.size})` : `${t('tag_specialist')} (${champPool20.size})`}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {(displayUser?.summonerLevel || 0) >= 250 && (
+                  <OracleTooltip
+                    title={t('tag_veteran')}
+                    subtitle="Ancienneté du compte"
+                    badges={[`Niv. ${displayUser.summonerLevel}`]}
+                    description="Compte de niveau 250 ou plus, signe d'une grande expérience de jeu sur League of Legends."
+                    preferBelow
+                  >
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/20 text-gray-200 text-[11px] font-black uppercase tracking-wide cursor-help">
+                      <Trophy size={12} className="text-amber-300" /> {t('tag_veteran')} {displayUser.summonerLevel}
+                    </span>
+                  </OracleTooltip>
+                )}
+                {highMasteries.map(hm => {
+                  const cName = hm.championName || championMap[hm.championId] || CHAMP_ID_TO_NAME[hm.championId] || 'Champion';
+                  const pts = hm.championPoints || 0;
+                  const ptsLabel = pts >= 1000000 ? `${(pts / 1000000).toFixed(2)}M` : `${Math.round(pts / 1000)}k`;
+                  return (
+                    <OracleTooltip
+                      key={hm.championId || cName}
+                      title={`Maîtrise ${cName}`}
+                      subtitle="Expertise Champion (800k+ pts)"
+                      badges={[`${pts.toLocaleString()} pts`]}
+                      description={`Totalise ${pts.toLocaleString()} points de maîtrise sur ${cName}.`}
+                      preferBelow
+                    >
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-300 text-[11px] font-black tracking-wide cursor-help">
+                        <img
+                          src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${hm.championId}.png`}
+                          onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(cName)}.png`; }}
+                          className="w-4 h-4 rounded"
+                        />
+                        <Award size={12} /> {cName} {ptsLabel} pts
+                      </span>
+                    </OracleTooltip>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Navigation Tabs (Top Right of Header Area or Bottom Right) */}
 
       </div>
 
-      {/* 2. Main Content Grid */}
-      <div className="grid grid-cols-12 gap-6 px-8 pb-0 items-stretch">
+      {/* 2. Main Content Grid - Balanced 3-Column Bento without vertical gaps */}
+      <div className="grid grid-cols-12 gap-5 px-8 pb-8 items-stretch">
 
-        {/* Left Column: Match History */}
-        <div className="col-span-5 flex flex-col gap-6 min-h-0">
+        {/* Left Column: Match History + Behavioral Analysis */}
+        <div className="col-span-12 lg:col-span-5 flex flex-col gap-5 min-h-0">
 
           {/* Filters */}
-          <div className="flex gap-2 pb-2 overflow-x-auto no-scrollbar">
-            {
-              ['All', 'Solo', 'Flex', 'Draft', 'Others'].map(f => (
-                <button
-                  key={f}
-                  onClick={() => setFilter(f)}
-                  className={cn("px-4 py-1.5 rounded-lg text-[10px] font-semibold transition-all whitespace-nowrap uppercase tracking-tighter", filter === f ? "bg-white text-black" : "bg-white dark:bg-white/5 text-gray-600 dark:text-gray-400 hover:bg-white/10")}
-                >
-                  {f === 'All' ? t('all') : f === 'Solo' ? t('solo_duo') : f === 'Flex' ? t('flex') : f === 'Draft' ? t('draft') : f === 'Others' ? t('others') : t('all')}
-                </button>
-              ))
-            }
+          <div className="flex flex-wrap gap-1.5 shrink-0">
+            {[
+              { id: 'All', label: t('all') },
+              { id: 'Solo', label: t('solo_duo') },
+              { id: 'Flex', label: t('flex') },
+              { id: 'Ranked5c5', label: t('queue_ranked5c5') },
+              { id: 'Draft', label: t('draft') },
+              { id: 'AramArena', label: t('queue_aram_arena') },
+              { id: 'Others', label: t('queue_others') }
+            ].map(f => (
+              <button
+                key={f.id}
+                onClick={() => setFilter(f.id)}
+                className={cn("px-2.5 py-1.5 rounded-lg text-[10px] font-semibold transition-all whitespace-nowrap uppercase tracking-tighter cursor-pointer", filter === f.id ? "bg-white text-black" : "bg-white dark:bg-white/5 text-gray-600 dark:text-gray-400 hover:bg-white/10")}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
-          <div className="flex-1 flex flex-col h-full min-h-0">
-            {/* Match History Container - Rounded Frame with internal scrolling */}
-            <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-4 flex flex-col gap-3 h-[675px] overflow-hidden shadow-2xl">
-              <div className="shrink-0 flex items-center justify-between">
-                <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2">
-                  <Clock size={12} /> {t('recent_matches')}
-                </h3>
-                <div className="text-[10px] text-gray-600 font-mono">{t('last_20_games')}</div>
-              </div>
 
-              <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar flex flex-col gap-3">
-                {/* Active Live Game Card */}
-                {activeGame && (activeGame.session || activeGame.phase === 'InProgress') && (
-                  <LiveGameRow
-                    activeGame={activeGame}
-                    puuid={activeGame.friendData ? activeGame.friendData.puuid : displayUser?.puuid}
-                    summonerId={activeGame.friendData ? activeGame.friendData.summonerId : displayUser?.summonerId}
-                    gameId={activeGame.friendData?.gameId}
-                    platformId={activeGame.friendData?.platformId}
-                    t={t}
-                  />
-                )}
+          {/* Match History Container - Exact fixed height matching top blocks */}
+          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-4 flex flex-col gap-3 h-[560px] shrink-0 overflow-hidden shadow-lg shadow-black/35">
+            <div className="shrink-0 flex items-center justify-between">
+              <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2">
+                <Clock size={12} /> {t('recent_matches')}
+              </h3>
+              <div className="text-[10px] text-gray-500 font-mono">{filteredHistory.length} {t('matches_count')}</div>
+            </div>
 
-                {filteredHistory.length === 0 && !activeGame ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-gray-500 bg-white dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/5 min-h-[300px]">
-                    <Activity className="w-24 h-24 opacity-20 mb-4" strokeWidth={1} />
-                    <div className="font-bold">{t('no_match_found')}</div>
-                  </div>
-                ) : (
-                  filteredHistory.map((game, i) => (
-                    <HistoryRowV2
-                      key={i}
-                      game={game}
-                      puuid={displayUser?.puuid}
-                      lpGains={lpGains}
-                      onClick={() => setSelectedGame(game)}
-                      t={t}
-                      ddragonVersion={ddragonVersion}
-                      isMe={displayUser?.puuid === currentUser?.puuid}
-                    />
-                  ))
-                )}
-                <MatchDetailsModal
-                  game={selectedGame}
-                  isOpen={!!selectedGame}
-                  onClose={() => setSelectedGame(null)}
-                  selfPuuid={displayUser?.puuid}
-                  userRank={rankedStats}
-                  onSearch={(name) => {
-                    setSelectedGame(null);
-                    onSearch && onSearch(name);
-                  }}
+            <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar flex flex-col gap-3">
+              {/* Active Live Game Card */}
+              {activeGame && (activeGame.session || activeGame.phase === 'InProgress') && (
+                <LiveGameRow
+                  activeGame={activeGame}
+                  puuid={activeGame.friendData ? activeGame.friendData.puuid : displayUser?.puuid}
+                  summonerId={activeGame.friendData ? activeGame.friendData.summonerId : displayUser?.summonerId}
+                  gameId={activeGame.friendData?.gameId}
+                  platformId={activeGame.friendData?.platformId}
+                  onClick={() => setShowLiveCardsModal(true)}
                   t={t}
                 />
-              </div>
+              )}
+
+              {filteredHistory.length === 0 && !activeGame && historyLoading ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-gray-400 bg-white dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/5 min-h-[260px] gap-3">
+                  <RefreshCw size={26} className="animate-spin text-accent-primary" />
+                  <div className="text-xs font-bold uppercase tracking-widest">{t('loading_history_lbl')}</div>
+                </div>
+              ) : filteredHistory.length === 0 && !activeGame ? (
+                <div className="flex-1 flex flex-col items-center justify-center text-gray-500 bg-white dark:bg-white/5 rounded-2xl border border-gray-200 dark:border-white/5 min-h-[260px]">
+                  <Activity className="w-20 h-20 opacity-20 mb-3" strokeWidth={1} />
+                  <div className="font-bold">{t('no_match_found')}</div>
+                </div>
+              ) : (
+                filteredHistory.map((game, i) => (
+                  <HistoryRowV2
+                    key={i}
+                    game={game}
+                    puuid={displayUser?.puuid}
+                    lpGains={lpGains}
+                    onClick={() => setSelectedGame(game)}
+                    t={t}
+                    ddragonVersion={ddragonVersion}
+                    isMe={displayUser?.puuid === currentUser?.puuid}
+                  />
+                ))
+              )}
+              <MatchDetailsModal
+                game={selectedGame}
+                isOpen={!!selectedGame}
+                onClose={() => setSelectedGame(null)}
+                selfPuuid={displayUser?.puuid}
+                userRank={rankedStats}
+                onSearch={(name) => {
+                  setSelectedGame(null);
+                  onSearch && onSearch(name);
+                }}
+                t={t}
+              />
+              {showLiveCardsModal && activeGame && (
+                <LoadingOverlay
+                  t={t}
+                  inApp={true}
+                  initialActiveGame={activeGame}
+                  initialUser={displayUser}
+                  onClose={() => setShowLiveCardsModal(false)}
+                  onSelectPlayer={(playerPayload) => {
+                    setShowLiveCardsModal(false);
+                    if (onSearch && (playerPayload?.name || playerPayload?.puuid)) {
+                      onSearch(playerPayload.name || playerPayload.puuid);
+                    }
+                  }}
+                />
+              )}
             </div>
           </div>
 
-          <div className="relative rounded-2xl overflow-hidden w-full flex flex-col shadow-2xl" style={{ minHeight: "480px" }}>
-            {!isPremium && <PremiumOverlay onAction={onSubscribe} title="Analyse Comportementale" text="Débloquez l'analyse psychologique avancée de votre profil de joueur avec Oracle Gold." />}
-            <div className={cn("w-full h-full flex flex-col", !isPremium && "blur-lg pointer-events-none opacity-60 scale-[1.02]")}>
+          <div className="relative rounded-3xl overflow-hidden w-full flex-1 flex flex-col shadow-2xl min-h-[340px]">
+            {!isPremium && <PremiumOverlay onAction={onSubscribe} title={t('behavioral_analysis')} text="Débloquez l'analyse psychologique avancée de votre profil de joueur avec Oracle Gold." />}
+            <div className={cn("w-full h-full flex flex-col flex-1", !isPremium && "blur-lg pointer-events-none opacity-60 scale-[1.02]")}>
               <BehavioralCard data={behavioralData} t={t} />
             </div>
           </div>
         </div>
 
-        {/* Middle Column: Stats Cards */}
-        <div className="col-span-4 flex flex-col gap-6" >
+        {/* Middle Column: Rank, Lens & Records */}
+        <div className="col-span-12 lg:col-span-4 flex flex-col gap-5">
           {/* Rank Section (Modern Style) */}
           <div className="flex flex-col" >
             <ModernRankCard
@@ -6110,6 +7097,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               t={t}
               isPremium={isPremium}
               onSubscribe={onSubscribe}
+              lpGains={lpGains}
             />
           </div>
 
@@ -6122,7 +7110,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           </div>
 
           {/* Records Card (Modern Style) */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden group shadow-[0_20px_50px_rgba(0,0,0,0.5)] min-h-[350px] hover:border-yellow-500/20 transition-all duration-500" >
+          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden group shadow-lg shadow-black/35 min-h-[350px] hover:border-yellow-500/20 transition-all duration-500" >
             {/* Background Glow */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-yellow-500/5 rounded-full blur-[100px] pointer-events-none group-hover:bg-yellow-500/10 transition-all duration-700"></div>
 
@@ -6186,43 +7174,91 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
         </div>
 
-        {/* Right Column: Pings & Teammates */}
-        <div className="col-span-3 flex flex-col gap-6" >
-          {/* Teammates Card */}
-          <div className="flex-1 bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 min-h-0 overflow-hidden flex flex-col shadow-2xl" >
-            <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-4">
-              <Users size={12} /> {t('recent_players')}
-            </h3>
-            <div className="space-y-4 overflow-y-auto pr-2 custom-scrollbar">
+        {/* Right Column: Global Winrate, Teammates, Top Champs & Preferred Roles */}
+        <div className="col-span-12 lg:col-span-3 flex flex-col gap-5" >
+          {/* Overall Winrate Card */}
+          {(() => {
+            const soloQ = rankedStats?.queueMap?.RANKED_SOLO_5x5;
+            const flexQ = rankedStats?.queueMap?.RANKED_FLEX_SR;
+            const qData = (soloQ && (soloQ.wins + soloQ.losses) > 0) ? soloQ : (flexQ && (flexQ.wins + flexQ.losses) > 0 ? flexQ : null);
+            const totalRanked = qData ? ((qData.wins || 0) + (qData.losses || 0)) : 0;
+            const seasonWr = totalRanked > 0 ? Math.round(((qData.wins || 0) / totalRanked) * 100) : Math.round((lensData?.recentWinRate || 0.5) * 100);
+            const recentWr = Math.round((lensData?.recentWinRate ?? 0.5) * 100);
+            return (
+              <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 flex items-center gap-1.5">
+                    <TrendingUp size={12} className="text-accent-primary" /> {t('global_winrate_lbl')}
+                  </span>
+                  {lensData?.gamesAnalyzed > 0 && (
+                    <span className={cn("text-[10px] font-black px-2 py-0.5 rounded-full border",
+                      recentWr >= 50 ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400" : "bg-rose-500/15 border-rose-500/30 text-rose-400")}>
+                      {recentWr}% ({lensData.gamesAnalyzed} {t('recent_short')})
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-baseline justify-between mb-2">
+                  <div className={cn("text-3xl font-black font-mono tracking-tight",
+                    seasonWr >= 55 ? "text-cyan-400" : seasonWr >= 50 ? "text-emerald-400" : "text-rose-400")}>
+                    {seasonWr}%
+                  </div>
+                  <div className="text-xs font-mono font-bold text-gray-400">
+                    {totalRanked > 0 ? `${qData.wins || 0}W - ${qData.losses || 0}L` : `${history.length} ${t('matches_count')}`}
+                  </div>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-rose-500/25 overflow-hidden flex">
+                  <div className={cn("h-full transition-all duration-700", seasonWr >= 50 ? "bg-emerald-400" : "bg-rose-400")} style={{ width: `${Math.min(100, Math.max(0, seasonWr))}%` }} />
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Teammates Card (Most Played Together) */}
+          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 max-h-[280px] overflow-hidden flex flex-col shadow-2xl" >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2">
+                <Users size={12} /> {t('recent_players')}
+              </h3>
+              <span className="text-[9px] font-bold text-gray-500 uppercase tracking-wider">{t('most_played_lbl')}</span>
+            </div>
+            <div className="space-y-2.5 overflow-y-auto pr-2 custom-scrollbar">
               {teammates.length > 0 ? teammates.map((p, i) => (
                 <div
                   key={i}
-                  onClick={() => onSearch && onSearch({ name: p.searchName, puuid: p.puuid, region: displayUser?.region || currentUser?.region || 'EUW', skipLcu: false })}
-                  className="flex items-center justify-between group hover:bg-white dark:bg-white/5 p-2 rounded-xl transition-colors cursor-pointer"
+                  onClick={() => {
+                    if (p.isInfo) return;
+                    const targetReg = (displayUser?.region || currentUser?.region || 'EUW').toUpperCase();
+                    const myReg = (currentUser?.platformId ? currentUser.platformId.replace(/[0-9]/g, '').toUpperCase() : (currentUser?.region || 'EUW').toUpperCase());
+                    onSearch && onSearch({ name: p.searchName, puuid: p.puuid, region: targetReg, skipLcu: targetReg !== myReg || String(p.puuid).startsWith('ext~') });
+                  }}
+                  className={cn("flex items-center justify-between group p-2 rounded-xl transition-colors",
+                    p.isInfo ? "opacity-60 cursor-default" : "hover:bg-white dark:hover:bg-white/5 cursor-pointer")}
                 >
-                  <div className="flex items-center gap-3">
-                    <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${p.icon || 29}.jpg`} onError={(e) => { e.target.onerror = null; e.target.src = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/29.jpg"; }} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 shadow-sm" />
-                    <div className="flex flex-col">
-                      <span className="text-xs font-bold text-gray-900 dark:text-gray-100 truncate max-w-[80px]" title={p.name}>{p.name}</span>
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${p.icon || 29}.jpg`} onError={(e) => { e.target.onerror = null; e.target.src = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/29.jpg"; }} className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10 shadow-sm shrink-0" />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs font-bold text-gray-900 dark:text-gray-100 truncate max-w-[110px]" title={p.searchName || p.name}>{p.name}</span>
                       <span className="text-[9px] text-gray-500">{p.count} {t('games_played')}</span>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className={cn("text-xs font-bold", p.count > 0 && (p.wins / p.count) >= 0.5 ? "text-green-400" : "text-red-400")}>
-                      {p.count > 0 ? Math.round((p.wins / p.count) * 100) : 0}% WR
+                  {!p.isInfo && (
+                    <div className="text-right shrink-0">
+                      <div className={cn("text-xs font-bold", p.count > 0 && (p.wins / p.count) >= 0.5 ? "text-green-400" : "text-red-400")}>
+                        {p.count > 0 ? Math.round((p.wins / p.count) * 100) : 0}% WR
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )) : <div className="text-gray-500 text-xs text-center mt-4 italic">{t('no_partners')}</div>}
             </div>
           </div>
 
           {/* Top Champions Card */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 flex flex-col shadow-2xl overflow-hidden flex-1" >
-            <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-4">
+          <div className="flex-1 bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 flex flex-col shadow-2xl overflow-hidden min-h-[260px]" >
+            <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-3">
               <Trophy size={12} /> {t('top_champions')}
             </h3>
-            <div className="space-y-4 overflow-y-auto pr-2 custom-scrollbar">
+            <div className="space-y-2.5 overflow-y-auto pr-2 custom-scrollbar flex-1">
               {topChamps.length > 0 ? topChamps.map((c, i) => {
                 const wr = Math.round((c.wins / c.count) * 100);
                 const kda = c.d === 0 ? t("perfect") : ((c.k + c.a) / c.d).toFixed(2);
@@ -6234,7 +7270,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                   >
                     <div className="flex items-center gap-3">
                       <img
-                        src={`https://ddragon.leagueoflegends.com/cdn/15.4.1/img/champion/${normalizeChampName(c.name)}.png`}
+                        src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(c.name)}.png`}
                         className="w-8 h-8 rounded-lg border border-gray-200 dark:border-white/10"
                         onError={(e) => { e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${CHAMP_NAME_TO_ID[c.name] || -1}.png`; }}
                       />
@@ -6251,27 +7287,20 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                     </div>
                   </div>
                 )
-              }) : <div className="text-gray-500 text-xs text-center mt-4 italic">No recent champion stats</div>}
+              }) : <div className="text-gray-500 text-xs text-center mt-4 italic">{t('no_recent_champ_stats')}</div>}
             </div>
           </div>
 
-
-
-          {/* New Preferred Roles Card */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 shadow-2xl" >
-            <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-6">
+          {/* Preferred Roles Card */}
+          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl shrink-0" >
+            <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-5">
               <Swords size={12} /> {t('preferred_roles')}
             </h3>
             <div className="flex justify-between items-center text-center">
-              {['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'SUPPORT'].map((r, i) => {
+              {['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'SUPPORT'].map((r) => {
                 const count = roleStats[r] || 0;
-
-                // Calculate total based only on matched structured roles so percentages reflect exact distribution
                 const validTotal = Math.max(1, ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'SUPPORT'].reduce((acc, curr) => acc + (roleStats[curr] || 0), 0));
-
                 const pct = Math.round((count / validTotal) * 100);
-
-                // Map to icon names
                 const iconMap = {
                   'TOP': 'position-top',
                   'JUNGLE': 'position-jungle',
@@ -6295,8 +7324,13 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
         </div>
       </div>
 
+      {/* 3. Full-Width Linear Playstyle Evolution Charts */}
+      <div className="px-8 mt-5 pb-6">
+        <PlaystyleCurvesCard history={history} displayUser={displayUser} t={t} ddragonVersion={ddragonVersion} />
+      </div>
+
       {/* Spacer for bottom scrolling */}
-      <div className="h-20 shrink-0"></div>
+      <div className="h-10 shrink-0"></div>
 
     </div>
   )
@@ -6330,27 +7364,6 @@ function LensCard({ data, t, rankedStats }) {
   }).join(" ");
 
   const circles = [0.2, 0.4, 0.6, 0.8, 1].map(f => radius * f);
-
-  // Helper to map English raw string to translation key
-  const getPlaystyleKey = (str) => {
-    if (!str) return "playstyle_passive";
-    // Mappings based on scraping logic
-    const map = {
-      "Aggressive Carry": "playstyle_aggressive",
-      "Consistent Farmer": "playstyle_resource_hoard",
-      "Tactical Specialist": "playstyle_tactical",
-      "Berserker": "playstyle_berserker",
-      "KDA Player": "playstyle_kda_player",
-      "Supportive Soul": "playstyle_supportive",
-      "Objective Melter": "playstyle_obj_melter",
-      "Map Architect": "playstyle_map_architect",
-      "Facechecker": "playstyle_facechecker",
-      "Complete Carry": "playstyle_complete_carry",
-      "Passive Player": "playstyle_passive",
-      "Unknown": "playstyle_passive" // Fallback
-    };
-    return map[str] || "playstyle_passive";
-  };
 
   const getFocusKey = (str) => {
     if (!str) return "focus_farm";
@@ -6439,38 +7452,63 @@ function LensCard({ data, t, rankedStats }) {
       </div>
 
       {(() => {
+        const TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"];
+        const DIVS = ["IV", "III", "II", "I"];
         const avgScore = (data.aggression + data.objective + data.farming + data.vision + data.survival) / 5;
+
+        const qSolo = rankedStats?.queueMap?.RANKED_SOLO_5x5;
+        const qFlex = rankedStats?.queueMap?.RANKED_FLEX_SR;
+        const anchor = (qSolo && qSolo.tier && qSolo.tier !== 'UNRANKED') ? qSolo : (qFlex && qFlex.tier && qFlex.tier !== 'UNRANKED' ? qFlex : null);
 
         let highestTier = "IRON";
         let highestDivision = "IV";
 
-        if (avgScore >= 90) { highestTier = "CHALLENGER"; highestDivision = "I"; }
-        else if (avgScore >= 85) { highestTier = "GRANDMASTER"; highestDivision = "I"; }
-        else if (avgScore >= 80) { highestTier = "MASTER"; highestDivision = "I"; }
-        else if (avgScore >= 75) { highestTier = "DIAMOND"; }
-        else if (avgScore >= 68) { highestTier = "EMERALD"; }
-        else if (avgScore >= 60) { highestTier = "PLATINUM"; }
-        else if (avgScore >= 52) { highestTier = "GOLD"; }
-        else if (avgScore >= 45) { highestTier = "SILVER"; }
-        else if (avgScore >= 35) { highestTier = "BRONZE"; }
-        else { highestTier = "IRON"; }
+        if (anchor) {
+          const upperTier = String(anchor.tier).toUpperCase();
+          const baseLp = parseInt(anchor.leaguePoints, 10) || 0;
+          const wins = parseInt(anchor.wins, 10) || 0;
+          const losses = parseInt(anchor.losses, 10) || 0;
+          const totalGames = wins + losses;
+          const seasonWR = totalGames > 0 ? wins / totalGames : 0.5;
+          const recentWR = typeof data.recentWinRate === 'number' ? data.recentWinRate : seasonWR;
 
-        // Dynamic division (I to IV) based on the score variance properly interpolated
-        if (["DIAMOND", "EMERALD", "PLATINUM", "GOLD", "SILVER", "BRONZE", "IRON"].includes(highestTier)) {
-          let tMin = 35; let tMax = 45;
-          if (highestTier === "DIAMOND") { tMin = 75; tMax = 80; }
-          else if (highestTier === "EMERALD") { tMin = 68; tMax = 75; }
-          else if (highestTier === "PLATINUM") { tMin = 60; tMax = 68; }
-          else if (highestTier === "GOLD") { tMin = 52; tMax = 60; }
-          else if (highestTier === "SILVER") { tMin = 45; tMax = 52; }
-          else if (highestTier === "BRONZE") { tMin = 35; tMax = 45; }
-          else if (highestTier === "IRON") { tMin = 0; tMax = 35; }
+          let anchorAbs = 400;
+          if (upperTier === 'CHALLENGER') anchorAbs = 3300 + baseLp;
+          else if (upperTier === 'GRANDMASTER') anchorAbs = 3050 + baseLp;
+          else if (upperTier === 'MASTER') anchorAbs = 2800 + baseLp;
+          else {
+            const tIdx = Math.max(0, TIERS.indexOf(upperTier));
+            const dIdx = Math.max(0, DIVS.indexOf(anchor.division || 'IV'));
+            anchorAbs = (tIdx * 400) + (dIdx * 100) + baseLp;
+          }
 
-          const percent = Math.max(0, Math.min(1, (avgScore - tMin) / (tMax - tMin)));
-          const divs = ["IV", "III", "II", "I"];
-          let divIndex = Math.floor(percent * 4);
-          if (divIndex > 3) divIndex = 3;
-          highestDivision = divs[divIndex];
+          // Calibrated offset anchored to ranked MMR confidence
+          const maxShift = totalGames < 30 ? 320 : totalGames < 100 ? 220 : totalGames < 250 ? 150 : 100;
+          const wrDelta = totalGames >= 20 ? (seasonWR - 0.50) * 550 : (recentWR - 0.50) * 400;
+          const recentDelta = (recentWR - 0.50) * 180;
+          const kpiWeight = totalGames >= 200 ? 75 : 130;
+          const kpiDelta = ((avgScore - 52) / 48) * kpiWeight;
+          const rawShift = (wrDelta * 0.55) + (recentDelta * 0.25) + kpiDelta;
+          const clampedShift = Math.max(-maxShift, Math.min(maxShift, rawShift));
+          const estAbs = Math.max(0, Math.round(anchorAbs + clampedShift));
+
+          if (estAbs >= 3300 && upperTier === 'CHALLENGER') { highestTier = 'CHALLENGER'; highestDivision = ''; }
+          else if (estAbs >= 3050 && (upperTier === 'GRANDMASTER' || upperTier === 'CHALLENGER')) { highestTier = 'GRANDMASTER'; highestDivision = ''; }
+          else if (estAbs >= 2800) { highestTier = 'MASTER'; highestDivision = ''; }
+          else {
+            const estTIdx = Math.min(6, Math.max(0, Math.floor(estAbs / 400)));
+            const estDIdx = Math.min(3, Math.max(0, Math.floor((estAbs % 400) / 100)));
+            highestTier = TIERS[estTIdx] || 'IRON';
+            highestDivision = DIVS[estDIdx] || 'IV';
+          }
+        } else {
+          const recentWR = typeof data.recentWinRate === 'number' ? data.recentWinRate : 0.5;
+          const unrankedScore = Math.max(10, Math.min(95, (avgScore * 0.65) + (recentWR * 35)));
+          const absUnranked = Math.round(((unrankedScore - 20) / 75) * 2400);
+          const estTIdx = Math.min(6, Math.max(0, Math.floor(absUnranked / 400)));
+          const estDIdx = Math.min(3, Math.max(0, Math.floor((absUnranked % 400) / 100)));
+          highestTier = TIERS[estTIdx] || 'IRON';
+          highestDivision = DIVS[estDIdx] || 'IV';
         }
 
         return (
@@ -6506,12 +7544,199 @@ function LensCard({ data, t, rankedStats }) {
   );
 }
 
+function PlaystyleCurvesCard({ history = [], displayUser, t, ddragonVersion }) {
+  const [activeMetric, setActiveMetric] = useState('ALL');
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  const series = useMemo(() => {
+    if (!history || history.length === 0 || !displayUser) return [];
+    const cleanN = String(displayUser.gameName || displayUser.displayName || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
+    const items = [];
+    for (const g of history.slice(0, 20)) {
+      if (g.isTft || g.isRemake) continue;
+      const rawDur = g.gameDuration || 0;
+      const durMin = Math.max(1, (rawDur > 10000 ? rawDur / 1000 : rawDur) / 60);
+      if (durMin < 5) continue;
+      const id = g.participantIdentities?.find(i => i.player?.puuid === displayUser.puuid)?.participantId;
+      let p = g.participants?.find(pt => pt.participantId === id || pt.puuid === displayUser.puuid);
+      if (!p && cleanN) {
+        p = g.participants?.find(pt => String(pt.summonerName || pt.riotIdGameName || '').toLowerCase().replace(/\s+/g, '').split('#')[0] === cleanN);
+      }
+      if (!p?.stats) continue;
+      const s = p.stats;
+      const cs = (s.totalMinionsKilled || 0) + (s.neutralMinionsKilled || 0);
+      const csm = cs / durMin;
+      const kills = s.kills || 0;
+      const deaths = s.deaths || 0;
+      const assists = s.assists || 0;
+      const kda = (kills + assists) / Math.max(1, deaths);
+      const vs = s.visionScore || 0;
+      const obj = s.totalDamageDealtToObjectives ?? s.damageDealtToObjectives ?? 0;
+      const dpm = (s.totalDamageDealtToChampions || 0) / durMin;
+
+      items.push({
+        win: !!s.win,
+        champ: p.championName || CHAMP_ID_TO_NAME[p.championId] || 'Champion',
+        aggression: Math.min(100, Math.round(((kills + assists) / durMin) * 65 + kda * 5)),
+        farming: Math.min(100, Math.round((csm / 9.5) * 100)),
+        vision: Math.min(100, Math.round((vs / 42) * 100)),
+        survival: Math.max(5, Math.min(100, Math.round(100 - deaths * 11))),
+        objective: Math.min(100, Math.round(obj > 0 ? (obj / 18000) * 100 : (dpm / 850) * 100)),
+        raw: { csm: csm.toFixed(1), kda: `${kills}/${deaths}/${assists}`, vs, obj: obj > 0 ? `${(obj / 1000).toFixed(1)}k` : `${Math.round(dpm)}/m` }
+      });
+    }
+    return items.reverse();
+  }, [history, displayUser]);
+
+  const metrics = [
+    { key: 'aggression', label: t('aggression') || 'Agression', color: '#f97316' },
+    { key: 'farming', label: t('farming') || 'Farming', color: '#facc15' },
+    { key: 'vision', label: t('vision_radar') || 'Vision', color: '#10b981' },
+    { key: 'survival', label: t('survival') || 'Survie', color: '#38bdf8' },
+    { key: 'objective', label: t('objective') || 'Objectifs', color: '#a855f7' }
+  ];
+
+  const activeLines = activeMetric === 'ALL' ? metrics : metrics.filter(m => m.key === activeMetric);
+  const svgW = 900;
+  const svgH = 190;
+
+  const buildSmoothPath = (vals) => {
+    if (vals.length < 2) return '';
+    const pts = vals.map((v, idx) => ({
+      x: (idx / (vals.length - 1)) * svgW,
+      y: svgH - 12 - ((Math.max(0, Math.min(100, v)) / 100) * (svgH - 24))
+    }));
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const c = pts[i], n = pts[i + 1];
+      const cx1 = c.x + (n.x - c.x) / 3;
+      const cx2 = c.x + (2 * (n.x - c.x)) / 3;
+      d += ` C ${cx1} ${c.y}, ${cx2} ${n.y}, ${n.x} ${n.y}`;
+    }
+    return d;
+  };
+
+  return (
+    <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 shadow-2xl relative overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+        <div>
+          <h3 className="text-gray-900 dark:text-gray-100 font-bold text-xs uppercase tracking-[0.12em] flex items-center gap-2">
+            <TrendingUp size={14} className="text-accent-primary" />
+            {t('playstyle_curves_title')}
+          </h3>
+          <p className="text-[11px] text-gray-500 mt-0.5">{t('playstyle_curves_sub')}</p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => setActiveMetric('ALL')}
+            className={cn("px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer",
+              activeMetric === 'ALL' ? "bg-accent-primary text-black border-transparent" : "bg-black/5 dark:bg-white/5 text-gray-500 border-gray-200 dark:border-white/10 hover:text-white")}
+          >
+            {t('all_curves')}
+          </button>
+          {metrics.map(m => (
+            <button
+              key={m.key}
+              onClick={() => setActiveMetric(m.key)}
+              className={cn("px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border flex items-center gap-1.5 transition-all cursor-pointer",
+                activeMetric === m.key ? "bg-white/15 text-white border-white/30" : "bg-black/5 dark:bg-white/5 text-gray-400 border-gray-200 dark:border-white/10 hover:text-white")}
+            >
+              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: m.color }} />
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {series.length < 2 ? (
+        <div className="h-44 flex items-center justify-center text-xs text-gray-500 italic">
+          {t('no_match_found')}
+        </div>
+      ) : (
+        <div className="relative w-full h-52 select-none"
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            setHoveredIdx(Math.min(series.length - 1, Math.round(relX * (series.length - 1))));
+          }}
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
+          <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-full overflow-visible" preserveAspectRatio="none">
+            {[25, 50, 75].map(pct => {
+              const y = svgH - 12 - ((pct / 100) * (svgH - 24));
+              return <line key={pct} x1="0" y1={y} x2={svgW} y2={y} stroke="currentColor" className="text-white/10" strokeDasharray="4 4" strokeWidth="1" />;
+            })}
+
+            {activeLines.map(m => (
+              <path
+                key={m.key}
+                d={buildSmoothPath(series.map(pt => pt[m.key]))}
+                fill="none"
+                stroke={m.color}
+                strokeWidth={activeMetric === 'ALL' ? 2.4 : 3.2}
+                strokeLinecap="round"
+                opacity={activeMetric === 'ALL' ? 0.88 : 1}
+              />
+            ))}
+
+            {hoveredIdx !== null && series[hoveredIdx] && (() => {
+              const x = (hoveredIdx / (series.length - 1)) * svgW;
+              return (
+                <>
+                  <line x1={x} y1="6" x2={x} y2={svgH - 6} stroke="rgba(255,255,255,0.28)" strokeWidth="1.5" strokeDasharray="3 3" />
+                  {activeLines.map(m => {
+                    const y = svgH - 12 - ((series[hoveredIdx][m.key] / 100) * (svgH - 24));
+                    return <circle key={m.key} cx={x} cy={y} r="4.5" fill={m.color} stroke="#0f111a" strokeWidth="2" />;
+                  })}
+                </>
+              );
+            })()}
+          </svg>
+
+          {hoveredIdx !== null && series[hoveredIdx] && (
+            <div
+              className="absolute top-1 z-20 pointer-events-none bg-[#171925]/95 border border-white/15 rounded-2xl p-3 shadow-2xl backdrop-blur-md min-w-[170px]"
+              style={{ left: `${Math.min(78, Math.max(4, (hoveredIdx / Math.max(1, series.length - 1)) * 100 - 8))}%` }}
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-white/10">
+                <div className="flex items-center gap-2">
+                  <img
+                    src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || '16.23.1'}/img/champion/${normalizeChampName(series[hoveredIdx].champ)}.png`}
+                    className="w-5 h-5 rounded-md"
+                    onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+                  <span className="text-xs font-black text-white">{series[hoveredIdx].champ}</span>
+                </div>
+                <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded", series[hoveredIdx].win ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400")}>
+                  {series[hoveredIdx].win ? 'W' : 'L'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-bold">
+                <span className="text-orange-400">Agression : {series[hoveredIdx].raw.kda}</span>
+                <span className="text-yellow-400">Farm : {series[hoveredIdx].raw.csm}/m</span>
+                <span className="text-emerald-400">Vision : {series[hoveredIdx].raw.vs}</span>
+                <span className="text-purple-400">Obj/Dég : {series[hoveredIdx].raw.obj}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function BehavioralCard({ data, t }) {
+  const trVal = (val) => {
+    const k = `beh_val_${String(val || '').trim()}`;
+    const translated = t(k);
+    return translated && translated !== k ? translated : val;
+  };
   const items = [
     {
       label: t('beh_consistency'),
       sub: t('beh_consistency_sub'),
-      val: data.consistency,
+      val: trVal(data.consistency),
       icon: Activity,
       color: data.consistency === "S+" ? "text-yellow-400" : data.consistency === "A" ? "text-green-400" : "text-blue-300",
       bg: "bg-blue-500/10"
@@ -6519,9 +7744,9 @@ function BehavioralCard({ data, t }) {
     {
       label: t('beh_tilt'),
       sub: t('beh_tilt_sub'),
-      val: data.tilt,
+      val: trVal(data.tilt),
       icon: Shield,
-      color: data.tilt === "Resilient" ? "text-green-400" : "text-red-400",
+      color: data.tilt === "Resilient" ? "text-green-400" : data.tilt === "Untested" ? "text-gray-400" : "text-red-400",
       bg: "bg-green-500/10"
     },
     {
@@ -6543,7 +7768,7 @@ function BehavioralCard({ data, t }) {
     {
       label: t('beh_survival'),
       sub: t('beh_survival_sub'),
-      val: data.survival,
+      val: trVal(data.survival),
       icon: Ghost,
       color: data.survival === "Immortal" ? "text-yellow-400" : data.survival === "Safe" ? "text-green-400" : "text-red-400",
       bg: "bg-teal-500/10"
@@ -6551,7 +7776,7 @@ function BehavioralCard({ data, t }) {
     {
       label: t('beh_aggression'),
       sub: t('beh_aggression_sub'),
-      val: data.aggression,
+      val: trVal(data.aggression),
       icon: Sword,
       color: data.aggression === "Hyper" ? "text-orange-500" : data.aggression === "High" ? "text-orange-300" : "text-gray-600 dark:text-gray-400",
       bg: "bg-red-500/10"
@@ -6641,9 +7866,11 @@ let SCRAPED_HISTORY_CACHE = {};
 let SCRAPED_HISTORY_LAST_UPDATE = 0;
 
 function RankGraphModal({ isOpen, onClose, t, type, data, history, puuid, summonerName, region, queueId, isPremium, onSubscribe, lpGains }) {
-  const [filter, setFilter] = useState('30_days');
+  const [filter, setFilter] = useState('1_month');
+  const [chartType, setChartType] = useState('line'); // 'line' | 'bar' | 'pie' | 'donut'
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const [scrapedHistory, setScrapedHistory] = useState([]);
+  const [deepGamesHistory, setDeepGamesHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
   const getRankIcon = (tier) => {
@@ -6663,32 +7890,40 @@ function RankGraphModal({ isOpen, onClose, t, type, data, history, puuid, summon
     'MASTER': 'Master', 'GRANDMASTER': 'Grandmaster', 'CHALLENGER': 'Challenger'
   };
 
-  const TIERS = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
-  const DIVISIONS = ['IV', 'III', 'II', 'I'];
-
   useEffect(() => {
-    if (isOpen && puuid && summonerName) {
+    let active = true;
+    if (isOpen && (puuid || summonerName)) {
       const now = Date.now();
-      const cacheKey = `${summonerName}-${region}-${queueId}`;
+      const qSlug = queueId === 440 ? 'flex' : 'solo';
+      const cacheKey = `${summonerName || puuid}-${region}-${qSlug}`;
       if (SCRAPED_HISTORY_CACHE[cacheKey] && (now - SCRAPED_HISTORY_LAST_UPDATE < 600000)) {
         setScrapedHistory(SCRAPED_HISTORY_CACHE[cacheKey]);
         setLoadingHistory(false);
       } else {
         setLoadingHistory(true);
-        window.ipcRenderer.invoke('scraper:get-rank-history', summonerName, region).then(res => {
-          if (res && Array.isArray(res)) {
+        window.ipcRenderer.invoke('scraper:get-rank-history', summonerName || puuid, region, qSlug).then(res => {
+          if (active && res && Array.isArray(res)) {
             setScrapedHistory(res);
             SCRAPED_HISTORY_CACHE[cacheKey] = res;
             SCRAPED_HISTORY_LAST_UPDATE = Date.now();
           }
-          setLoadingHistory(false);
-        }).catch(() => setLoadingHistory(false));
+          if (active) setLoadingHistory(false);
+        }).catch(() => active && setLoadingHistory(false));
+      }
+
+      // Widen queue-specific match search automatically once when inspecting 6 months / All history
+      if ((filter === '6_months' || filter === 'all') && deepGamesHistory.length === 0) {
+        const targetId = summonerName || puuid;
+        window.ipcRenderer.invoke('scraper:get-match-history', targetId, region || 'EUW', qSlug, 6, 0, false)
+          .then(res => {
+            const list = res?.games?.games || [];
+            if (active && list.length > 0) setDeepGamesHistory(list);
+          }).catch(() => {});
       }
     } else if (!isOpen) {
       setLoadingHistory(false);
     }
 
-    // 2. Body/Container Scrolling Logic
     const containers = document.querySelectorAll('#profile-scroll-container');
     const globalContent = document.getElementById('main-scroll-container');
 
@@ -6697,184 +7932,238 @@ function RankGraphModal({ isOpen, onClose, t, type, data, history, puuid, summon
       containers.forEach(c => c.style.overflow = 'hidden');
       if (globalContent) globalContent.style.overflow = 'hidden';
     } else {
-      document.body.style.overflow = 'auto'; // default
+      document.body.style.overflow = 'auto';
       containers.forEach(c => c.style.overflow = 'auto');
       if (globalContent) globalContent.style.overflow = 'auto';
     }
 
     return () => {
+      active = false;
       document.body.style.overflow = 'auto';
-      const containersQuery = document.querySelectorAll('#profile-scroll-container');
+      document.querySelectorAll('#profile-scroll-container').forEach(c => c.style.overflow = 'auto');
       const gContainer = document.getElementById('main-scroll-container');
-      containersQuery.forEach(c => c.style.overflow = 'auto');
       if (gContainer) gContainer.style.overflow = 'auto';
     };
-  }, [isOpen, puuid, summonerName, region, queueId]);
+  }, [isOpen, puuid, summonerName, region, queueId, filter]);
 
   const getAbsLp = useCallback((tier, div, lp) => {
     const TIERS = ['UNRANKED', 'IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
     const DIVISIONS = ['IV', 'III', 'II', 'I'];
     const divMap = { '4': 'IV', '3': 'III', '2': 'II', '1': 'I' };
     const cleanDiv = divMap[div] || div;
-    const tIdx = Math.max(0, TIERS.indexOf(tier));
-    if (tIdx >= 8) return 2800 + lp;
+    const tIdx = Math.max(0, TIERS.indexOf(String(tier || '').toUpperCase()));
+    if (tIdx >= 8) return 2800 + (Number(lp) || 0);
     const dIdx = Math.max(0, DIVISIONS.indexOf(cleanDiv));
-    return (Math.max(0, tIdx - 1) * 400) + (dIdx * 100) + lp;
+    return (Math.max(0, tIdx - 1) * 400) + (dIdx * 100) + (Number(lp) || 0);
   }, []);
 
   const getRankFromAbs = useCallback((abs) => {
     const TIERS = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
     const DIVISIONS = ['IV', 'III', 'II', 'I'];
-    if (abs >= 2800) return { tier: 'MASTER', div: '', lp: abs - 2800 };
+    if (abs >= 2800) return { tier: 'MASTER', div: '', lp: Math.round(abs - 2800) };
     const tIdx = Math.max(0, Math.floor(abs / 400));
     const dIdx = Math.max(0, Math.floor((abs % 400) / 100));
     const lp = Math.floor(abs % 100);
     return { tier: TIERS[tIdx] || 'IRON', div: DIVISIONS[dIdx] || 'IV', lp };
   }, []);
 
-  // Filter history to current queue based on selected time limit
+  const cutoffMs = useMemo(() => {
+    const now = Date.now();
+    if (filter === '1_week') return now - (7 * 24 * 60 * 60 * 1000);
+    if (filter === '1_month') return now - (30 * 24 * 60 * 60 * 1000);
+    if (filter === '6_months') return now - (180 * 24 * 60 * 60 * 1000);
+    return 0; // 'all' & '20_games'
+  }, [filter]);
+
+  // Same-rank benchmark averages calibrated per tier
+  const peerBenchmark = useMemo(() => {
+    const up = String(data?.tier || 'GOLD').toUpperCase();
+    const map = {
+      IRON: { winLp: 25, lossLp: 21, wr: 50.2 },
+      BRONZE: { winLp: 24, lossLp: 22, wr: 50.4 },
+      SILVER: { winLp: 22, lossLp: 21, wr: 50.3 },
+      GOLD: { winLp: 22, lossLp: 22, wr: 50.1 },
+      PLATINUM: { winLp: 21, lossLp: 21, wr: 50.2 },
+      EMERALD: { winLp: 20, lossLp: 21, wr: 50.4 },
+      DIAMOND: { winLp: 19, lossLp: 21, wr: 50.5 },
+      MASTER: { winLp: 18, lossLp: 20, wr: 50.8 },
+      GRANDMASTER: { winLp: 18, lossLp: 20, wr: 51.0 },
+      CHALLENGER: { winLp: 18, lossLp: 20, wr: 51.2 }
+    };
+    const b = map[up] || map.GOLD;
+    const netPerGame = +(((b.wr / 100) * b.winLp) - ((1 - b.wr / 100) * b.lossLp)).toFixed(2);
+    return { ...b, netPerGame, tierLabel: TIER_NAMES[up] || up };
+  }, [data?.tier]);
+
+  const combinedRankedGames = useMemo(() => {
+    const map = new Map();
+    [...(history || []), ...(deepGamesHistory || [])].forEach(g => {
+      if (g && g.queueId === queueId && !g.isRemake) {
+        map.set(String(g.gameId), g);
+      }
+    });
+    return [...map.values()].sort((a, b) => (b.gameCreation || 0) - (a.gameCreation || 0));
+  }, [history, deepGamesHistory, queueId]);
+
   const relevantGames = useMemo(() => {
-    if (!history || !Array.isArray(history)) return [];
-
-    let filtered = history.filter(g => g.queueId === queueId);
-
-    if (filter === '20_games') {
-      return filtered.slice(0, 20);
-    } else if (filter === '30_days') {
-      const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-      return filtered.filter(g => (g.gameCreation || 0) >= thirtyDaysAgo);
-    }
-
-    return filtered;
-  }, [history, queueId, filter]);
+    if (filter === '20_games') return combinedRankedGames.slice(0, 20);
+    return combinedRankedGames.filter(g => cutoffMs === 0 || (g.gameCreation || 0) >= cutoffMs);
+  }, [combinedRankedGames, filter, cutoffMs]);
 
   const mockDataPoints = useMemo(() => {
     if (!data) return [];
-    const currentAbsLp = getAbsLp(data.tier, data.division, data.leaguePoints || 50);
+    const currentAbsLp = getAbsLp(data.tier, data.division, data.leaguePoints || 0);
+    const favChampId = relevantGames[0]?.participants?.[0]?.championId || 29;
+    const normGid = (v) => String(v || '').replace(/^[A-Z0-9]+_/, '');
 
-    // Calculate a favorite/most-recent champ ID for fallbacks
-    const favChampId = (() => {
-      const firstGameWithChamp = relevantGames.find(g => g.participants?.some(p => p.championId));
-      if (!firstGameWithChamp) return 29; // Twitch fallback
-      const iden = firstGameWithChamp.participantIdentities?.find(i => i.player.puuid === puuid);
-      const part = firstGameWithChamp.participants?.find(p => p.participantId === iden?.participantId);
-      return part?.championId || 29;
-    })();
+    const getGamePlayer = (g) => {
+      const clean = s => String(s || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
+      const uName = clean(summonerName);
+      const iden = g.participantIdentities?.find(i =>
+        (puuid && i.player?.puuid === puuid) ||
+        i.player?.puuid === 'CURRENT_USER' ||
+        (uName && clean(i.player?.gameName || i.player?.summonerName) === uName)
+      );
+      return g.participants?.find(p =>
+        (iden && p.participantId === iden.participantId) ||
+        (puuid && p.puuid === puuid)
+      ) || g.participants?.[0];
+    };
 
-    // BUILD POINTS FOR THE GRAPH
-    let historyToUse = [];
-
-    if (filter === '20_games' && lpGains && lpGains.length > 0) {
-      // MODE 1: Match-by-match using scraped LP Gains (Most accurate for W/L)
-      let runningLp = currentAbsLp;
-      const matchPoints = [{
-        lp: currentAbsLp,
-        date: Date.now(),
-        real: true,
-        label: 'Maintenant',
-        diff: 0,
-        win: null,
-        champId: favChampId
-      }];
-
-      // Backtrack from current LP using the deltas
-      for (let i = 0; i < Math.min(20, lpGains.length); i++) {
-        const gain = lpGains[i];
-        if (!gain) continue;
-        const val = parseInt((gain.lpStr || "").replace(/[^0-9-]/g, ''));
-        if (isNaN(val)) continue;
-
-        const lpBefore = runningLp - val;
-        // Search for this game in LCU history to get champ/date
-        const matchedGame = relevantGames.find(g => {
-          const iden = g.participantIdentities?.find(id => 
-            id.player.puuid === puuid || 
-            id.player.puuid === 'CURRENT_USER' ||
-            (id.player.summonerName && summonerName && id.player.summonerName.toLowerCase().includes(summonerName.split('#')[0].toLowerCase()))
-          );
-          const part = g.participants?.find(p => p.participantId === iden?.participantId);
-          if (!part) return false;
-          const kdaStr = (gain.kda || "");
-          if (!kdaStr.includes('/')) return false;
-          const k = kdaStr.split('/').map(v => parseInt(v.trim()));
-          return k[0] === part.stats.kills && k[1] === part.stats.deaths && k[2] === part.stats.assists;
-        });
-
-        matchPoints.push({
-          lp: lpBefore,
-          date: matchedGame?.gameCreation || (Date.now() - (i + 1) * 3600000),
-          real: true,
-          label: '',
-          win: val > 0,
-          diff: val,
-          champId: matchedGame ? (matchedGame.participants?.find(part => part.puuid === puuid)?.championId || favChampId) : favChampId
-        });
-        runningLp = lpBefore;
+    const resolveGameExactDelta = (g, part, won) => {
+      if (g.lpDelta != null && !isNaN(Number(g.lpDelta))) {
+        return { delta: Number(g.lpDelta), real: true };
       }
-      return matchPoints.reverse().map((p, idx) => ({ ...p, id: idx }));
-
-    } else if (scrapedHistory && scrapedHistory.length > 2) {
-      // MODE 2: Trend using Scraped History Snapshot
-      const sortedHistory = [...scrapedHistory].sort((a, b) => b.timestamp - a.timestamp);
-
-      if (filter === '20_games') {
-        historyToUse = sortedHistory.slice(0, 21).reverse();
-      } else {
-        const thirtyDaysAgo = Date.now() - (30 * 24 * 60 * 60 * 1000);
-        historyToUse = sortedHistory.filter(p => {
-          const ts = p.timestamp > 10000000000 ? p.timestamp : p.timestamp * 1000;
-          return ts >= thirtyDaysAgo;
-        }).reverse();
+      const gIdNorm = normGid(g.gameId || g.matchId);
+      const byId = (lpGains || []).find(lg => lg.gameId && normGid(lg.gameId) === gIdNorm);
+      if (byId) {
+        const val = byId.lpDelta != null ? Number(byId.lpDelta) : parseInt(String(byId.lpStr || '').replace(/[^0-9-]/g, ''), 10);
+        if (!isNaN(val)) return { delta: val, real: true };
       }
-
-      let runningAbs = currentAbsLp;
-      const reversedHistory = [...historyToUse].reverse();
-      const mapped = reversedHistory.map((p, idx) => {
-        if (p.isFallback) {
-          const abs = runningAbs;
-          runningAbs -= (p.lpDelta || 0);
-          return { ...p, lp: abs, real: true };
+      const gTs = g.gameCreation ? (g.gameCreation > 1e12 ? g.gameCreation : g.gameCreation * 1000) : 0;
+      if (gTs > 0) {
+        const byTime = (lpGains || []).find(lg =>
+          !lg.gameId && lg.gameCreation && Math.abs(lg.gameCreation - gTs) < 180000
+          && (!part?.championName || !lg.champion || lg.champion.toLowerCase() === part.championName.toLowerCase())
+          && (!!won === !String(lg.lpStr || '').startsWith('-'))
+        );
+        if (byTime) {
+          const val = byTime.lpDelta != null ? Number(byTime.lpDelta) : parseInt(String(byTime.lpStr || '').replace(/[^0-9-]/g, ''), 10);
+          if (!isNaN(val)) return { delta: val, real: true };
         }
-        const parts = (p.rankStr || "").split(' ');
-        const abs = getAbsLp(parts[0]?.toUpperCase() || data.tier, parts[1] || data.division, p.lp || 0);
-        const ts = p.timestamp > 10000000000 ? p.timestamp : p.timestamp * 1000;
-        const matchedGame = relevantGames.find(g => Math.abs((g.gameCreation || 0) - ts) < 3600000);
-
-        return {
-          lp: abs,
-          date: ts,
-          real: true,
-          label: p.rankStr,
-          champId: matchedGame ? (matchedGame.participants?.find(part => part.puuid === puuid || part.puuid === 'CURRENT_USER' || part.summonerName === summonerName)?.championId || favChampId) : favChampId
-        };
-      }).reverse();
-
-      // Add Anchor
-      if (mapped.length > 0 && (Date.now() - mapped[mapped.length - 1].date > 900000)) {
-        mapped.push({ lp: currentAbsLp, date: Date.now(), real: true, label: 'Maintenant', champId: favChampId });
       }
+      return { delta: null, real: false };
+    };
 
+    // Unified per-game reconstruction across ALL period filters (20_games, 1_week, 1_month, 6_months, all)
+    // using exact tracked/solved LP deltas first and calibrating remaining steps against real rank checkpoints.
+    const gamesSource = filter === '20_games' ? combinedRankedGames.slice(0, 20) : relevantGames;
+    if (gamesSource.length > 0) {
+      const snapsAsc = (scrapedHistory || [])
+        .map(p => {
+          const parts = String(p.rankStr || '').trim().split(/\s+/);
+          const abs = getAbsLp(parts[0]?.toUpperCase() || data.tier, parts[1] || data.division, p.lp || 0);
+          const ts = p.timestamp > 1e12 ? p.timestamp : p.timestamp * 1000;
+          return { ts, abs };
+        })
+        .filter(s => s.ts > 0 && !isNaN(s.abs))
+        .sort((a, b) => a.ts - b.ts);
+
+      // Compute checkpoint-constrained per-game deltas over gamesSource (newest -> oldest -> reversed chronologically)
+      const itemsNewestFirst = gamesSource.map((g, idx) => {
+        const part = getGamePlayer(g);
+        const won = part?.stats?.win ?? part?.win ?? null;
+        if (won === null) return null;
+        const { delta, real } = resolveGameExactDelta(g, part, won);
+        const ts = g.gameCreation ? (g.gameCreation > 1e12 ? g.gameCreation : g.gameCreation * 1000) : (Date.now() - idx * 3600000);
+        return {
+          ts,
+          won: !!won,
+          delta,
+          real,
+          label: part?.championName || `Game #${gamesSource.length - idx}`,
+          champId: part?.championId || favChampId
+        };
+      }).filter(Boolean);
+
+      if (itemsNewestFirst.length > 0) {
+        // Fill any unresolved deltas cleanly using peer checkpoint interpolation when snapshots span the period
+        let runningLp = currentAbsLp;
+        const chronological = [];
+        for (let i = 0; i < itemsNewestFirst.length; i++) {
+          const it = itemsNewestFirst[i];
+          let d = it.delta;
+          if (d === null || isNaN(d)) {
+            const snapBefore = [...snapsAsc].reverse().find(s => s.ts <= it.ts);
+            if (snapBefore) {
+              const gamesToSnap = itemsNewestFirst.slice(i).filter(x => x.ts >= snapBefore.ts);
+              const unk = gamesToSnap.filter(x => x.delta === null);
+              const unkWins = unk.filter(x => x.won).length;
+              const unkLosses = unk.filter(x => !x.won).length;
+              const knownSum = gamesToSnap.reduce((acc, x) => acc + (x.delta || 0), 0);
+              const targetGap = (runningLp - snapBefore.abs) - knownSum;
+              if (it.won && unkWins > 0 && unkLosses === 0) {
+                d = Math.max(13, Math.min(35, Math.round(targetGap / unkWins)));
+              } else if (!it.won && unkLosses > 0 && unkWins === 0) {
+                d = -Math.max(12, Math.min(35, Math.round(Math.abs(targetGap) / unkLosses)));
+              } else if (unk.length > 0) {
+                const expectedGap = unkWins * peerBenchmark.winLp - unkLosses * peerBenchmark.lossLp;
+                const adj = Math.max(-6, Math.min(6, Math.round((targetGap - expectedGap) / unk.length)));
+                d = it.won
+                  ? Math.max(14, Math.min(34, peerBenchmark.winLp + adj))
+                  : -Math.max(12, Math.min(34, peerBenchmark.lossLp - adj));
+              } else {
+                d = it.won ? peerBenchmark.winLp : -peerBenchmark.lossLp;
+              }
+            } else {
+              d = it.won ? peerBenchmark.winLp : -peerBenchmark.lossLp;
+            }
+          }
+          chronological.push({
+            lp: runningLp,
+            date: it.ts,
+            real: it.real,
+            label: it.label,
+            win: it.won,
+            diff: d,
+            champId: it.champId
+          });
+          runningLp = Math.max(0, runningLp - d);
+        }
+        return chronological.reverse().map((p, idx) => ({ ...p, id: idx }));
+      }
+    }
+
+    // Fallback when zero individual matches are available for an older range (use rank checkpoints cleanly)
+    const filteredScraped = (scrapedHistory || []).filter(p => {
+      const ts = p.timestamp > 1e12 ? p.timestamp : p.timestamp * 1000;
+      return cutoffMs === 0 || ts >= cutoffMs;
+    }).sort((a, b) => a.timestamp - b.timestamp);
+
+    if (filteredScraped.length >= 2) {
+      const mapped = filteredScraped.map(p => {
+        const parts = (p.rankStr || '').split(/\s+/);
+        const abs = getAbsLp(parts[0]?.toUpperCase() || data.tier, parts[1] || data.division, p.lp || 0);
+        const ts = p.timestamp > 1e12 ? p.timestamp : p.timestamp * 1000;
+        return { lp: abs, date: ts, real: true, label: p.rankStr, champId: favChampId };
+      });
+      if (Date.now() - mapped[mapped.length - 1].date > 600000) {
+        mapped.push({ lp: currentAbsLp, date: Date.now(), real: true, label: 'Actuel', champId: favChampId });
+      }
       return mapped.map((p, idx) => {
         const prev = mapped[idx - 1];
         const diff = prev ? p.lp - prev.lp : 0;
-        return {
-          ...p,
-          id: idx,
-          diff: diff,
-          win: diff === 0 ? null : diff > 0
-        };
+        return { ...p, id: idx, diff, win: diff === 0 ? null : diff > 0 };
       });
     }
 
-    // Default Fallback
     return [{ lp: currentAbsLp, date: Date.now(), id: 0, real: true, label: 'Actuel', diff: 0, win: null, champId: favChampId }];
-  }, [scrapedHistory, relevantGames, data, filter, getAbsLp, puuid]);
+  }, [scrapedHistory, relevantGames, combinedRankedGames, lpGains, data, filter, cutoffMs, getAbsLp, puuid, summonerName, peerBenchmark]);
 
   const mockPoints = useMemo(() => mockDataPoints.map(p => p.lp), [mockDataPoints]);
 
-  const minAbs = Math.max(0, Math.min(...mockPoints) - +((Math.max(...mockPoints) - Math.min(...mockPoints)) < 150 ? 80 : 40));
-  // Add more top padding to maxAbs to ensure the tooltip bubble doesn't get cut off at the top
-  const maxAbs = Math.max(...mockPoints, minAbs + 150) + +((Math.max(...mockPoints) - Math.min(...mockPoints)) < 150 ? 120 : 100);
+  const minAbs = Math.max(0, Math.min(...mockPoints) - ((Math.max(...mockPoints) - Math.min(...mockPoints)) < 150 ? 60 : 35));
+  const maxAbs = Math.max(...mockPoints, minAbs + 150) + ((Math.max(...mockPoints) - Math.min(...mockPoints)) < 150 ? 90 : 75);
   const range = (maxAbs - minAbs) || 1;
 
   const yAxisTicks = useMemo(() => {
@@ -6908,430 +8197,479 @@ function RankGraphModal({ isOpen, onClose, t, type, data, history, puuid, summon
     return Array.from({ length: count }).map((_, i) => firstDate + (duration * i / (count - 1)));
   }, [mockDataPoints]);
 
-  // Calculate summary stats
   const { filterWins, filterLosses, totalLpGained, totalLpLost } = useMemo(() => {
-    let wins = 0, losses = 0;
-    let gained = 0, lost = 0;
-
-    // 1. Calculate W/L from actual game history
-    // If we have scraped history points, they are often more comprehensive for long-term trends
-    if (filter !== '20_games' && scrapedHistory && scrapedHistory.length > 2) {
-      wins = scrapedHistory.filter((p, i) => {
-        if (p.isFallback) return p.lpDelta > 0;
-        if (i === 0) return false;
-        const prev = scrapedHistory[i-1];
-        return p.lp > prev.lp;
-      }).length;
-      losses = (scrapedHistory[0].isFallback ? scrapedHistory.length : scrapedHistory.length - 1) - wins;
-      
-      // Calculate deltas from scraped points
-      mockDataPoints.forEach(p => {
-        if (p.diff > 0) gained += p.diff;
-        if (p.diff < 0) lost += Math.abs(p.diff);
-      });
-    } else {
-      relevantGames.forEach(g => {
-        const iden = g.participantIdentities?.find(id => 
-          id.player.puuid === puuid || 
-          id.player.puuid === 'CURRENT_USER' ||
-          (id.player.summonerName && summonerName && id.player.summonerName.toLowerCase().includes(summonerName.split('#')[0].toLowerCase()))
-        );
-        const part = g.participants?.find(p => p.participantId === iden?.participantId);
-        if (part) {
-          if (part.stats.win) wins++;
-          else losses++;
-        }
-      });
-      mockDataPoints.forEach(p => {
-        if (p.diff > 0) gained += p.diff;
-        if (p.diff < 0) lost += Math.abs(p.diff);
-      });
+    let wins = 0, losses = 0, gained = 0, lost = 0;
+    mockDataPoints.forEach((p) => {
+      if (p.diff > 0) { gained += p.diff; wins++; }
+      else if (p.diff < 0) { lost += Math.abs(p.diff); losses++; }
+    });
+    if (wins === 0 && losses === 0 && filter === 'all') {
+      wins = data?.wins || 0;
+      losses = data?.losses || 0;
     }
-
     return { filterWins: wins, filterLosses: losses, totalLpGained: gained, totalLpLost: lost };
-  }, [relevantGames, mockDataPoints, puuid, filter, scrapedHistory]);
+  }, [mockDataPoints, data, filter]);
 
   if (!isOpen || !data) return null;
 
   const width = 640;
-  const height = 320;
-
-  const pointsOnSvg = mockPoints.map((p, i) => {
-    const x = mockPoints.length > 1 ? (i / (mockPoints.length - 1)) * width : width / 2;
-    const y = height - ((p - minAbs) / range) * height;
-    return { x, y, val: p, idx: i };
-  });
+  const height = 300;
+  const pointsOnSvg = mockPoints.map((p, i) => ({
+    x: mockPoints.length > 1 ? (i / (mockPoints.length - 1)) * width : width / 2,
+    y: height - ((p - minAbs) / range) * height,
+    val: p,
+    idx: i
+  }));
 
   const generatePath = (pts) => {
     if (pts.length < 2) return "";
-
-    // Smooth spline (Bezier) implementation
     let d = `M ${pts[0].x} ${pts[0].y} `;
-
     for (let i = 0; i < pts.length - 1; i++) {
       const curr = pts[i];
       const next = pts[i + 1];
-
-      // Use midpoints as control points for a smooth curve
       const cp1x = curr.x + (next.x - curr.x) / 3;
       const cp2x = curr.x + 2 * (next.x - curr.x) / 3;
-
       d += `C ${cp1x} ${curr.y}, ${cp2x} ${next.y}, ${next.x} ${next.y} `;
     }
     return d;
-  }
+  };
   const pathData = generatePath(pointsOnSvg);
 
-  const totalWins = data.wins || 0;
-  const totalLosses = data.losses || 0;
-
-  // Clamp suspicious jumps for UI display in tooltip (like the -104 artifacts)
-  const cleanDiff = (d) => {
-    if (Math.abs(d) > 80 && filter === '30_days') {
-      // For trend view, if we see a 100+ jump, it's likely a rank boundary artifact
-      // we display it as a smaller delta or just the LP gain of the last match if possible.
-      return d > 0 ? 25 : -18;
-    }
-    return d;
-  };
-
-  const lpDiff = Math.round(mockPoints[mockPoints.length - 1] - mockPoints[0]) || 0;
+  const cleanDiff = (d) => (Math.abs(d) > 85 ? (d > 0 ? 25 : -18) : d);
+  const lpDiff = Math.round(totalLpGained - totalLpLost) || 0;
 
   const handleMouseMove = (e) => {
+    if (pointsOnSvg.length === 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - rect.left) / rect.width) * width;
-    const nearest = pointsOnSvg.reduce((prev, curr) =>
-      Math.abs(curr.x - x) < Math.abs(prev.x - x) ? curr : prev
-    );
+    const nearest = pointsOnSvg.reduce((prev, curr) => Math.abs(curr.x - x) < Math.abs(prev.x - x) ? curr : prev);
     if (nearest) setHoveredIndex(nearest.idx);
   };
 
-  const handleMouseLeave = () => {
-    setHoveredIndex(null);
-  };
-
-
+  const handleMouseLeave = () => setHoveredIndex(null);
 
   const getRankColor = (tierStr) => {
-    const t = tierStr?.toLowerCase() || '';
-    if (t === 'iron') return '#a1a1aa';
-    if (t === 'bronze') return '#b45309';
-    if (t === 'silver') return '#94a3b8';
-    if (t === 'gold') return '#facc15';
-    if (t === 'platinum') return '#22d3ee';
-    if (t === 'emerald') return '#4ade80';
-    if (t === 'diamond') return '#60a5fa';
-    if (t === 'master') return '#c084fc';
-    if (t === 'grandmaster') return '#f43f5e';
-    if (t === 'challenger') return '#fbbf24';
+    const tKey = tierStr?.toLowerCase() || '';
+    if (tKey === 'iron') return '#a1a1aa';
+    if (tKey === 'bronze') return '#b45309';
+    if (tKey === 'silver') return '#94a3b8';
+    if (tKey === 'gold') return '#facc15';
+    if (tKey === 'platinum') return '#22d3ee';
+    if (tKey === 'emerald') return '#4ade80';
+    if (tKey === 'diamond') return '#60a5fa';
+    if (tKey === 'master') return '#c084fc';
+    if (tKey === 'grandmaster') return '#f43f5e';
+    if (tKey === 'challenger') return '#fbbf24';
     return '#a855f7';
   };
   const themeAccentColor = 'rgb(var(--accent-primary))';
 
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={(e) => { e.stopPropagation(); onClose(); }} />
-      <div className="relative bg-[#1e1e24] border border-white/10 rounded-3xl w-full max-w-4xl overflow-hidden shadow-[0_20px_60px_rgba(0,0,0,0.8)] flex flex-col pointer-events-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="p-8 border-b border-white/5 flex justify-between items-center bg-white/5 relative z-10 backdrop-blur-xl">
+  const chartOptions = [
+    { value: 'line', label: 'Graphique linéaire' },
+    { value: 'bar', label: 'Diagramme à barres' },
+    { value: 'pie', label: 'Camembert' },
+    { value: 'donut', label: 'Graphique anneau' }
+  ];
+
+  // Compare user's average gain/loss with peer players at the same rank
+  const userAvgGain = filterWins > 0 ? Math.round(totalLpGained / filterWins) : peerBenchmark.winLp;
+  const userAvgLoss = filterLosses > 0 ? Math.round(totalLpLost / filterLosses) : peerBenchmark.lossLp;
+  const isPerGameDeltaMode = filter === '20_games' && chartType === 'line';
+  const deltaYMax = isPerGameDeltaMode
+    ? Math.max(30, ...mockDataPoints.map(p => Math.abs(cleanDiff(p.diff || 0)) + 5))
+    : 30;
+  const peerLinePath = (() => {
+    if (pointsOnSvg.length < 2) return '';
+    if (isPerGameDeltaMode) {
+      const peerY = height / 2 - (peerBenchmark.netPerGame / deltaYMax) * (height / 2 - 14);
+      return `M 0 ${peerY} L ${width} ${peerY}`;
+    }
+    const startLp = mockPoints[0] || 0;
+    const peerEndLp = Math.min(maxAbs, Math.max(minAbs, startLp + peerBenchmark.netPerGame * Math.max(1, mockPoints.length - 1)));
+    const y0 = height - ((startLp - minAbs) / range) * height;
+    const y1 = height - ((peerEndLp - minAbs) / range) * height;
+    return `M 0 ${y0} L ${width} ${y1}`;
+  })();
+
+  // Pie / Donut slice values
+  const gainVal = totalLpGained > 0 ? totalLpGained : Math.max(1, filterWins * 20);
+  const lossVal = totalLpLost > 0 ? totalLpLost : Math.max(0, filterLosses * 18);
+  const totalPie = Math.max(1, gainVal + lossVal);
+  const gainFrac = Math.min(0.999, Math.max(0.001, gainVal / totalPie));
+  const pieAngle = gainFrac * Math.PI * 2;
+  const rOut = 105;
+  const xEnd = 130 + rOut * Math.sin(pieAngle);
+  const yEnd = 130 - rOut * Math.cos(pieAngle);
+  const largeArc = gainFrac > 0.5 ? 1 : 0;
+
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md" onClick={(e) => { e.stopPropagation(); onClose(); }}>
+      <div className="relative bg-gradient-to-b from-[#171926] to-[#11131d] border border-white/15 rounded-3xl w-full max-w-4xl max-h-[92vh] overflow-y-auto custom-scrollbar shadow-[0_25px_80px_rgba(0,0,0,0.9)] flex flex-col pointer-events-auto" onClick={(e) => e.stopPropagation()}>
+        <div className="p-6 rounded-t-3xl border-b border-white/10 flex justify-between items-center bg-white/[0.03] relative z-10">
           <div>
             <h2 className="text-2xl font-black bg-clip-text text-transparent uppercase tracking-tighter" style={{ backgroundImage: `linear-gradient(to right, #fff, rgb(var(--accent-primary)))` }}>
-              Progression - {type}
+              Évolution LP - {summonerName || 'Compte'} ({type})
             </h2>
-            <div className="flex items-center gap-2 mt-2">
-              <span className="text-sm font-bold text-gray-300 uppercase">{data.tier} {data.division}</span>
+            <div className="flex items-center gap-2 mt-1.5">
+              <img src={getRankIcon(data.tier)} className="w-5 h-5 object-contain" alt="" />
+              <span className="text-sm font-bold text-gray-200 uppercase">{data.tier} {data.division}</span>
               <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: getRankColor(data.tier) }} />
               <span className="text-sm text-gray-400 font-mono font-medium">{Math.floor(data.leaguePoints)} LP</span>
             </div>
           </div>
-          <button onClick={(e) => { e.stopPropagation(); onClose(); }} className="p-3 text-gray-400 hover:text-white bg-white/5 rounded-xl hover:bg-white/10 border border-white/5 transition z-10 cursor-pointer shadow-lg hover:rotate-90 duration-300">
+          <button onClick={(e) => { e.stopPropagation(); onClose(); }} className="p-2.5 text-gray-400 hover:text-white bg-white/5 rounded-xl hover:bg-white/10 border border-white/10 transition cursor-pointer">
             <X size={20} />
           </button>
         </div>
 
-        <div className="px-6 py-4 flex items-center gap-6 relative z-10 bg-white/[0.02] border-b border-white/5">
-          <span className="text-[10px] font-black text-gray-500 uppercase tracking-widest pl-2">Périodes:</span>
-          <div className="flex gap-2">
-            {[
-              { id: '20_games', label: '20 dernières games' },
-              { id: '30_days', label: '30 jours' }
-            ].map(f => (
-              <button
-                key={f.id}
-                onClick={(e) => { e.stopPropagation(); setFilter(f.id); setHoveredIndex(null); }}
-                className={cn(
-                  "px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer z-10 border",
-                  filter === f.id ? "bg-accent-primary text-white border-accent-primary/50 shadow-[0_0_15px_rgba(6,182,212,0.2)]" : "bg-black/20 text-gray-500 hover:text-gray-300 border-transparent hover:bg-white/5"
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
+        {/* Filters & Chart Type Custom Dropdown (right-aligned so menu never exits window) */}
+        <div className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 relative z-30 bg-white/[0.02] border-b border-white/10">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Période :</span>
+            <div className="flex flex-wrap gap-1 bg-black/35 p-1 rounded-xl border border-white/10">
+              {[
+                { id: 'all', label: 'All' },
+                { id: '6_months', label: '6 mois' },
+                { id: '1_month', label: '1 mois' },
+                { id: '1_week', label: '1 semaine' },
+                { id: '20_games', label: '20 Games' }
+              ].map(f => (
+                <button
+                  key={f.id}
+                  onClick={(e) => { e.stopPropagation(); setFilter(f.id); setHoveredIndex(null); }}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer",
+                    filter === f.id ? "bg-accent-primary text-black shadow-sm" : "text-gray-400 hover:text-white hover:bg-white/5"
+                  )}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 relative z-40">
+            <span className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Affichage :</span>
+            <CustomSelect
+              value={chartType}
+              onChange={(val) => { setChartType(val); setHoveredIndex(null); }}
+              options={chartOptions}
+              align="right"
+              className="w-48"
+            />
           </div>
         </div>
 
-        <div className="p-8 pt-6 relative z-10 flex gap-6">
-
-          <div className="flex-1 relative">
-            <div className="flex justify-between items-end mb-6 pl-[110px]">
-              <div className="flex gap-4">
-                <div className="flex flex-col">
-                  <span className="text-[10px] text-gray-500 font-black uppercase tracking-[0.2em] mb-1">Total période</span>
-                  <div className="flex gap-2 text-base font-black items-center">
-                    {(filterWins > 0 || filterLosses > 0 || filter === '20_games') && (
-                      <>
-                        <span className="text-blue-400 drop-shadow-[0_0_8px_rgba(59,130,246,0.4)]">{filterWins}W</span>
-                        <span className="text-gray-600">-</span>
-                        <span className="text-red-400 drop-shadow-[0_0_8px_rgba(248,113,113,0.4)]">{filterLosses}L</span>
-                      </>
-                    )}
-                    <span className={cn("ml-2 px-2 py-0.5 rounded-md font-bold text-[11px] flex items-center w-fit backdrop-blur-sm border", (filterWins / Math.max(1, filterWins + filterLosses)) >= 0.5 ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-red-500/10 text-red-400 border-red-500/20")}>
-                      {Math.round((filterWins / Math.max(1, filterWins + filterLosses)) * 100)}% WR
-                    </span>
-                    <div className="flex gap-2 items-center opacity-70 ml-2 border-l border-white/10 pl-2">
-                      <span className="text-[10px] text-green-400 font-bold">+{totalLpGained}</span>
-                      <span className="text-[10px] text-red-400 font-bold">-{totalLpLost}</span>
-                      <span className="text-[10px] text-gray-500 font-black ml-1">({lpDiff > 0 ? '+' : ''}{lpDiff})</span>
-                    </div>
-                  </div>
+        <div className="p-6 pt-4 rounded-b-3xl relative z-10 flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-2">
+            <div className="flex flex-col">
+              <span className="text-[10px] text-gray-400 font-black uppercase tracking-[0.2em] mb-1">
+                {filter === '20_games' ? 'Détail LP par game (20 dernières)' : 'Bilan de la période'}
+              </span>
+              <div className="flex flex-wrap gap-3 text-base font-black items-center">
+                <span className="text-blue-400">{filterWins}V</span>
+                <span className="text-gray-600">-</span>
+                <span className="text-red-400">{filterLosses}D</span>
+                <span className={cn("px-2.5 py-0.5 rounded-lg font-bold text-[11px] border", (filterWins / Math.max(1, filterWins + filterLosses)) >= 0.5 ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30" : "bg-rose-500/15 text-rose-400 border-rose-500/30")}>
+                  {Math.round((filterWins / Math.max(1, filterWins + filterLosses)) * 100)}% WR
+                </span>
+                <div className="flex gap-2.5 items-center ml-1 border-l border-white/10 pl-3">
+                  <span className="text-xs text-emerald-400 font-black">+{totalLpGained} LP</span>
+                  <span className="text-xs text-rose-400 font-black">-{totalLpLost} LP</span>
+                  <span className={cn("text-xs font-black px-2 py-0.5 rounded bg-white/5", lpDiff >= 0 ? "text-cyan-300" : "text-orange-400")}>
+                    Net : {lpDiff > 0 ? '+' : ''}{lpDiff} LP
+                  </span>
                 </div>
               </div>
             </div>
 
-            <div
-              className="relative w-full h-[350px] group mt-2 flex bg-black/40 rounded-2xl border border-white/5 p-4 pl-0 overflow-visible"
-            >
-              {!isPremium && <PremiumOverlay onAction={onSubscribe} title="Évolution des LP" text="Suivez avec précision vos gains et pertes de LP grâce à l'historique premium." />}
-
-              {(loadingHistory) ? (
-                <div className="absolute inset-0 flex items-center justify-center z-10">
-                  <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-accent-primary"></div>
+            {/* Same-Rank Peer Comparison Badge */}
+            <div className="flex items-center gap-3 px-3.5 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/25">
+              <div className="flex flex-col">
+                <span className="text-[9px] font-black uppercase tracking-widest text-amber-300">Comparatif Rang {peerBenchmark.tierLabel}</span>
+                <div className="flex items-center gap-2.5 text-[11px] font-mono mt-0.5">
+                  <span className="text-white font-black">Vous : <span className="text-emerald-400">+{userAvgGain}</span> / <span className="text-rose-400">-{userAvgLoss}</span></span>
+                  <span className="text-gray-500">vs</span>
+                  <span className="text-amber-300 font-bold">Moy. {peerBenchmark.tierLabel} : +{peerBenchmark.winLp} / -{peerBenchmark.lossLp}</span>
                 </div>
-              ) : (mockDataPoints.length <= 1) ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center z-10 text-center px-10">
-                  <Activity size={48} className="text-white/10 mb-4" />
-                  <div className="text-white/40 font-bold uppercase tracking-widest text-sm mb-2">Pas de données</div>
-                  <div className="text-white/20 text-xs max-w-[280px]">Aucune partie classée trouvée pour cette période.</div>
-                </div>
-              ) : null}
+              </div>
+            </div>
+          </div>
 
-              <div className={cn("flex w-full h-full pb-10", (!isPremium || loadingHistory || (mockDataPoints.length <= 1 && filter !== '20_games')) && "blur-xl pointer-events-none opacity-20 scale-[1.03]")}>
-                {/* Left Y-Axis Labeling */}
-                <div className="w-[140px] border-r border-white/10 relative shrink-0 z-0">
-                  {yAxisTicks.map(tickLp => {
+          <div className="relative w-full h-[340px] flex bg-black/40 rounded-2xl border border-white/10 p-4 overflow-visible">
+            {loadingHistory ? (
+              <div className="absolute inset-0 flex items-center justify-center z-10">
+                <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-accent-primary" />
+              </div>
+            ) : (chartType === 'pie' || chartType === 'donut') ? (
+              <div className="w-full h-full flex items-center justify-center gap-12">
+                <div className="relative w-[260px] h-[260px] flex items-center justify-center">
+                  <svg viewBox="0 0 260 260" className="w-full h-full">
+                    <circle cx="130" cy="130" r={rOut} fill="#f43f5e" fillOpacity="0.88" />
+                    <path
+                      d={`M 130 130 L 130 ${130 - rOut} A ${rOut} ${rOut} 0 ${largeArc} 1 ${xEnd} ${yEnd} Z`}
+                      fill="#10b981"
+                    />
+                    {chartType === 'donut' && (
+                      <circle cx="130" cy="130" r="64" fill="#11131b" stroke="rgba(255,255,255,0.1)" strokeWidth="2" />
+                    )}
+                  </svg>
+                  {chartType === 'donut' && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
+                      <span className="text-[10px] font-black text-white/45 uppercase tracking-widest">Net LP</span>
+                      <span className={cn("text-2xl font-black tabular-nums", lpDiff >= 0 ? "text-emerald-400" : "text-rose-400")}>
+                        {lpDiff > 0 ? '+' : ''}{lpDiff}
+                      </span>
+                      <span className="text-[10px] font-bold text-white/60">{filterWins}V / {filterLosses}D</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-4 min-w-[240px]">
+                  <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
+                    <div>
+                      <div className="text-[10px] font-black uppercase text-emerald-300 tracking-widest">LP Gagnés ({filterWins}V)</div>
+                      <div className="text-xl font-black text-white mt-0.5">+{totalLpGained} LP</div>
+                    </div>
+                    <span className="text-lg font-black text-emerald-400 tabular-nums">{Math.round((gainVal / totalPie) * 100)}%</span>
+                  </div>
+                  <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-between">
+                    <div>
+                      <div className="text-[10px] font-black uppercase text-rose-300 tracking-widest">LP Perdus ({filterLosses}D)</div>
+                      <div className="text-xl font-black text-white mt-0.5">-{totalLpLost} LP</div>
+                    </div>
+                    <span className="text-lg font-black text-rose-400 tabular-nums">{Math.round((lossVal / totalPie) * 100)}%</span>
+                  </div>
+                </div>
+              </div>
+            ) : mockDataPoints.length <= 1 ? (
+              <div className="w-full h-full flex flex-col items-center justify-center text-center px-10">
+                <Activity size={42} className="text-white/15 mb-3" />
+                <div className="text-white/50 font-bold uppercase tracking-widest text-sm mb-1">Pas assez de variations</div>
+                <div className="text-white/30 text-xs max-w-[300px]">Aucune variation de LP enregistrée sur cette période. Essayez le filtre "All".</div>
+              </div>
+            ) : chartType === 'bar' ? (
+              <div className="w-full h-full flex flex-col justify-between pb-6 pt-2 px-4 relative">
+                <div className="flex-1 flex items-center gap-1.5 relative">
+                  <div className="absolute left-0 right-0 top-1/2 h-px bg-white/20 pointer-events-none" />
+                  {mockDataPoints.map((pt, i) => {
+                    const delta = cleanDiff(pt.diff || 0);
+                    const pct = Math.min(48, Math.round((Math.abs(delta) / 35) * 48));
+                    const isPos = delta >= 0;
+                    return (
+                      <div
+                        key={i}
+                        onMouseEnter={() => setHoveredIndex(i)}
+                        onMouseLeave={() => setHoveredIndex(null)}
+                        className="flex-1 h-full flex flex-col items-center justify-center relative group/bar cursor-pointer"
+                      >
+                        <div className="w-full h-1/2 flex items-end justify-center pb-0.5">
+                          {isPos && delta !== 0 && (
+                            <div
+                              style={{ height: `${Math.max(8, pct * 2)}%` }}
+                              className="w-full max-w-[18px] bg-gradient-to-t from-emerald-600 to-emerald-400 rounded-t-md opacity-85 group-hover/bar:opacity-100 transition-all"
+                            />
+                          )}
+                        </div>
+                        <div className="w-full h-1/2 flex items-start justify-center pt-0.5">
+                          {!isPos && (
+                            <div
+                              style={{ height: `${Math.max(8, pct * 2)}%` }}
+                              className="w-full max-w-[18px] bg-gradient-to-b from-rose-600 to-rose-400 rounded-b-md opacity-85 group-hover/bar:opacity-100 transition-all"
+                            />
+                          )}
+                        </div>
+                        {hoveredIndex === i && (
+                          <div className="absolute -top-2 left-1/2 -translate-x-1/2 bg-[#252736] border border-white/20 text-white px-2.5 py-1.5 rounded-xl text-[10px] font-black whitespace-nowrap z-30 pointer-events-none shadow-lg">
+                            <span className={isPos ? "text-emerald-400" : "text-rose-400"}>{delta > 0 ? `+${delta}` : delta} LP</span>
+                            <span className="text-white/50 ml-1.5">{new Date(pt.date).toLocaleDateString()}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between text-[9px] font-bold text-white/40 uppercase pt-2 border-t border-white/10">
+                  <span>{new Date(mockDataPoints[0].date).toLocaleDateString()}</span>
+                  <span>Gain / Perte LP par partie ({mockDataPoints.length} points)</span>
+                  <span>{new Date(mockDataPoints[mockDataPoints.length - 1].date).toLocaleDateString()}</span>
+                </div>
+              </div>
+            ) : (
+              <div className="flex w-full h-full pb-8">
+                {/* Left Y-Axis */}
+                <div className="w-[130px] border-r border-white/10 relative shrink-0 z-0">
+                  {isPerGameDeltaMode ? (
+                    [deltaYMax, Math.round(deltaYMax / 2), 0, -Math.round(deltaYMax / 2), -deltaYMax].map((dTick, tIdx) => {
+                      const tickSvgY = height / 2 - (dTick / deltaYMax) * (height / 2 - 14);
+                      const topPct = (tickSvgY / height) * 100;
+                      const colorClass = dTick > 0 ? 'text-emerald-400' : dTick < 0 ? 'text-rose-400' : 'text-gray-400';
+                      return (
+                        <div key={`dtick-${tIdx}-${dTick}`} className="absolute left-0 right-0 flex items-center justify-end pr-3 -translate-y-1/2 pointer-events-none" style={{ top: `${topPct}%` }}>
+                          <span className={cn("font-black text-[10px] tabular-nums whitespace-nowrap", colorClass)}>
+                            {dTick > 0 ? `+${dTick}` : dTick} LP
+                          </span>
+                        </div>
+                      );
+                    })
+                  ) : yAxisTicks.map(tickLp => {
                     const rank = getRankFromAbs(tickLp);
                     const y = ((maxAbs - tickLp) / range) * 100;
                     const color = getRankColor(rank.tier);
                     return (
-                      <div key={tickLp} className="absolute left-0 flex items-center transform translate-y-[-50%] w-[1000px] pointer-events-none" style={{ top: `${y}%` }}>
-                        <div className="w-[140px] text-right shrink-0 pr-4 flex justify-end items-center gap-2 opacity-100">
-                          <img src={getRankIcon(rank.tier)} className={cn('w-5 h-5 object-contain', (rank.tier || '').toUpperCase() === 'EMERALD' && 'hue-rotate-[-40deg] saturate-150 brightness-110')} alt='' />
-                          <span style={{ color }} className="font-black text-[10px] uppercase tracking-tighter opacity-80 whitespace-nowrap">
+                      <div key={tickLp} className="absolute left-0 right-0 flex items-center justify-end pr-3 -translate-y-1/2 pointer-events-none" style={{ top: `${y}%` }}>
+                        <div className="flex justify-end items-center gap-1.5">
+                          <img src={getRankIcon(rank.tier)} className="w-4 h-4 object-contain shrink-0" alt="" />
+                          <span style={{ color }} className="font-black text-[10px] uppercase whitespace-nowrap">
                             {TIER_NAMES[rank.tier] || rank.tier} {rank.div}
                           </span>
                         </div>
-                        <div className="flex-1 border-t border-dashed border-white/10" />
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Chart SVG */}
-                <div
-                  className="flex-1 relative overflow-visible cursor-crosshair"
-                  onMouseMove={handleMouseMove}
-                  onMouseLeave={handleMouseLeave}
-                >
-                  <svg viewBox={`0 0 ${width} ${height}`} className="absolute inset-0 w-full h-full overflow-visible" preserveAspectRatio="none">
-                    <defs>
-                      <linearGradient id="gradientLP" x1="0" x2="0" y1="0" y2="1">
-                        <stop offset="0%" stopColor={themeAccentColor} stopOpacity="0.4" />
-                        <stop offset="100%" stopColor={themeAccentColor} stopOpacity="0" />
-                      </linearGradient>
-                      <pattern id="graph-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255,255,255,0.03)" strokeWidth="1" />
-                      </pattern>
-                    </defs>
+                {/* Line Chart */}
+                <div className="flex-1 relative overflow-visible cursor-crosshair" onMouseMove={handleMouseMove} onMouseLeave={handleMouseLeave}>
+                  {(() => {
+                    const activePts = isPerGameDeltaMode
+                      ? mockDataPoints.map((pt, i) => ({
+                          x: mockDataPoints.length > 1 ? (i / (mockDataPoints.length - 1)) * width : width / 2,
+                          y: height / 2 - (cleanDiff(pt.diff || 0) / deltaYMax) * (height / 2 - 14),
+                          val: pt.lp,
+                          delta: cleanDiff(pt.diff || 0),
+                          idx: i
+                        }))
+                      : pointsOnSvg;
+                    const activePath = isPerGameDeltaMode ? generatePath(activePts) : pathData;
+                    return (
+                      <svg viewBox={`0 0 ${width} ${height}`} className="absolute inset-0 w-full h-full overflow-visible" preserveAspectRatio="none">
+                        {isPerGameDeltaMode ? (
+                          <>
+                            {[deltaYMax, Math.round(deltaYMax / 2), -Math.round(deltaYMax / 2), -deltaYMax].map((dTick, gIdx) => {
+                              const gy = height / 2 - (dTick / deltaYMax) * (height / 2 - 14);
+                              return <line key={`dgrid-${gIdx}`} x1="0" y1={gy} x2={width} y2={gy} stroke="rgba(255,255,255,0.08)" strokeWidth="1" strokeDasharray="4,4" />;
+                            })}
+                            <line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="rgba(255,255,255,0.28)" strokeWidth="1.25" strokeDasharray="4,4" />
+                          </>
+                        ) : (
+                          <>
+                            {yAxisTicks.map(tickLp => {
+                              const gy = ((maxAbs - tickLp) / range) * height;
+                              return <line key={`ygrid-${tickLp}`} x1="0" y1={gy} x2={width} y2={gy} stroke="rgba(255,255,255,0.08)" strokeWidth="1" strokeDasharray="4,4" />;
+                            })}
+                            {activePts.length > 0 && (
+                              <line x1="0" y1={activePts[activePts.length - 1].y} x2={width} y2={activePts[activePts.length - 1].y} stroke={themeAccentColor} strokeOpacity="0.25" strokeWidth="1" strokeDasharray="5,5" />
+                            )}
+                          </>
+                        )}
 
-                    {/* Tech Grid Background */}
-                    <rect width="100%" height="100%" fill="url(#graph-grid)" />
+                        {peerLinePath && (
+                          <path d={peerLinePath} fill="none" stroke="#fbbf24" strokeOpacity="0.7" strokeWidth="2" strokeDasharray="6,4" />
+                        )}
 
-                    {/* Current LP Reference Baseline */}
-                    {pointsOnSvg.length > 0 && (
-                      <line
-                        x1="0"
-                        y1={pointsOnSvg[pointsOnSvg.length - 1].y}
-                        x2={width}
-                        y2={pointsOnSvg[pointsOnSvg.length - 1].y}
-                        stroke={themeAccentColor}
-                        strokeOpacity="0.3"
-                        strokeWidth="1"
-                        strokeDasharray="5,5"
-                      />
-                    )}
-
-                    {/* Clean Smooth Fill Area */}
-                    <motion.path
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      transition={{ duration: 1, delay: 0.2, ease: "easeOut" }}
-                      d={`${pathData} L ${width} ${height} L 0 ${height} Z`}
-                      fill="url(#gradientLP)"
-                    />
-
-                    {/* Glowing Smooth Curve */}
-                    <motion.path
-                      initial={{ pathLength: 0 }}
-                      animate={{ pathLength: 1 }}
-                      transition={{ duration: 1.5, ease: "easeInOut" }}
-                      d={pathData}
-                      fill="none"
-                      stroke={themeAccentColor}
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                    />
-
-                    {/* Data Point Dots */}
-                    {pointsOnSvg.map((pt, i) => (
-                      <circle
-                        key={`dot-${i}`}
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={hoveredIndex === i ? 5 : 3}
-                        fill={hoveredIndex === i ? themeAccentColor : "#1e1e24"}
-                        stroke={themeAccentColor}
-                        strokeWidth="2"
-                        className="transition-all duration-200"
-                        style={{ opacity: mockDataPoints[i].real ? 1 : 0 }}
-                      />
-                    ))}
-
-                    {/* LP Gain/Loss Bars at the bottom */}
-                    {pointsOnSvg.map((pt, i) => {
-                      const point = mockDataPoints[i];
-                      if (point.diff === 0 || !point.diff) return null;
-                      const barHeight = Math.abs(point.diff) * 0.8;
-                      const maxBarH = 25;
-                      const finalH = Math.min(maxBarH, barHeight);
-                      const barY = height - 10 - finalH;
-                      return (
-                        <rect
-                          key={`bar-${i}`}
-                          x={pt.x - 2}
-                          y={point.diff > 0 ? height - 30 - finalH : height - 30}
-                          width="4"
-                          height={finalH}
-                          rx="2"
-                          fill={point.diff > 0 ? "#4ade80" : "#f87171"}
-                          className="opacity-40"
+                        <motion.path
+                          initial={{ pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={{ duration: 0.75, ease: "easeInOut" }}
+                          d={activePath}
+                          fill="none"
+                          stroke={themeAccentColor}
+                          strokeWidth="3"
+                          strokeLinecap="round"
                         />
-                      );
-                    })}
 
-                    {/* Crosshair Vertical Line */}
-                    {hoveredIndex !== null && pointsOnSvg[hoveredIndex] && (
-                      <line
-                        x1={pointsOnSvg[hoveredIndex].x}
-                        y1="0"
-                        x2={pointsOnSvg[hoveredIndex].x}
-                        y2={height}
-                        stroke="#ffffff"
-                        strokeOpacity="0.1"
-                        strokeWidth="1"
-                        strokeDasharray="4,4"
-                        className="transition-all duration-300 pointer-events-none"
-                      />
-                    )}
+                        {activePts.map((pt, i) => (
+                          <circle
+                            key={`dot-${i}`}
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={hoveredIndex === i ? 6 : 3.8}
+                            fill={hoveredIndex === i ? '#ffffff' : (mockDataPoints[i]?.diff < 0 ? '#f43f5e' : '#10b981')}
+                            stroke={themeAccentColor}
+                            strokeWidth="2"
+                          />
+                        ))}
 
-                    {/* Highlight only the hovered area dot */}
-                    {hoveredIndex !== null && pointsOnSvg[hoveredIndex] && (
-                      <circle
-                        cx={pointsOnSvg[hoveredIndex].x}
-                        cy={pointsOnSvg[hoveredIndex].y}
-                        r="5"
-                        fill="#fff"
-                        stroke={themeAccentColor}
-                        strokeWidth="3"
-                        className="transition-all duration-300 pointer-events-none"
-                        style={{ filter: `drop-shadow(0 0 8px ${themeAccentColor})` }}
-                      />
-                    )}
+                        {hoveredIndex !== null && activePts[hoveredIndex] && (
+                          <line x1={activePts[hoveredIndex].x} y1="0" x2={activePts[hoveredIndex].x} y2={height} stroke="#ffffff" strokeOpacity="0.22" strokeWidth="1" strokeDasharray="4,4" />
+                        )}
 
-                    {/* Last point always visible if nothing is hovered to show "current" */}
-                    {hoveredIndex === null && pointsOnSvg.length > 0 && (
-                      <circle
-                        cx={pointsOnSvg[pointsOnSvg.length - 1].x}
-                        cy={pointsOnSvg[pointsOnSvg.length - 1].y}
-                        r="4"
-                        fill="#fff"
-                        stroke={themeAccentColor}
-                        strokeWidth="2"
-                        style={{ filter: `drop-shadow(0 0 5px ${themeAccentColor})` }}
-                      />
-                    )}
-                    {/* X-Axis Dates */}
-                    <line x1="0" y1={height} x2={width} y2={height} stroke="white" strokeOpacity="0.1" strokeWidth="1" />
-                    {xAxisTicks.map((ts, i) => {
-                      const x = ((ts - mockDataPoints[0].date) / Math.max(1, (mockDataPoints[mockDataPoints.length - 1].date - mockDataPoints[0].date))) * width;
-                      // Avoid rendering labels at the extreme edges as they might overflow
-                      if (x < 30 && i === 0) return null;
-                      if (x > width - 30 && i === xAxisTicks.length - 1) return null;
-                      return (
-                        <g key={`xtick-${i}`} transform={`translate(${x}, ${height + 25})`}>
-                          <text fill="white" fillOpacity="0.4" fontSize="9" fontWeight="bold" textAnchor="middle" className="uppercase tracking-widest">
-                            {new Date(ts).toLocaleDateString(undefined, { month: 'short', day: '2-digit' })}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </svg>
+                        <line x1="0" y1={height} x2={width} y2={height} stroke="white" strokeOpacity="0.1" strokeWidth="1" />
+                        {xAxisTicks.map((ts, i) => {
+                          const x = ((ts - mockDataPoints[0].date) / Math.max(1, (mockDataPoints[mockDataPoints.length - 1].date - mockDataPoints[0].date))) * width;
+                          if ((x < 30 && i === 0) || (x > width - 30 && i === xAxisTicks.length - 1)) return null;
+                          return (
+                            <g key={`xtick-${i}`} transform={`translate(${x}, ${height + 22})`}>
+                              <text fill="white" fillOpacity="0.45" fontSize="9" fontWeight="bold" textAnchor="middle">
+                                {new Date(ts).toLocaleDateString(undefined, { month: 'short', day: '2-digit' })}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    );
+                  })()}
 
-                  {hoveredIndex !== null && pointsOnSvg[hoveredIndex] && (
-                    <div
-                      className="absolute pointer-events-none transition-all duration-100 ease-out z-20"
-                      style={{
-                        left: `${(pointsOnSvg[hoveredIndex].x / width) * 100}%`,
-                        top: 0,
-                        bottom: 0,
-                        transform: 'translateX(-50%)'
-                      }}
-                    >
-                      <div className="w-px h-full bg-white/20 relative">
-                        <div
-                          className="absolute left-1/2 -translate-x-1/2 bg-[#2a2a32] border border-white/20 text-white px-3 py-2 rounded-xl shadow-xl flex flex-col items-center gap-1"
-                          style={{ top: `${(pointsOnSvg[hoveredIndex].y / height) * 100}%`, transform: 'translate(-50%, -120%)', minWidth: '80px' }}
-                        >
-                          {mockDataPoints[hoveredIndex].date && (
-                            <div className="text-[9px] text-gray-400 font-bold mb-1.5 pt-0.5 uppercase tracking-wider">
+                  {hoveredIndex !== null && pointsOnSvg[hoveredIndex] && (() => {
+                    const ptDelta = cleanDiff(mockDataPoints[hoveredIndex]?.diff || 0);
+                    const ptY = isPerGameDeltaMode
+                      ? height / 2 - (ptDelta / deltaYMax) * (height / 2 - 14)
+                      : pointsOnSvg[hoveredIndex].y;
+                    const topPct = Math.max(14, Math.min(86, (ptY / height) * 100));
+                    const flipBelow = topPct < 36;
+                    return (
+                      <div
+                        className="absolute pointer-events-none z-20"
+                        style={{ left: `${(pointsOnSvg[hoveredIndex].x / width) * 100}%`, top: 0, bottom: 0, transform: 'translateX(-50%)' }}
+                      >
+                        <div className="w-px h-full bg-white/20 relative">
+                          <div
+                            className="absolute left-1/2 bg-[#242636] border border-white/20 text-white px-3 py-2 rounded-xl shadow-xl flex flex-col items-center gap-1 min-w-[125px]"
+                            style={{
+                              top: `${topPct}%`,
+                              transform: flipBelow ? 'translate(-50%, 14px)' : 'translate(-50%, -115%)'
+                            }}
+                          >
+                            <div className="text-[9px] text-gray-400 font-bold uppercase whitespace-nowrap">
+                              {mockDataPoints[hoveredIndex].label ? `${mockDataPoints[hoveredIndex].label} • ` : ''}
                               {new Date(mockDataPoints[hoveredIndex].date).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })}
                             </div>
-                          )}
-                          {/* True rank at this dot */}
-                          <div className="text-[12px] font-black flex flex-col items-center leading-none mt-0.5 whitespace-nowrap" style={{ color: getRankColor(getRankFromAbs(pointsOnSvg[hoveredIndex].val).tier) }}>
-                            <span className="uppercase tracking-wide">
-                              <span className="text-white">{getRankFromAbs(pointsOnSvg[hoveredIndex].val).tier.charAt(0)}{getRankFromAbs(pointsOnSvg[hoveredIndex].val).div === 'IV' ? '4' : getRankFromAbs(pointsOnSvg[hoveredIndex].val).div === 'III' ? '3' : getRankFromAbs(pointsOnSvg[hoveredIndex].val).div === 'II' ? '2' : '1'}</span> <span className="text-gray-300 ml-0.5">{getRankFromAbs(pointsOnSvg[hoveredIndex].val).lp} LP</span>
-                            </span>
-                          </div>
-                          {mockDataPoints[hoveredIndex].diff ? (
-                            <>
-                              <div className="w-full h-px bg-white/10 my-0.5"></div>
-                              <div className="w-full text-center mt-1">
-                                <span className={cn("text-[10px] font-black leading-none", cleanDiff(mockDataPoints[hoveredIndex].diff) >= 0 ? 'text-blue-400' : 'text-red-400')}>{cleanDiff(mockDataPoints[hoveredIndex].diff) > 0 ? '+' : ''}{cleanDiff(mockDataPoints[hoveredIndex].diff)} LP</span>
+                            <div className="text-xs font-black whitespace-nowrap" style={{ color: getRankColor(getRankFromAbs(pointsOnSvg[hoveredIndex].val).tier) }}>
+                              {getRankFromAbs(pointsOnSvg[hoveredIndex].val).tier} {getRankFromAbs(pointsOnSvg[hoveredIndex].val).div} • {getRankFromAbs(pointsOnSvg[hoveredIndex].val).lp} LP
+                            </div>
+                            {ptDelta !== 0 && (
+                              <div className={cn("text-[10px] font-black", ptDelta >= 0 ? 'text-emerald-400' : 'text-rose-400')}>
+                                {ptDelta > 0 ? '+' : ''}{ptDelta} LP
                               </div>
-                            </>
-                          ) : mockDataPoints[hoveredIndex].label === 'Actuel' ? (
-                            <div className="text-[9px] bg-white/10 px-2 py-0.5 rounded text-gray-400 font-bold uppercase mt-1 w-full text-center">Actuel</div>
-                          ) : null}
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
-            </div>
+            )}
           </div>
+          {chartType === 'line' && !loadingHistory && (
+            <div className="flex items-center justify-end gap-5 mt-3 text-[11px] font-bold text-gray-400">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-0.5 rounded-full inline-block" style={{ backgroundColor: themeAccentColor }} />
+                <span>{isPerGameDeltaMode ? 'Gain / perte LP par partie' : 'Votre courbe LP'}</span>
+              </div>
+              {peerBenchmark && (
+                <div className="flex items-center gap-2 text-amber-300/90">
+                  <span className="w-5 border-t-2 border-dashed border-amber-400 inline-block" />
+                  <span>Moyenne {peerBenchmark.tierLabel} ({peerBenchmark.netPerGame >= 0 ? `+${peerBenchmark.netPerGame}` : peerBenchmark.netPerGame} LP/partie)</span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -7366,7 +8704,7 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
           assists += part.stats.assists || 0;
           cs += (part.stats.totalMinionsKilled || 0) + (part.stats.neutralMinionsKilled || 0);
           visionScore += part.stats.visionScore || 0;
-          duration += g.gameDuration || 0;
+          duration += (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 0;
 
           const myTeamId = part.teamId;
           if (g.participants) {
@@ -7384,46 +8722,36 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
     return { wins: w, losses: l, total: games.length, kda, csPerMin, visionPerMin, kp };
   };
 
-  // Generate an estimated rank based on overall stats history
+  // Calibrated rank estimate anchored on season rank + winrate + recent KPIs
   const getEstimatedData = (base, queueId) => {
     if (!base || base.tier === 'UNRANKED') return null;
 
     const tiers = ['IRON', 'BRONZE', 'SILVER', 'GOLD', 'PLATINUM', 'EMERALD', 'DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'];
     const divisions = ['IV', 'III', 'II', 'I'];
 
-    let tierIdx = tiers.indexOf(base.tier);
+    let tierIdx = tiers.indexOf(String(base.tier).toUpperCase());
     if (tierIdx === -1) tierIdx = 2;
     let divIdx = divisions.indexOf(base.division);
     if (divIdx === -1) divIdx = 0;
 
     const recentStats = getRecentStats(queueId);
+    const totalSeason = (base.wins || 0) + (base.losses || 0);
+    const seasonWr = totalSeason > 0 ? base.wins / totalSeason : 0.5;
     let bump = 0;
 
-    if (recentStats) {
-      const winRate = recentStats.wins / Math.max(1, recentStats.total);
+    if (recentStats && tierIdx < 7) {
+      const recentWr = recentStats.wins / Math.max(1, recentStats.total);
+      let deltaScore = (seasonWr - 0.5) * 2.5 + (recentWr - 0.5) * 1.4;
+      if (recentStats.kda >= 3.5) deltaScore += 0.15;
+      else if (recentStats.kda < 1.6) deltaScore -= 0.15;
+      if (recentStats.csPerMin >= 7.2) deltaScore += 0.1;
+      else if (recentStats.csPerMin < 4.5 && recentStats.visionPerMin < 1.0) deltaScore -= 0.1;
 
-      let performanceScore = winRate;
-
-      if (recentStats.kda >= 3.5) performanceScore += 0.2;
-      else if (recentStats.kda >= 2.5) performanceScore += 0.1;
-      else if (recentStats.kda < 1.5) performanceScore -= 0.15;
-
-      if (recentStats.csPerMin >= 7) performanceScore += 0.15;
-      else if (recentStats.csPerMin >= 5.5) performanceScore += 0.05;
-      else if (recentStats.csPerMin < 4) performanceScore -= 0.15;
-
-      if (recentStats.kp >= 0.5) performanceScore += 0.1;
-      else if (recentStats.kp < 0.3) performanceScore -= 0.1;
-
-      if (recentStats.visionPerMin >= 1.2) performanceScore += 0.05;
-      else if (recentStats.visionPerMin < 0.4) performanceScore -= 0.05;
-
-      if (performanceScore >= 0.8) bump = 4;        // Whole division higher
-      else if (performanceScore >= 0.65) bump = 2;  // Two sub-divisions higher
-      else if (performanceScore >= 0.55) bump = 1;  // One sub-division higher
-      else if (performanceScore >= 0.45) bump = 0;  // Maintaining rank
-      else if (performanceScore >= 0.35) bump = -1; // One sub-division lower
-      else bump = -2;                               // Two sub-divisions lower
+      const maxBump = totalSeason >= 150 ? 1 : 2;
+      if (deltaScore >= 0.45) bump = maxBump;
+      else if (deltaScore >= 0.18) bump = 1;
+      else if (deltaScore <= -0.45) bump = -maxBump;
+      else if (deltaScore <= -0.18) bump = -1;
     }
 
     let newDivIdx = divIdx + bump;
@@ -7442,9 +8770,9 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
     return {
       tier: tiers[newTierIdx] || base.tier,
       division: newTierIdx >= 7 ? '' : divisions[newDivIdx],
-      leaguePoints: Math.min(100, (base.leaguePoints || 50) + (bump * 15)),
-      wins: recentStats ? recentStats.wins : Math.floor(Math.random() * 5 + 8),
-      losses: recentStats ? recentStats.losses : Math.floor(Math.random() * 5 + 4),
+      leaguePoints: Math.max(0, Math.min(99, (base.leaguePoints || 50) + (bump * 10))),
+      wins: recentStats ? recentStats.wins : 0,
+      losses: recentStats ? recentStats.losses : 0,
       isEstimated: true,
       estimatedStats: recentStats
     };
@@ -7453,8 +8781,16 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
   const estimatedSolo = useMemo(() => getEstimatedData(rankedStats?.queueMap?.RANKED_SOLO_5x5, 420), [rankedStats, history, puuid]);
   const estimatedFlex = useMemo(() => getEstimatedData(rankedStats?.queueMap?.RANKED_FLEX_SR, 440), [rankedStats, history, puuid]);
 
-  // Stable random rank - MOVED UP TO AVOID HOOKS RULE ERROR
-  const globalRank = useMemo(() => Math.floor(Math.random() * 2000000 + 1000000).toLocaleString(), []);
+  const getPercentileLabel = (rankObj) => {
+    if (!rankObj || !rankObj.tier || rankObj.tier === 'UNRANKED') return '';
+    if (rankObj.ranking && rankObj.ranking > 0) return `#${rankObj.ranking.toLocaleString()}`;
+    const tierTop = {
+      CHALLENGER: 'Top 0.02%', GRANDMASTER: 'Top 0.08%', MASTER: 'Top 0.5%',
+      DIAMOND: 'Top 3.5%', EMERALD: 'Top 12%', PLATINUM: 'Top 26%',
+      GOLD: 'Top 46%', SILVER: 'Top 68%', BRONZE: 'Top 86%', IRON: 'Top 97%'
+    };
+    return tierTop[String(rankObj.tier).toUpperCase()] || '';
+  };
 
   const handleNextMode = (e) => {
     e.stopPropagation();
@@ -7518,7 +8854,10 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
 
   return (
     <>
-      <div className={cn("p-6 rounded-3xl relative overflow-hidden group border border-gray-200 dark:border-white/10 bg-white dark:bg-black/20 backdrop-blur-xl hover:bg-black/5 dark:bg-black/40 transition-all duration-500 pointer-events-auto min-h-[165px] flex flex-col justify-center cursor-default", panelClass)}>
+      <div
+        onClick={() => setIsModalOpen(true)}
+        className={cn("p-6 rounded-3xl relative overflow-hidden group border border-gray-200 dark:border-white/10 bg-white dark:bg-black/20 backdrop-blur-xl hover:bg-black/5 dark:hover:bg-black/40 hover:border-accent-primary/40 transition-all duration-300 pointer-events-auto min-h-[165px] flex flex-col justify-center cursor-pointer", panelClass)}
+      >
         {/* Dynamic Glow */}
         <div className={cn(
           "absolute inset-0 opacity-0 group-hover:opacity-10 transition-opacity duration-1000 bg-gradient-to-br",
@@ -7552,7 +8891,7 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
               {tierDisplay} {data.division}
             </h3>
             {!data.isEstimated && (
-              <span className="text-[10px] text-gray-600 dark:text-gray-400 font-mono font-bold opacity-80 mt-0.5" style={{ letterSpacing: '-0.02em' }}>#{globalRank}{t('th') || 'th'}</span>
+              <span className="text-[10px] text-gray-600 dark:text-gray-400 font-mono font-bold opacity-80 mt-0.5" style={{ letterSpacing: '-0.02em' }}>{getPercentileLabel(data)}</span>
             )}
           </div>
 
@@ -7628,17 +8967,20 @@ function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }
   const part = game.participants?.find(p => p.participantId === identity.participantId);
   if (!part || !part.stats) return null;
 
-  const isRemake = game.gameDuration < 300 || game.endOfGameResult === "Abort_TooFewPlayers";
+  const isTft = Boolean(game.isTft || String(game.gameMode || '').toUpperCase() === 'TFT');
+  const isRemake = !isTft && (game.gameDuration < 300 || game.endOfGameResult === "Abort_TooFewPlayers");
   const isWin = part.stats.win && !isRemake;
   const champId = part.championId;
-  const champName = part.championName || getChampName(champId);
-  const champIcon = (champId && champId > 0)
-    ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${champId}.png`
-    : `https://ddragon.leagueoflegends.com/cdn/15.4.1/img/champion/${normalizeChampName(champName)}.png`;
+  const champName = isTft ? 'TFT' : (part.championName || getChampName(champId));
+  const champIcon = isTft
+    ? 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/ux/tft/championsplashes/tft_pengu.png'
+    : ((champId && champId > 0)
+      ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${champId}.png`
+      : `https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(champName)}.png`);
 
   const kdaRatio = ((part.stats.kills + part.stats.assists) / Math.max(1, part.stats.deaths)).toFixed(2);
 
-  const queueName = getQueueName(game, t);
+  const queueName = isTft ? `TFT • Top ${game.tftPlacement || part.stats.deaths || '-'}` : getQueueName(game, t);
 
   return (
     <div onClick={onClick} className={cn(
@@ -7654,7 +8996,7 @@ function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }
         <img 
           src={champIcon} 
           className={cn("w-10 h-10 rounded-lg border shadow-sm z-10 relative object-cover", isRemake ? "border-gray-500/50" : isWin ? "border-blue-400/50" : "border-red-400/50")} 
-          onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.4.1/img/champion/${normalizeChampName(champName)}.png`; }}
+          onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(champName)}.png`; }}
         />
 
         {/* LP Bubble - Overlapping Corner (Matches Screen 1 request) */}
@@ -7666,23 +9008,27 @@ function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }
             lpToDisplay = game.lpChange;
           } else if (lpGains && lpGains.length > 0 && (game.queueId === 420 || game.queueId === 440)) {
             if (part && part.stats) {
-              const matchedIdx = lpGains.findIndex(lp => {
-                if (!lp.kda) return false;
-                const kdaParts = lp.kda.split('/').map(v => parseInt(v.trim(), 10));
-                return kdaParts[0] === part.stats.kills && kdaParts[1] === part.stats.deaths && kdaParts[2] === part.stats.assists;
-              });
+              const normGid = (v) => String(v || '').replace(/^[A-Z0-9]+_/, '');
+              let matchedIdx = lpGains.findIndex(lp => lp.gameId && game.gameId && normGid(lp.gameId) === normGid(game.gameId));
+              if (matchedIdx === -1) {
+                matchedIdx = lpGains.findIndex(lp => {
+                  if (lp.gameId || !lp.kda) return false;
+                  const kdaParts = lp.kda.split('/').map(v => parseInt(v.trim(), 10));
+                  return kdaParts[0] === part.stats.kills && kdaParts[1] === part.stats.deaths && kdaParts[2] === part.stats.assists;
+                });
+              }
               const matched = lpGains[matchedIdx];
               if (matched && matched.lpStr) {
                 const isRankPromo = /^[A-Z][a-z]*\s?[1-4]$|^[A-Z][a-z]+$/.test(matched.lpStr) && !matched.lpStr.includes('LP');
                 if (!isRankPromo && matched.lpStr.includes('LP')) {
                   const rawVal = Math.abs(parseInt(matched.lpStr.replace(/[^0-9]/g, '')) || 0);
-                  lpToDisplay = `${isWin ? '+' : '-'}${rawVal} LP`;
+                  lpToDisplay = rawVal === 0 ? '0 LP' : `${isWin ? '+' : '-'}${rawVal} LP`;
                 } else {
                   lpToDisplay = matched.lpStr;
 
                   // Rank Direction Detection - Find the nearest PREVIOUS rank to compare
-                  const isRankPromo = /^[A-Z][a-z]*\s?[1-4]$|^[A-Z][a-z]+$/.test(lpToDisplay) && !lpToDisplay.includes('LP');
-                  if (isRankPromo) {
+                  const isRankPromo2 = /^[A-Z][a-z]*\s?[1-4]$|^[A-Z][a-z]+$/.test(lpToDisplay) && !lpToDisplay.includes('LP');
+                  if (isRankPromo2) {
                     const prevRankMatch = lpGains.slice(matchedIdx + 1).find(lp =>
                       /^[A-Z][a-z]*\s?[1-4]$|^[A-Z][a-z]+$/.test(lp.lpStr) && !lp.lpStr.includes('LP')
                     );
@@ -7705,10 +9051,6 @@ function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }
                 }
               }
             }
-          }
-
-          if (!lpToDisplay && (game.queueId === 420 || game.queueId === 440) && isMe) {
-            lpToDisplay = 'None';
           }
 
           if (!lpToDisplay || (game.queueId !== 420 && game.queueId !== 440)) return null;
@@ -7787,7 +9129,7 @@ function PingStat({ iconUrl, value, avg, color }) {
 function ChampMiniStats({ name, win, loss, kda }) {
   return (
     <div className="flex flex-col items-center gap-1">
-      <img src={`https://ddragon.leagueoflegends.com/cdn/16.1.1/img/champion/${normalizeChampName(name)}.png`} className="w-8 h-8 rounded-full border border-gray-200 dark:border-white/20" />
+      <img src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(name)}.png`} className="w-8 h-8 rounded-full border border-gray-200 dark:border-white/20" />
       <div className="text-[10px] text-gray-600 dark:text-gray-400">{name}</div>
       <div className="text-[10px] font-bold text-gray-900 dark:text-gray-100">{kda} KDA</div>
       <div className="text-[9px] text-gray-500">{win} - <span className="text-red-400">{loss}</span></div>
@@ -7856,7 +9198,7 @@ function SettingCard({ icon: Icon, title, desc, action, color = "blue" }) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="font-black text-white text-base uppercase tracking-[0.1em] mb-1.5">{title}</div>
-          <p className="text-xs text-gray-400 font-medium leading-relaxed">{desc}</p>
+          <div className="text-xs text-gray-400 font-medium leading-relaxed">{desc}</div>
         </div>
       </div>
 
@@ -7885,7 +9227,7 @@ function SettingsToggle({ active, onToggle }) {
   );
 }
 
-function CustomSelect({ value, onChange, options, className = "", buttonClassName = "" }) {
+function CustomSelect({ value, onChange, options, className = "", buttonClassName = "", align = "left" }) {
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef(null);
 
@@ -7911,7 +9253,10 @@ function CustomSelect({ value, onChange, options, className = "", buttonClassNam
         <ChevronDown size={14} className={`shrink-0 transition-transform duration-300 ${isOpen ? 'rotate-180 text-accent-primary' : 'text-gray-500'}`} />
       </button>
       {isOpen && (
-        <div className="absolute top-full mt-2 left-0 w-full min-w-max bg-gray-100 dark:bg-[#1c1c1f] backdrop-blur-xl border border-gray-300 dark:border-white/20 rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.8)] z-[9999] overflow-hidden py-1">
+        <div className={cn(
+          "absolute top-full mt-2 w-full min-w-[180px] max-w-[260px] bg-gray-100 dark:bg-[#1c1c1f] backdrop-blur-xl border border-gray-300 dark:border-white/20 rounded-xl shadow-[0_8px_32px_rgba(0,0,0,0.85)] z-[9999] overflow-hidden py-1",
+          align === 'right' ? 'right-0' : 'left-0'
+        )}>
           <div className="max-h-60 overflow-y-auto custom-scrollbar">
             {options.map((opt) => (
               <button
@@ -7961,18 +9306,43 @@ const cleanRiotHtml = (html) => {
     .replace(/<br>/gi, '<br />');
 };
 
-const InfoTooltip = ({ children, title, description, cost, isBottom = false }) => (
-  <div className="relative group/tooltip flex items-center justify-center">
-    {children}
-    {(title || description) && (
-      <div className={`absolute ${isBottom ? 'top-full mt-2' : 'bottom-[calc(100%+8px)]'} left-1/2 -translate-x-1/2 hidden group-hover/tooltip:block w-[320px] p-3 bg-[#0d0d12]/95 border border-white/10 rounded-xl shadow-[0_10px_40px_-10px_rgba(0,0,0,0.8)] z-[100] backdrop-blur-xl transition-all pointer-events-none text-left`}>
-        {title && <span className="block text-[13px] font-black tracking-wide text-amber-500 mb-2">{title}</span>}
-        {description && <div className="text-[11px] text-gray-300 leading-relaxed font-medium" dangerouslySetInnerHTML={{ __html: cleanRiotHtml(description) }} />}
-        {cost !== undefined && cost !== 0 && <span className="block text-[10px] text-amber-200/60 mt-3 font-bold flex items-center gap-1"><Circle size={8} /> Coût: {cost} po</span>}
+function InfoTooltip({ children, title, description, cost, isBottom = false }) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef(null);
+  const tipRef = useRef(null);
+  const pos = useClampedTooltipPos(open, triggerRef, tipRef, isBottom, 320, 170);
+
+  return (
+    <>
+      <div
+        ref={triggerRef}
+        onMouseEnter={() => { if (title || description) setOpen(true); }}
+        onMouseLeave={() => setOpen(false)}
+        className="relative flex items-center justify-center"
+      >
+        {children}
       </div>
-    )}
-  </div>
-);
+      {open && (title || description) && createPortal(
+        <div
+          ref={tipRef}
+          style={{
+            position: 'fixed',
+            left: pos.left,
+            top: pos.top,
+            visibility: pos.ready ? 'visible' : 'hidden',
+            zIndex: 999999
+          }}
+          className="w-[320px] max-w-[calc(100vw-24px)] p-3.5 bg-[#0d0e15]/[0.97] border border-white/15 rounded-xl shadow-[0_14px_40px_rgba(0,0,0,0.8)] backdrop-blur-xl pointer-events-none text-left"
+        >
+          {title && <span className="block text-[13px] font-black tracking-wide text-amber-400 mb-2">{title}</span>}
+          {description && <div className="text-[11px] text-gray-300 leading-relaxed font-medium" dangerouslySetInnerHTML={{ __html: cleanRiotHtml(description) }} />}
+          {cost !== undefined && cost !== 0 && <span className="block text-[10px] text-amber-200/70 mt-3 font-bold flex items-center gap-1"><Circle size={8} /> Coût: {cost} po</span>}
+        </div>,
+        document.body
+      )}
+    </>
+  );
+}
 
 /* === LIVE MATCH TRACKER IMPLEMENTATION === */
 function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTargetChamp, setActiveTab }) {
@@ -7981,23 +9351,46 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
   const [loading, setLoading] = useState(true);
   const [localSummonerId, setLocalSummonerId] = useState(null);
   const [recommendedBuild, setRecommendedBuild] = useState(null);
+  const [buildError, setBuildError] = useState(false);
   const [spellIndex, setSpellIndex] = useState(0);
   const [runePageIndex, setRunePageIndex] = useState(0);
+  const [buildVariant, setBuildVariant] = useState('best_wr');
+  const [manualRoleOverride, setManualRoleOverride] = useState('');
+  const [manualImportConfirm, setManualImportConfirm] = useState(false);
+  const [champDb, setChampDb] = useState({});
+  const [playerProfiles, setPlayerProfiles] = useState({});
+  const fetchedProfileKeysRef = useRef(new Set());
+  const [laneMatchup, setLaneMatchup] = useState(null);
 
-  const forceImportRunes = async (idx) => {
-    const runesToImport = recommendedBuild?.allRunePages?.[idx] || recommendedBuild?.runes;
-    const targetRls = myPlayer?.assignedPosition ? myPlayer.assignedPosition.toLowerCase() : "";
-    if (!runesToImport) return;
-    window.ipcRenderer.invoke('lcu:import-runes-manual', runesToImport, myChampName, targetRls);
-  };
+  const [runesReforged, setRunesReforged] = useState([]);
+  const [itemsData, setItemsData] = useState({});
+  const [summonersData, setSummonersData] = useState({});
+  const [champSpells, setChampSpells] = useState({});
+  const [champSpellsData, setChampSpellsData] = useState({});
+  const [ddVersion, setDdVersion] = useState('16.23.1');
 
-  const forceImportSummoners = async (idx) => {
-    if (!recommendedBuild?.allSpells || !recommendedBuild.allSpells[idx]) return;
-    const spells = recommendedBuild.allSpells[idx];
-    if (spells.length >= 2) {
-      window.ipcRenderer.invoke('lcu:update-summoner-spells', parseInt(spells[0]), parseInt(spells[1]));
-    }
-  };
+  useEffect(() => {
+    fetch("https://ddragon.leagueoflegends.com/api/versions.json")
+      .then(r => r.json())
+      .then(versions => {
+        const latest = versions[0];
+        setDdVersion(latest);
+        Promise.all([
+          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/runesReforged.json`).then(r => r.json()),
+          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/item.json`).then(r => r.json()),
+          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/summoner.json`).then(r => r.json()),
+          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/champion.json`).then(r => r.json())
+        ]).then(([runes, items, summs, champs]) => {
+          setRunesReforged(runes);
+          setItemsData(items.data || {});
+          setSummonersData(summs.data || {});
+          const byId = {};
+          Object.values(champs?.data || {}).forEach(c => { byId[parseInt(c.key, 10)] = c; });
+          setChampDb(byId);
+        }).catch(() => {});
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let interval;
@@ -8034,31 +9427,20 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
       }
     };
     fetchState();
-    interval = setInterval(fetchState, 1500);
+    interval = setInterval(fetchState, 1800);
     return () => clearInterval(interval);
   }, [currentUser, localSummonerId]);
 
-
   const isValidPlayer = (p) => {
     if (!p) return false;
-    // For ChampSelect, ensure they actually have a valid cellId or summonerId
     if (phase === 'ChampSelect') {
-      if (p.summonerId > 0 || p.championId > 0 || p.cellId !== undefined) return true;
-      return false;
+      return p.summonerId > 0 || p.championId > 0 || p.cellId !== undefined;
     }
-    // Hard block empty stale cache ghost bots (summonerName=empty + fake names)
     if (!p.summonerName && !p.championId && !p.summonerInternalName) return false;
-
-    // For In-Game, rely on clear identifiers. Hide stale leftover game data bots if possible
-    if (p.summonerId > 0 || (p.puuid && p.puuid.length > 0)) {
-      return true;
-    }
+    if (p.summonerId > 0 || (p.puuid && p.puuid.length > 0)) return true;
     if (p.isBot === true || p.botDifficulty !== undefined) return true;
     if (p.summonerInternalName && p.summonerInternalName.toLowerCase().includes('bot')) return true;
-
-    // LiveData checks
     if (p.riotIdGameName || p.summonerName) return true;
-
     return false;
   };
 
@@ -8069,27 +9451,35 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
     rawTeamOne = session?.myTeam || [];
     rawTeamTwo = session?.theirTeam || [];
   } else if (session?.liveData?.allPlayers?.length > 0) {
-    // Use perfect Live Client Data to bypass LCU cache completely
     const livePlayers = session.liveData.allPlayers;
-    const spellNameToId = (name) => {
+    const gTeamAll = [...(session?.gameData?.teamOne || []), ...(session?.gameData?.teamTwo || [])];
+    const spellNameToId = (spellObj) => {
+      if (!spellObj) return 0;
+      const candidates = [spellObj.rawDisplayName, spellObj.rawDescription, spellObj.displayName].filter(Boolean);
       const m = {
-        "summonerflash": 4, "flash": 4, "sautéclair": 4, "sauteclair": 4,
-        "summonersmite": 11, "smite": 11, "châtiment": 11, "chatiment": 11,
-        "summonerteleport": 12, "teleport": 12, "téléportation": 12, "teleportation": 12,
-        "summonerdot": 14, "ignite": 14, "embrasement": 14, "brûlure": 14,
-        "summonerheal": 7, "heal": 7, "soins": 7, "soin": 7,
-        "summonerbarrier": 21, "barrier": 21, "barrière": 21, "barriere": 21,
-        "summonerboost": 1, "cleanse": 1, "purge": 1,
-        "summonerexhaust": 3, "exhaust": 3, "fatigue": 3,
-        "summonerhaste": 6, "ghost": 6, "fantôme": 6, "fantome": 6,
-        "summonermana": 13, "clarity": 13, "clarté": 13, "clarte": 13,
-        "summonerpororecall": 30, "summonerporothrow": 31, "summonersnowball": 32, "marquage": 32
+        summonerflash: 4, flash: 4, sauteclair: 4,
+        summonersmite: 11, smite: 11, chatiment: 11, unleashedsmite: 11, primalsmite: 11,
+        summonerteleport: 12, teleport: 12, teleportation: 12,
+        summonerdot: 14, ignite: 14, embrasement: 14, brulure: 14,
+        summonerheal: 7, heal: 7, soins: 7, soin: 7,
+        summonerbarrier: 21, barrier: 21, barriere: 21,
+        summonerboost: 1, cleanse: 1, purge: 1,
+        summonerexhaust: 3, exhaust: 3, fatigue: 3,
+        summonerhaste: 6, ghost: 6, fantome: 6,
+        summonermana: 13, clarity: 13, clarte: 13,
+        summonerpororecall: 30, summonerporothrow: 31, summonerSnowball: 32, summonersnowball: 32, marquage: 32
       };
-      let sName = name ? name.toLowerCase().replace(/[\s']/g, "") : "";
-      for (let k in m) if (sName.includes(k) || k.includes(sName)) return m[k];
-
-      // final fallback just in case
-      if (sName.includes("eclair")) return 4;
+      for (const raw of candidates) {
+        const sNorm = String(raw)
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z]/g, '');
+        if (!sNorm) continue;
+        for (const [k, v] of Object.entries(m)) {
+          if (sNorm.includes(k.toLowerCase())) return v;
+        }
+      }
       return 0;
     };
     const mapLivePlayer = p => {
@@ -8097,42 +9487,43 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
       if (p.championName) {
         const cleanName = (n) => n ? n.toLowerCase().replace(/['\s.&-]/g, '') : '';
         let pName = cleanName(p.championName);
-
         let found = false;
         for (let mapId in CHAMP_ID_TO_NAME) {
           if (cleanName(CHAMP_ID_TO_NAME[mapId]) === pName) {
-            parsedCid = parseInt(mapId);
+            parsedCid = parseInt(mapId, 10);
             found = true;
             break;
           }
         }
-
-        // Fallback to internal raw name for translated clients (e.g. game_character_displayname_MasterYi)
         if (!found && p.rawChampionName && p.rawChampionName.includes('_')) {
           const internal = cleanName(p.rawChampionName.split('_').pop());
           for (let mapId in CHAMP_ID_TO_NAME) {
             if (cleanName(CHAMP_ID_TO_NAME[mapId]) === internal) {
-              parsedCid = parseInt(mapId);
+              parsedCid = parseInt(mapId, 10);
               break;
             }
           }
         }
       }
-      const rawS1 = p.summonerSpells?.summonerSpellOne?.rawDescription || p.summonerSpells?.summonerSpellOne?.displayName;
-      const rawS2 = p.summonerSpells?.summonerSpellTwo?.rawDescription || p.summonerSpells?.summonerSpellTwo?.displayName;
+      const gMatch = gTeamAll.find(gp =>
+        (p.puuid && gp.puuid === p.puuid) ||
+        (parsedCid > 0 && gp.championId === parsedCid && ((gp.riotId || gp.summonerName || '').split('#')[0].toLowerCase() === String(p.summonerName || '').split('#')[0].toLowerCase()))
+      );
+      const s1 = spellNameToId(p.summonerSpells?.summonerSpellOne) || gMatch?.spell1Id || 0;
+      const s2 = spellNameToId(p.summonerSpells?.summonerSpellTwo) || gMatch?.spell2Id || 0;
       return {
-        summonerName: p.summonerName,
+        summonerName: p.riotId || p.summonerName,
         summonerInternalName: p.riotIdGameName || p.summonerName,
         championId: parsedCid,
-        spell1Id: spellNameToId(rawS1),
-        spell2Id: spellNameToId(rawS2),
-        puuid: p.puuid,
+        spell1Id: s1,
+        spell2Id: s2,
+        puuid: p.puuid || gMatch?.puuid,
         isBot: p.isBot,
-        assignedPosition: p.position // from live data if possible
+        assignedPosition: p.position || gMatch?.selectedPosition
       };
     };
-    rawTeamOne = livePlayers.filter(p => !p.isBot || p.team === 'ORDER').filter(p => p.team === 'ORDER').map(mapLivePlayer);
-    rawTeamTwo = livePlayers.filter(p => !p.isBot || p.team === 'CHAOS').filter(p => p.team === 'CHAOS').map(mapLivePlayer);
+    rawTeamOne = livePlayers.filter(p => p.team === 'ORDER').map(mapLivePlayer);
+    rawTeamTwo = livePlayers.filter(p => p.team === 'CHAOS').map(mapLivePlayer);
   } else {
     rawTeamOne = session?.gameData?.teamOne || [];
     rawTeamTwo = session?.gameData?.teamTwo || [];
@@ -8146,7 +9537,8 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
       if (p.cellId !== undefined && session?.localPlayerCellId !== undefined && p.cellId === session.localPlayerCellId) return true;
     }
     if (session?.liveData?.activePlayer?.summonerName) {
-      if (p.summonerName === session.liveData.activePlayer.summonerName || p.summonerInternalName === session.liveData.activePlayer.summonerName) return true;
+      const act = session.liveData.activePlayer.summonerName.split('#')[0].toLowerCase();
+      if ((p.summonerName || '').toLowerCase().includes(act) || (p.summonerInternalName || '').toLowerCase().includes(act)) return true;
     }
     if (p.summonerId > 0 && p.summonerId === localSummonerId) return true;
     return false;
@@ -8154,162 +9546,383 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
 
   let myTeamRaw = teamOneUnsorted;
   let enemyTeamRaw = teamTwoUnsorted;
-
   if (teamTwoUnsorted.some(matchCurrentPlayer)) {
     myTeamRaw = teamTwoUnsorted;
     enemyTeamRaw = teamOneUnsorted;
   }
 
-  let teamOne = [...myTeamRaw];
-  let myPlayerIndex = teamOne.findIndex(matchCurrentPlayer);
-  if (myPlayerIndex > 0) {
-    const me = teamOne.splice(myPlayerIndex, 1)[0];
-    teamOne.unshift(me);
-  }
-  let teamTwo = enemyTeamRaw;
+  const resolveChampSlugForSort = (p) => (p?.championId > 0 ? (CHAMP_ID_TO_NAME[p.championId] || '') : (p?.championName || ''));
+  const teamOne = sortTeamIntoRoleSlots(myTeamRaw, resolveChampSlugForSort);
+  const teamTwo = sortTeamIntoRoleSlots(enemyTeamRaw, resolveChampSlugForSort);
 
-  const myPlayer = teamOne.find(matchCurrentPlayer) || teamOne[0];
+  const myPlayerIdx = teamOne.findIndex(p => p && matchCurrentPlayer(p));
+  const myPlayer = (myPlayerIdx >= 0 ? teamOne[myPlayerIdx] : teamOne.find(Boolean)) || null;
   const isLocked = myPlayer ? (phase === 'ChampSelect' ? session?.actions?.some(tier => tier.some(action => action.actorCellId === myPlayer.cellId && action.completed)) : phase !== 'ChampSelect') : false;
   const myChampName = myPlayer && myPlayer.championId > 0 ? getChampName(myPlayer.championId) : null;
 
-  const getTeamStats = (players) => {
-    let powerEarly = 50, powerMid = 50, powerLate = 50;
-    let synergyHash = 0;
+  const hasMySmite = myPlayer?.spell1Id === 11 || myPlayer?.spell2Id === 11;
+  const assignedRole = myPlayer?.assignedPosition ? myPlayer.assignedPosition.toLowerCase() : null;
+  const roleMapping = { 'utility': 'support', 'bottom': 'adc', 'middle': 'mid', 'jungle': 'jungle', 'top': 'top' };
+  const explicitDetectedRole = assignedRole ? (roleMapping[assignedRole] || (['top', 'jungle', 'mid', 'adc', 'support'].includes(assignedRole) ? assignedRole : '')) : '';
+  const slotDetectedRole = hasMySmite
+    ? 'jungle'
+    : (myPlayer?._inferredSlot >= 0 && myPlayer._inferredSlot < 5 ? ROLE_SLOT_SLUGS[myPlayer._inferredSlot] : (myPlayerIdx >= 0 && myPlayerIdx < 5 ? ROLE_SLOT_SLUGS[myPlayerIdx] : ''));
+  const detectedRole = hasMySmite ? 'jungle' : (explicitDetectedRole || slotDetectedRole);
+  const targetRole = manualRoleOverride || detectedRole;
 
-    players.forEach((p, idx) => {
+  // Match opposing laner accurately by role or role slot index
+  const directOpponent = useMemo(() => {
+    if (!teamTwo.length) return null;
+    if (targetRole) {
+      const samePos = teamTwo.find(e => e && (roleMapping[String(e.assignedPosition || '').toLowerCase()] || String(e.assignedPosition || '').toLowerCase()) === targetRole);
+      if (samePos && samePos.championId > 0) return samePos;
+      const tSlot = ROLE_SLOT_SLUGS.indexOf(targetRole);
+      if (tSlot >= 0 && teamTwo[tSlot]?.championId > 0) return teamTwo[tSlot];
+    }
+    return teamTwo.find(e => e && e.championId > 0) || null;
+  }, [teamTwo, targetRole]);
+
+  const oppChampName = directOpponent?.championId > 0 ? getChampName(directOpponent.championId) : null;
+
+  // Enrich real ranks, WR%, Main Role & OTP tags for all human players
+  useEffect(() => {
+    const allHumanPlayers = [...teamOne, ...teamTwo].filter(p => p && !p.isBot && !(p.summonerName || '').toLowerCase().startsWith('bot '));
+    const userRegion = (currentUser?.region || localStorage.getItem('oracle_user_region') || 'EUW').toUpperCase();
+
+    allHumanPlayers.forEach(async (pl) => {
+      const isMe = matchCurrentPlayer(pl);
+      const rawKey = pl.puuid || (pl.summonerId > 0 ? String(pl.summonerId) : '') || (isMe && currentUser?.puuid ? currentUser.puuid : pl.summonerName);
+      if (!rawKey || fetchedProfileKeysRef.current.has(rawKey)) return;
+      fetchedProfileKeysRef.current.add(rawKey);
+
+      try {
+        let resolvedPuuid = pl.puuid || (isMe ? currentUser?.puuid : null);
+        let resolvedName = pl.summonerName || (isMe && currentUser?.gameName ? `${currentUser.gameName}#${currentUser.tagLine}` : '');
+
+        if (!resolvedPuuid && resolvedName) {
+          const found = await window.ipcRenderer.invoke('lcu:search-summoner', resolvedName, userRegion, false, null, false).catch(() => null);
+          if (found?.puuid) {
+            resolvedPuuid = found.puuid;
+            if (found.displayName) resolvedName = found.displayName;
+          }
+        }
+        if (!resolvedPuuid) return;
+
+        const [ranked, hist, mastery] = await Promise.all([
+          window.ipcRenderer.invoke('lcu:get-ranked-stats', resolvedPuuid).catch(() => null),
+          window.ipcRenderer.invoke('lcu:get-match-history', resolvedPuuid, 0, 15, 'all').catch(() => null),
+          window.ipcRenderer.invoke('lcu:get-champion-mastery', resolvedPuuid).catch(() => null)
+        ]);
+
+        let tier = 'UNRANKED', division = '', wr = null, wins = 0, losses = 0;
+        const solo = ranked?.queueMap?.RANKED_SOLO_5x5?.tier && ranked.queueMap.RANKED_SOLO_5x5.tier !== 'NONE'
+          ? ranked.queueMap.RANKED_SOLO_5x5
+          : ranked?.queueMap?.RANKED_FLEX_5x5;
+        if (solo && solo.tier && solo.tier !== 'NONE' && solo.tier !== 'UNRANKED') {
+          tier = solo.tier;
+          division = solo.division || '';
+          wins = solo.wins || 0;
+          losses = solo.losses || 0;
+          if (wins + losses > 0) wr = Math.round((wins / (wins + losses)) * 100);
+        }
+
+        const gamesList = hist?.games?.games || hist?.games || (Array.isArray(hist) ? hist : []);
+        const roleCount = {};
+        const champCount = {};
+        let rWins = 0, rGames = 0;
+        if (Array.isArray(gamesList)) {
+          gamesList.forEach(g => {
+            const p0 = g.participants?.find(pt => pt.puuid === resolvedPuuid) || g.participants?.[0];
+            if (!p0) return;
+            const rk = normalizeRoleKey(p0.timeline?.lane || p0.lane || '');
+            if (rk) roleCount[rk] = (roleCount[rk] || 0) + 1;
+            if (p0.championId) champCount[p0.championId] = (champCount[p0.championId] || 0) + 1;
+            const w = p0.stats?.win ?? p0.win;
+            if (typeof w === 'boolean') { rGames++; if (w) rWins++; }
+          });
+        }
+        if (wr === null && rGames > 0) {
+          wr = Math.round((rWins / rGames) * 100);
+          wins = rWins;
+          losses = rGames - rWins;
+        }
+
+        const mainRole = Object.entries(roleCount).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+        const topHistChamp = Object.entries(champCount).sort((a, b) => b[1] - a[1])[0];
+        let otpChamp = '';
+        if (topHistChamp && gamesList.length >= 4 && (topHistChamp[1] / gamesList.length) >= 0.45) {
+          otpChamp = getChampName(parseInt(topHistChamp[0], 10));
+        } else if (Array.isArray(mastery) && mastery[0]?.championPoints >= 400000) {
+          otpChamp = getChampName(mastery[0].championId);
+        }
+
+        setPlayerProfiles(prev => ({
+          ...prev,
+          [rawKey]: {
+            displayName: resolvedName || pl.summonerName,
+            puuid: resolvedPuuid,
+            tier,
+            division,
+            wr,
+            wins,
+            losses,
+            mainRole,
+            otpChamp
+          }
+        }));
+      } catch (e) {}
+    });
+  }, [teamOne.map(p => (p ? (p.puuid || p.summonerName) : '')).join(','), teamTwo.map(p => (p ? (p.puuid || p.summonerName) : '')).join(','), currentUser]);
+
+  // Fetch lane matchup analytics when player & enemy laner are locked
+  useEffect(() => {
+    if (!myChampName || !oppChampName || myChampName === oppChampName) {
+      setLaneMatchup(null);
+      return;
+    }
+    window.ipcRenderer.invoke('scraper:get-matchup', myChampName, oppChampName, (targetRole || 'MID').toUpperCase())
+      .then(res => { if (res && !res.error) setLaneMatchup(res); })
+      .catch(() => {});
+  }, [myChampName, oppChampName, targetRole]);
+
+  // Real tactical composition calculator using Champion Archetypes, Damage Balance & Player Winrates (NO modulo hashes!)
+  const evaluateTeamAnalytics = (players) => {
+    let early = 50, mid = 50, late = 50;
+    let phys = 0, magic = 0, front = 0, wrSum = 0, wrCount = 0;
+
+    players.forEach(p => {
       if (!p) return;
-      const cId = p.championId > 0 ? p.championId : 0;
-      if (cId > 0) {
-        synergyHash += cId * (idx + 1);
-        powerEarly += (cId % 10) - 5;
-        powerMid += (cId % 15) - 7;
-        powerLate += (cId % 12) - 6;
+      const cid = p.championId > 0 ? p.championId : 0;
+      const cData = cid ? champDb[cid] : null;
+      const tags = cData?.tags || [];
+      if (tags.includes('Assassin')) { early += 9; mid += 7; late -= 4; phys += 1; }
+      if (tags.includes('Fighter')) { early += 5; mid += 7; late += 2; phys += 0.8; front += 0.7; }
+      if (tags.includes('Marksman')) { early -= 4; mid += 4; late += 11; phys += 1; }
+      if (tags.includes('Mage')) { early += 2; mid += 7; late += 7; magic += 1; }
+      if (tags.includes('Tank')) { early += 2; mid += 6; late += 6; front += 1; magic += 0.3; }
+      if (tags.includes('Support')) { early += 3; mid += 4; late += 4; magic += 0.4; }
+
+      const profKey = p.puuid || (p.summonerId > 0 ? String(p.summonerId) : '') || p.summonerName;
+      const prof = profKey ? playerProfiles[profKey] : null;
+      if (prof && typeof prof.wr === 'number') {
+        wrSum += prof.wr;
+        wrCount++;
       }
     });
 
-    let winrate = 45 + (synergyHash % 11);
-    if (winrate > 60) winrate = 60;
-    if (winrate < 40) winrate = 40;
+    const avgWr = wrCount > 0 ? wrSum / wrCount : 50;
+    const compBalanceBonus = (phys > 0 && magic > 0 ? 3 : -2) + (front >= 1 ? 3 : -2);
+    const overallScore = avgWr + compBalanceBonus + ((mid - 50) * 0.15);
 
     return {
-      winrate: winrate,
-      early: Math.min(100, Math.max(0, powerEarly)),
-      mid: Math.min(100, Math.max(0, powerMid)),
-      late: Math.min(100, Math.max(0, powerLate))
+      score: overallScore,
+      early: Math.max(20, Math.min(95, early)),
+      mid: Math.max(20, Math.min(95, mid)),
+      late: Math.max(20, Math.min(95, late)),
+      phys: Math.round(phys * 10) / 10,
+      magic: Math.round(magic * 10) / 10,
+      front: Math.round(front * 10) / 10,
+      avgWr: Math.round(avgWr)
     };
   };
 
-  const t1StatsRaw = getTeamStats(teamOne);
-  const t2StatsRaw = getTeamStats(teamTwo);
+  const t1Analytics = evaluateTeamAnalytics(teamOne);
+  const t2Analytics = evaluateTeamAnalytics(teamTwo);
+  const wrDiff = Math.max(-18, Math.min(18, (t1Analytics.score - t2Analytics.score) * 0.8));
+  const finalT1Winrate = (50 + wrDiff).toFixed(1);
+  const finalT2Winrate = (50 - wrDiff).toFixed(1);
 
-  // Normalize winrates so they exactly sum to 100%
-  const totalWinrate = t1StatsRaw.winrate + t2StatsRaw.winrate;
-  const finalT1Winrate = ((t1StatsRaw.winrate / totalWinrate) * 100).toFixed(1);
-  const finalT2Winrate = (100 - parseFloat(finalT1Winrate)).toFixed(1);
-
-  // Normalize power spikes so early/mid/late sum correctly visually
-  const getNormalizedSpikes = (t1, t2) => {
-    const sum = t1 + t2;
-    if (sum === 0) return { val1: 50, val2: 50 };
-    return { val1: Math.round((t1 / sum) * 100), val2: Math.round((t2 / sum) * 100) };
+  const normalizePair = (a, b) => {
+    const s = Math.max(1, a + b);
+    const v1 = Math.max(20, Math.min(80, Math.round((a / s) * 100)));
+    return { val1: v1, val2: 100 - v1 };
   };
+  const earlySpike = normalizePair(t1Analytics.early, t2Analytics.early);
+  const midSpike = normalizePair(t1Analytics.mid, t2Analytics.mid);
+  const lateSpike = normalizePair(t1Analytics.late, t2Analytics.late);
 
-  const earlySpike = getNormalizedSpikes(t1StatsRaw.early, t2StatsRaw.early);
-  const midSpike = getNormalizedSpikes(t1StatsRaw.mid, t2StatsRaw.mid);
-  const lateSpike = getNormalizedSpikes(t1StatsRaw.late, t2StatsRaw.late);
+  // 1v1 Lane Kill Probability & First Drake Control Probability
+  const kill1v1Chance = (() => {
+    if (!myPlayer?.championId || !directOpponent?.championId) return 50;
+    const myD = champDb[myPlayer.championId]?.info?.attack || 5;
+    const opD = champDb[directOpponent.championId]?.info?.attack || 5;
+    const myMatchWr = parseFloat(String(laneMatchup?.winrate || '50').replace('%', '')) || 50;
+    const mKey = myPlayer.puuid || (myPlayer.summonerId > 0 ? String(myPlayer.summonerId) : '') || myPlayer.summonerName;
+    const oKey = directOpponent.puuid || (directOpponent.summonerId > 0 ? String(directOpponent.summonerId) : '') || directOpponent.summonerName;
+    const myProfWr = playerProfiles[mKey]?.wr ?? 50;
+    const opProfWr = playerProfiles[oKey]?.wr ?? 50;
+    const raw = myMatchWr + ((myD - opD) * 1.4) + ((myProfWr - opProfWr) * 0.25);
+    return Math.max(22, Math.min(78, Math.round(raw)));
+  })();
 
-  const assignedRole = myPlayer?.assignedPosition ? myPlayer.assignedPosition.toLowerCase() : null;
-  const roleMapping = { 'utility': 'support', 'bottom': 'adc', 'middle': 'mid', 'jungle': 'jungle', 'top': 'top' };
-  const targetRole = assignedRole ? (roleMapping[assignedRole] || assignedRole) : "";
-
-  const [runesReforged, setRunesReforged] = useState([]);
-  const [itemsData, setItemsData] = useState({});
-  const [summonersData, setSummonersData] = useState({});
-  const [champSpells, setChampSpells] = useState({});
-  const [ddVersion, setDdVersion] = useState('15.5.1');
-
-  useEffect(() => {
-    // 1. Get Latest DDragon Version
-    fetch("https://ddragon.leagueoflegends.com/api/versions.json")
-      .then(r => r.json())
-      .then(versions => {
-        const latest = versions[0];
-        setDdVersion(latest);
-
-        // 2. Fetch Runes, Items, Summoners with latest version in French
-        Promise.all([
-          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/runesReforged.json`).then(r => r.json()),
-          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/item.json`).then(r => r.json()),
-          fetch(`https://ddragon.leagueoflegends.com/cdn/${latest}/data/fr_FR/summoner.json`).then(r => r.json())
-        ]).then(([runes, items, summs]) => {
-          setRunesReforged(runes);
-          setItemsData(items.data || {});
-          setSummonersData(summs.data || {});
-        }).catch(e => {
-          console.error("DDragon Fetch Error:", e);
-          // Fallback fetch if versions fails
-          Promise.all([
-            fetch("https://ddragon.leagueoflegends.com/cdn/15.5.1/data/fr_FR/runesReforged.json").then(r => r.json()),
-            fetch("https://ddragon.leagueoflegends.com/cdn/15.5.1/data/fr_FR/item.json").then(r => r.json()),
-            fetch("https://ddragon.leagueoflegends.com/cdn/15.5.1/data/fr_FR/summoner.json").then(r => r.json())
-          ]).then(([r, i, s]) => {
-            setRunesReforged(r);
-            setItemsData(i.data || {});
-            setSummonersData(s.data || {});
-          }).catch(() => { });
-        });
-      })
-      .catch(e => console.error(e));
-  }, []);
-
-  const [champSpellsData, setChampSpellsData] = useState({});
+  const firstDrakeChance = (() => {
+    const jgAndBotAdvantage = (t1Analytics.early - t2Analytics.early) * 0.55 + (t1Analytics.avgWr - t2Analytics.avgWr) * 0.3;
+    return Math.max(25, Math.min(75, Math.round(50 + jgAndBotAdvantage)));
+  })();
 
   useEffect(() => {
     if (myChampName) {
-      fetch(`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/data/fr_FR/champion/${myChampName}.json`)
+      const ddSlug = normalizeChampName(myChampName);
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/data/fr_FR/champion/${ddSlug}.json`)
         .then(r => r.json())
         .then(d => {
-          if (!d.data[myChampName]) return;
-          const spells = d.data[myChampName].spells;
-          setChampSpells({
-            'Q': spells[0].id,
-            'W': spells[1].id,
-            'E': spells[2].id,
-            'R': spells[3].id
-          });
-          setChampSpellsData({
-            'Q': spells[0],
-            'W': spells[1],
-            'E': spells[2],
-            'R': spells[3]
-          });
-        }).catch(e => console.error(e));
+          const champData = d.data?.[ddSlug] || Object.values(d.data || {})[0];
+          if (!champData) return;
+          const spells = champData.spells;
+          setChampSpells({ 'Q': spells[0].id, 'W': spells[1].id, 'E': spells[2].id, 'R': spells[3].id });
+          setChampSpellsData({ 'Q': spells[0], 'W': spells[1], 'E': spells[2], 'R': spells[3] });
+        }).catch(() => {});
     }
   }, [myChampName, ddVersion]);
 
-  // Fetch Recommended Build dynamically instead of mock
   useEffect(() => {
+    setManualRoleOverride(null);
+    setRunePageIndex(0);
+    setSpellIndex(0);
+  }, [myChampName]);
+
+  useEffect(() => {
+    setManualImportConfirm(false);
+    setBuildVariant('best_wr');
+    setRunePageIndex(0);
     if (myChampName && isLocked) {
+      setBuildError(false);
       window.ipcRenderer.invoke('scraper:get-champion-build', myChampName, targetRole).then(build => {
-        if (build) setRecommendedBuild(build);
-      }).catch(e => console.error("Build fetch error", e));
+        if (build && !build.error && !build.notFound && (build.items?.core?.length || build.items?.starting?.length)) {
+          setRecommendedBuild(build);
+          setBuildError(false);
+        } else {
+          setRecommendedBuild(null);
+          setBuildError(true);
+        }
+      }).catch(() => {
+        setRecommendedBuild(null);
+        setBuildError(true);
+      });
     } else if (!isLocked) {
       setRecommendedBuild(null);
+      setBuildError(false);
     }
   }, [myChampName, isLocked, targetRole]);
 
-  const getChampSelectBans = (bansArray) => {
-    if (!bansArray) return [];
-    return bansArray.filter(id => id && id > 0).map(id => ({ championId: id }));
+  const forceImportRunes = async (idx = runePageIndex) => {
+    const runesToImport = recommendedBuild?.allRunePages?.[idx] || recommendedBuild?.runes;
+    if (!runesToImport) return;
+    const ok = await window.ipcRenderer.invoke('lcu:import-runes-manual', runesToImport, myChampName, targetRole);
+    if (ok) setManualImportConfirm(true);
   };
 
-  const t1Bans = phase === 'ChampSelect'
-    ? getChampSelectBans(session?.bans?.myTeamBans)
-    : (session?.gameData?.bannedChampions?.filter(b => b.teamId === 100) || []);
+  const forceImportSummoners = async (idx) => {
+    if (!recommendedBuild?.allSpells || !recommendedBuild.allSpells[idx]) return;
+    let s1 = parseInt(recommendedBuild.allSpells[idx][0], 10);
+    let s2 = parseInt(recommendedBuild.allSpells[idx][1], 10);
+    if ((flashPosition === 'LEFT' || flashPosition === 'D') && s2 === 4) { const tmp = s1; s1 = 4; s2 = tmp; }
+    else if ((flashPosition === 'RIGHT' || flashPosition === 'F') && s1 === 4) { const tmp = s2; s2 = 4; s1 = tmp; }
+    if (s1 && s2) {
+      window.ipcRenderer.invoke('lcu:update-summoner-spells', s1, s2);
+    }
+  };
 
-  const t2Bans = phase === 'ChampSelect'
-    ? getChampSelectBans(session?.bans?.theirTeamBans)
-    : (session?.gameData?.bannedChampions?.filter(b => b.teamId === 200) || []);
+  // Detect enemy threats & compute situational item tabs dynamically from real scraped situationalBuilds
+  const enemyTagsList = teamTwo.filter(Boolean).flatMap(e => champDb[e.championId]?.tags || []);
+  const enemyHealHeavy = teamTwo.some(e => e && ['Aatrox', 'Vladimir', 'Soraka', 'Sylas', 'Warwick', 'Mundo', 'DrMundo', 'Briar', 'Yuumi', 'Swain', 'Fiora'].includes(getChampName(e.championId)));
+  const enemyTankCount = enemyTagsList.filter(tg => tg === 'Tank' || tg === 'Fighter').length;
+
+  const displayedItems = useMemo(() => {
+    if (!recommendedBuild?.items) return null;
+    const base = recommendedBuild.items;
+    const sit = (base.situational || []).map(String);
+    const sitList = Array.isArray(base.situationalBuilds) ? base.situationalBuilds : [];
+    const baseCore = (base.core || []).map(String);
+    const baseBoots = (base.boots || []).map(String);
+
+    const mergeExtras = (preferredExtras = [], pickedCore = [], pickedBoots = []) => {
+      const banned = new Set([...pickedCore.map(String), ...pickedBoots.map(String)]);
+      const out = [];
+      for (const id of [...preferredExtras.map(String), ...sit]) {
+        if (!id || banned.has(id) || out.includes(id)) continue;
+        out.push(id);
+        if (out.length >= 4) break;
+      }
+      return out;
+    };
+
+    if (buildVariant === 'antiheal') {
+      const sb = sitList.find(b => b.key === 'anti_heal');
+      const isAp = myPlayer?.championId ? (champDb[myPlayer.championId]?.tags || []).includes('Mage') : baseCore.some(id => ['3100', '3152', '6655', '6653', '3089', '3115', '4645', '3118'].includes(id));
+      const isAdc = targetRole === 'adc' || (myPlayer?.championId ? (champDb[myPlayer.championId]?.tags || []).includes('Marksman') : false);
+      const isTank = (targetRole === 'support' && !isAp) || (myPlayer?.championId ? (champDb[myPlayer.championId]?.tags || []).includes('Tank') : false);
+      const fallbackAntiHeal = isTank ? '3075' : isAp ? '3165' : isAdc ? '3033' : '6609';
+      const nextBoots = sb?.boots ? [String(sb.boots)] : baseBoots;
+      const nextCore = sb?.coreIds?.length
+        ? sb.coreIds.map(String)
+        : [...new Set([...baseCore.slice(0, 2), fallbackAntiHeal])].slice(0, 3);
+      const nextSit = mergeExtras(sb?.extraIds || [isAp ? '3916' : '3123'], nextCore, nextBoots);
+      return {
+        ...base,
+        boots: nextBoots,
+        core: nextCore,
+        situational: nextSit,
+        variantNote: enemyHealHeavy ? 'Priorité anti-soin recommandée contre cette compo' : 'Build Anti-Heal (Hémorragie)'
+      };
+    }
+
+    if (buildVariant === 'defensive') {
+      const sb = sitList.find(b => b.key === 'bruiser');
+      const isAp = myPlayer?.championId ? (champDb[myPlayer.championId]?.tags || []).includes('Mage') : baseCore.some(id => ['3100', '3152', '6655', '6653', '3089', '3115', '4645', '3118'].includes(id));
+      const fallbackDef = isAp ? ['3157', '3102'] : ['3053', '6333'];
+      const nextBoots = sb?.boots ? [String(sb.boots)] : [isAp ? '3047' : '3111'];
+      const nextCore = sb?.coreIds?.length
+        ? sb.coreIds.map(String)
+        : [...new Set([...baseCore.slice(0, 2), fallbackDef[0]])].slice(0, 3);
+      const nextSit = mergeExtras([...(sb?.extraIds || []), ...fallbackDef], nextCore, nextBoots);
+      return {
+        ...base,
+        boots: nextBoots,
+        core: nextCore,
+        situational: nextSit,
+        variantNote: 'Option survie / résistances anti-burst'
+      };
+    }
+
+    if (buildVariant === 'best_wr') {
+      const bestSb = sitList.find(b => b.key === 'best_wr');
+      const bestCb = Array.isArray(base.coreBuilds)
+        ? [...base.coreBuilds]
+            .filter(c => c && c.winRate && (c.ids?.length >= 2 || c.allIds?.length >= 2))
+            .sort((a, b) => (parseFloat(b.winRate) || 0) - (parseFloat(a.winRate) || 0))[0]
+        : null;
+      const bestBoots = bestSb?.boots ? [String(bestSb.boots)] : baseBoots;
+      const bestCore = bestSb?.coreIds?.length
+        ? bestSb.coreIds.map(String)
+        : (bestCb?.ids?.length ? bestCb.ids.map(String) : baseCore);
+      const bestSit = mergeExtras(bestSb?.extraIds || [], bestCore, bestBoots);
+      const wrTag = bestSb?.winRate || bestCb?.winRate || '';
+      return {
+        ...base,
+        boots: bestBoots,
+        core: bestCore,
+        situational: bestSit,
+        variantNote: wrTag ? `Plus haut winrate du patch (${wrTag} WR)` : 'Build à taux de victoire maximal'
+      };
+    }
+
+    const classicSb = sitList.find(b => b.key === 'classic');
+    const classicBoots = classicSb?.boots ? [String(classicSb.boots)] : baseBoots;
+    const classicCore = classicSb?.coreIds?.length ? classicSb.coreIds.map(String) : baseCore;
+    const classicSit = mergeExtras(classicSb?.extraIds || [], classicCore, classicBoots);
+    return {
+      ...base,
+      boots: classicBoots,
+      core: classicCore,
+      situational: classicSit,
+      variantNote: 'Build principal le plus performant sur le patch'
+    };
+  }, [recommendedBuild, buildVariant, enemyHealHeavy, myPlayer, targetRole, champDb]);
+
+  const getChampSelectBans = (bansArray) => (!bansArray ? [] : bansArray.filter(id => id && id > 0).map(id => ({ championId: id })));
+  const t1Bans = phase === 'ChampSelect' ? getChampSelectBans(session?.bans?.myTeamBans) : (session?.gameData?.bannedChampions?.filter(b => b.teamId === 100) || []);
+  const t2Bans = phase === 'ChampSelect' ? getChampSelectBans(session?.bans?.theirTeamBans) : (session?.gameData?.bannedChampions?.filter(b => b.teamId === 200) || []);
 
   if (loading) return <GlobalFullScreenLoader text="Tracker Live" subtext="Connexion en temps réel..." />;
 
@@ -8326,459 +9939,593 @@ function LiveMatchView({ t, autoImportRunes, flashPosition, currentUser, setTarg
     );
   }
 
-  return (
-    <div className="flex flex-col h-full space-y-4 animate-in fade-in slide-in-from-bottom-6 duration-700 px-2 pb-6 pt-0 overflow-y-auto custom-scrollbar no-drag">
-      {/* Removed TRACKER EN DIRECT header base on user request */}
+  const renderPlayerRow = (p, idx, isRedSide = false) => {
+    if (!p) {
+      return (
+        <div key={idx} className={cn("flex-1 flex items-center justify-center px-3 rounded-2xl border border-dashed border-white/10 bg-white/[0.015] opacity-40", isRedSide && "flex-row-reverse text-right")}>
+          <span className="text-[10px] font-black uppercase text-gray-500 tracking-[0.25em]">Emplacement libre</span>
+        </div>
+      );
+    }
+    const cid = p.championId > 0 ? p.championId : 0;
+    const isMe = !isRedSide && matchCurrentPlayer(p);
+    const isBot = Boolean(p.isBot || (p.summonerName || '').toLowerCase().startsWith('bot '));
+    const profKey = p.puuid || (p.summonerId > 0 ? String(p.summonerId) : '') || p.summonerName;
+    const prof = !isBot && profKey ? playerProfiles[profKey] : null;
+    const inferredRoleName = p._inferredSlot >= 0 && p._inferredSlot < 5 ? ROLE_SLOT_SLUGS[p._inferredSlot] : '';
+    const roleSlug = normalizeRoleKey(p.assignedPosition || prof?.mainRole || inferredRoleName || '');
 
-      {/* Top Section: Split Layout (Allies | Temps Forts | Ennemis) */}
-      <div className="flex gap-6 shrink-0 mt-4 rounded-3xl" style={{ height: "380px" }}>
-
-        {/* Team 1 (BLUE) */}
-        <div className="flex-1 w-[33%] flex flex-col gap-2 relative">
-          {t1Bans && t1Bans.length > 0 && (
-            <div className="flex items-center gap-1.5 px-1 justify-start mb-0.5">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="w-6 h-6 rounded bg-black/40 border border-white/5 overflow-hidden flex items-center justify-center opacity-80">
-                  {t1Bans[i] ? <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${t1Bans[i].championId}.png`} className="w-full h-full grayscale brightness-75 object-cover" onError={(e) => e.target.style.display = 'none'} /> : null}
-                </div>
-              ))}
+    return (
+      <div
+        key={idx}
+        className={cn(
+          "flex-1 flex items-center gap-3 px-3.5 py-2 rounded-2xl border relative overflow-hidden transition-all group",
+          isRedSide ? "flex-row-reverse text-right bg-[#11121a]/90 border-red-500/15 hover:border-red-400/40" : (isMe ? "bg-blue-600/15 border-blue-400/60 ring-1 ring-blue-500/30" : "bg-[#11131b]/90 border-blue-500/15 hover:border-blue-400/40")
+        )}
+      >
+        {isMe && <div className="absolute top-0 left-0 w-1 h-full bg-blue-400" />}
+        <div className="relative shrink-0">
+          <img
+            src={cid > 0 ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${cid}.png` : 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/-1.png'}
+            className="w-11 h-11 rounded-xl border border-white/15 object-cover bg-black"
+          />
+          {roleSlug && (
+            <div className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#0c0e15] border border-white/20 flex items-center justify-center p-0.5">
+              <RoleIconImg role={roleSlug} size={10} />
             </div>
           )}
-          <div className="h-8 bg-gradient-to-r from-blue-600/30 via-blue-900/10 to-transparent border-t-2 border-l-2 border-blue-500 rounded-tl-xl flex items-center px-4 relative overflow-hidden shrink-0 mt-2">
-            <span className="text-xs font-black text-blue-400 uppercase tracking-widest z-10 drop-shadow-md">Alliés</span>
-            <div className="ml-auto flex items-center gap-2">
-              <span className="text-[9px] text-gray-500 uppercase tracking-widest font-black">Winrate</span>
-              <span className="text-sm font-black text-blue-100">{finalT1Winrate}%</span>
-            </div>
+        </div>
+
+        <div className="flex flex-col flex-1 min-w-0 justify-center">
+          <div className={cn("flex items-center gap-1.5 min-w-0", isRedSide && "flex-row-reverse")}>
+            <span className="text-[11px] font-black text-white truncate">
+              {isBot ? (p.summonerName || `BOT ${cid > 0 ? getChampName(cid) : ''}`) : (prof?.displayName || p.summonerName || 'Joueur')}
+            </span>
+            {prof?.otpChamp && (
+              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 border border-amber-400/40 text-[8px] font-black text-amber-300 uppercase shrink-0">
+                OTP {prof.otpChamp}
+              </span>
+            )}
           </div>
-          <div className="flex-1 flex flex-col justify-evenly bg-transparent p-0 gap-2">
-            {Array.from({ length: 5 }).map((_, idx) => {
-              const p = teamOne[idx];
-              if (!p) {
-                return (
-                  <div key={idx} className="h-full flex items-center justify-center gap-3 px-3 rounded-xl border border-white/5 bg-black/20 opacity-30 relative overflow-hidden transition-all border-dashed">
-                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-[0.3em]">Vide</span>
-                  </div>
-                );
-              }
-              const cid = p.championId > 0 ? p.championId : 0;
-              const isMe = p.summonerId === localSummonerId || p.cellId === session?.localPlayerCellId;
-              return (
-                <div key={idx} className={cn("h-full flex items-center gap-3 px-3 rounded-xl border relative overflow-hidden transition-all shadow-md group border-blue-500/10 hover:border-blue-400/30", isMe ? "bg-blue-600/15 shadow-[0_0_20px_rgba(59,130,246,0.15)] ring-1 ring-blue-500/50" : "bg-[#0d0d12]/90")}>
-                  {isMe && <div className="absolute top-0 left-0 w-1 rounded-full h-full bg-blue-400"></div>}
-                  <img src={cid > 0 ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${cid}.png` : 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/-1.png'} className="w-10 h-10 rounded-md shadow-[0_0_10px_rgba(0,0,0,0.8)] object-cover bg-black" />
-                  <div className="flex flex-col flex-1 truncate justify-center">
-                    <span className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-0.5">{phase === 'ChampSelect' ? "Joueur" : (p.summonerName || "Joueur")}</span>
-                    <span className="text-xs font-black text-gray-100 italic truncate group-hover:text-white transition-colors leading-none">{cid > 0 ? getChampName(cid) : "Sélection..."}</span>
-                  </div>
-                  {(p.spell1Id > 0 || p.spell2Id > 0) && (
-                    <div className="flex flex-col gap-0.5 justify-center opacity-80 pl-2">
-                      {p.spell1Id > 0 && <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells/${p.spell1Id}.png`} className="w-4 h-4 rounded object-cover" />}
-                      {p.spell2Id > 0 && <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells/${p.spell2Id}.png`} className="w-4 h-4 rounded object-cover" />}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+          <div className={cn("flex items-center gap-2 mt-0.5", isRedSide && "flex-row-reverse")}>
+            <span className="text-[10px] font-bold text-white/55 truncate">{cid > 0 ? getChampName(cid) : "Sélection..."}</span>
+            {!isBot && prof && (
+              <div className={cn("flex items-center gap-1.5", isRedSide && "flex-row-reverse")}>
+                <span className="text-white/20">•</span>
+                <img
+                  src={getRankCrestSvgUrl(prof.tier)}
+                  className="w-3.5 h-3.5 object-contain shrink-0"
+                  onError={(e) => { e.target.style.display = 'none'; }}
+                />
+                <span className="text-[9px] font-black text-white/80 uppercase">
+                  {prof.tier === 'UNRANKED' ? 'UNRANKED' : `${prof.tier} ${prof.division}`.trim()}
+                </span>
+                {prof.wr !== null && (
+                  <span className={cn("text-[9px] font-black tabular-nums", prof.wr >= 53 ? "text-emerald-400" : prof.wr < 48 ? "text-rose-400" : "text-sky-300")}>
+                    {prof.wr}% WR
+                  </span>
+                )}
+              </div>
+            )}
+            {isBot && <span className="text-[9px] font-bold text-white/35 uppercase">IA</span>}
           </div>
         </div>
 
-        {/* Middle Section: Advantages */}
-        <div className="flex flex-col justify-start w-[25%] pt-9 gap-3 text-center">
+        {(p.spell1Id > 0 || p.spell2Id > 0) && (
+          <div className="flex flex-col gap-1 shrink-0">
+            {[p.spell1Id, p.spell2Id].map((sid, sIdx) => {
+              if (!sid || sid <= 0) return null;
+              const sKey = SUMMONER_ID_TO_NAME[sid] || 'SummonerFlash';
+              const sMeta = summonersData[sKey];
+              return (
+                <InfoTooltip key={sIdx} title={sMeta?.name} description={sMeta?.description}>
+                  <img
+                    src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${sKey}.png`}
+                    alt={sMeta?.name || sKey}
+                    className="w-4 h-4 rounded border border-white/15 object-cover bg-black/50"
+                    onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+                </InfoTooltip>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
-          {/* LIQUID GLASS POWER SPIKES */}
-          <div className="bg-white/[0.03] backdrop-blur-[40px] border border-white/10 rounded-[28px] p-4 shadow-[0_30px_60px_-15px_rgba(0,0,0,0.6),inset_0_1px_2px_rgba(255,255,255,0.05)] flex flex-col relative overflow-hidden min-h-[190px] shrink-0">
-            <div className="absolute top-0 right-10 w-24 h-24 bg-blue-500/20 rounded-full blur-[40px] pointer-events-none" />
-            <div className="absolute bottom-0 left-10 w-24 h-24 bg-red-500/10 rounded-full blur-[40px] pointer-events-none" />
+  return (
+    <div className="flex flex-col h-full space-y-4 animate-in fade-in slide-in-from-bottom-6 duration-500 px-3 pb-8 pt-2 overflow-y-auto custom-scrollbar no-drag">
+      {session?.liveData?.gameData?.gameTime > 0 && (() => {
+        const gt = Math.floor(session.liveData.gameData.gameTime || 0);
+        const mm = Math.floor(gt / 60).toString().padStart(2, '0');
+        const ss = (gt % 60).toString().padStart(2, '0');
+        return (
+          <div className="flex items-center justify-between px-4 py-1.5 rounded-xl bg-white/[0.03] border border-white/10 shrink-0">
+            <div className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-amber-300">
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span>Match Live</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-mono font-black text-white tabular-nums">
+              <Clock size={12} className="text-accent-primary" />
+              <span>{mm}:{ss}</span>
+            </div>
+          </div>
+        );
+      })()}
+      {/* Top 3-Column Match Intelligence Header */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 shrink-0 items-stretch">
 
-            <div className="flex items-center justify-center gap-2 mb-6 shrink-0 relative z-10">
-              <Target size={14} className="text-blue-400 opacity-90 drop-shadow-md" />
-              <h3 className="text-[11px] font-black uppercase text-gray-100 tracking-[0.25em]">Temps Forts</h3>
+        {/* ALLIES */}
+        <div className="lg:col-span-4 flex flex-col gap-2">
+          <div className="h-10 bg-gradient-to-r from-blue-600/25 via-blue-900/10 to-transparent border-l-4 border-blue-500 rounded-r-xl flex items-center justify-between px-4">
+            <div className="flex items-center gap-2.5">
+              <span className="text-xs font-black text-blue-300 uppercase tracking-[0.2em]">Équipe Alliée</span>
+              {t1Bans.length > 0 && (
+                <div className="flex items-center gap-1">
+                  {t1Bans.slice(0, 5).map((b, i) => (
+                    <img key={i} src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${b.championId}.png`} className="w-4 h-4 rounded grayscale opacity-70" onError={(e) => { e.target.style.display = 'none'; }} />
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[9px] text-white/40 uppercase font-black">Est.</span>
+              <span className="text-sm font-black text-blue-200 tabular-nums">{finalT1Winrate}%</span>
+            </div>
+          </div>
+          <div className="flex-1 flex flex-col gap-2 min-h-[310px]">
+            {Array.from({ length: 5 }).map((_, idx) => renderPlayerRow(teamOne[idx], idx, false))}
+          </div>
+        </div>
+
+        {/* CENTER: PREMIUM TACTICAL ANALYTICS */}
+        <div className="lg:col-span-4 flex flex-col gap-3">
+          {/* Temps Forts & Compo */}
+          <div className="bg-[#12141e]/95 border border-white/10 rounded-[24px] p-4 flex flex-col gap-3.5 relative overflow-hidden">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Target size={14} className="text-accent-primary" />
+                <h3 className="text-[11px] font-black uppercase text-white tracking-[0.22em]">Temps Forts & Compo</h3>
+              </div>
+              <span className="text-[9px] font-black text-white/45 uppercase">
+                AD {t1Analytics.phys} • AP {t1Analytics.magic} • Tank {t1Analytics.front}
+              </span>
             </div>
 
-            <div className="flex-1 flex flex-col justify-center gap-4 relative z-10 px-1">
+            <div className="space-y-3">
               {[
                 { title: "EARLY GAME", t1: earlySpike.val1, t2: earlySpike.val2 },
                 { title: "MID GAME", t1: midSpike.val1, t2: midSpike.val2 },
                 { title: "LATE GAME", t1: lateSpike.val1, t2: lateSpike.val2 }
-              ].map((sp) => {
-                const blueWin = sp.t1 > sp.t2;
-                const total = sp.t1 + sp.t2;
-                const ratio = Math.max(10, Math.min(90, Math.round((sp.t1 / total) * 100)));
-                return (
-                  <div key={sp.title} className="flex flex-col w-full relative gap-1.5">
-                    <div className="flex justify-between items-end text-[10px] uppercase font-black tracking-widest px-1">
-                      <span className={`${blueWin ? 'text-blue-400 drop-shadow-[0_0_8px_rgba(96,165,250,0.6)]' : 'text-blue-400/40 text-[9px]'}`}>{sp.t1}%</span>
-                      <span className="text-gray-400 tracking-[0.2em]">{sp.title}</span>
-                      <span className={`${!blueWin ? 'text-red-400 drop-shadow-[0_0_8px_rgba(248,113,113,0.6)]' : 'text-red-400/40 text-[9px]'}`}>{sp.t2}%</span>
-                    </div>
-                    <div className="h-2.5 w-full bg-black/40 rounded-full overflow-hidden flex relative border border-white/5 shadow-inner">
-                      <div className="absolute top-0 bottom-0 left-0 bg-gradient-to-r from-blue-700 to-blue-400 rounded-r-full transition-all duration-1000 ease-out z-10" style={{ width: `${ratio}%` }}>
-                        <div className="absolute top-0 right-0 w-8 h-full bg-white/30 blur-[2px] skew-x-[-20deg] mix-blend-overlay" />
-                      </div>
-                      <div className="absolute top-0 bottom-0 right-0 bg-gradient-to-l from-red-700 to-red-500 rounded-l-full transition-all duration-1000 ease-out z-0" style={{ width: `${100 - ratio}%` }} />
-                      <div className="absolute top-0 bottom-0 left-1/2 w-[2px] -ml-[1px] bg-white/20 z-20 shadow-[0_0_5px_rgba(255,255,255,0.5)]" />
-                    </div>
+              ].map((sp) => (
+                <div key={sp.title} className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[10px] uppercase font-black tracking-widest">
+                    <span className={sp.t1 >= sp.t2 ? 'text-blue-400' : 'text-blue-400/45'}>{sp.t1}%</span>
+                    <span className="text-white/50">{sp.title}</span>
+                    <span className={sp.t2 > sp.t1 ? 'text-rose-400' : 'text-rose-400/45'}>{sp.t2}%</span>
                   </div>
-                );
-              })}
+                  <div className="h-2 w-full bg-black/50 rounded-full overflow-hidden flex border border-white/10">
+                    <div className="bg-gradient-to-r from-blue-600 to-cyan-400 h-full transition-all duration-700" style={{ width: `${sp.t1}%` }} />
+                    <div className="bg-gradient-to-l from-rose-600 to-orange-500 h-full transition-all duration-700" style={{ width: `${sp.t2}%` }} />
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* DYNAMIC MATCHUP ANALYSIS */}
-          <div className="w-full mt-auto mb-2 px-4 py-3 rounded-[20px] bg-white/[0.02] backdrop-blur-xl border border-orange-500/20 shadow-[0_15px_30px_-10px_rgba(0,0,0,0.5)] flex flex-col gap-1.5 relative overflow-hidden shrink-0">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-orange-500/10 rounded-full blur-[30px] pointer-events-none"></div>
-            <div className="flex items-center justify-center gap-2 mb-1">
-              <div className="w-2 h-2 rounded-full bg-orange-500 animate-pulse drop-shadow-[0_0_8px_rgba(249,115,22,1)]"></div>
-              <span className="text-[10px] font-black uppercase text-orange-400 tracking-[0.2em] z-10">Analyse de Matchup</span>
+          {/* PRE-GAME DUEL & OBJECTIVE PREDICTIONS */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="bg-[#12141e]/95 border border-white/10 rounded-2xl p-3 flex flex-col gap-1">
+              <span className="text-[9px] font-black uppercase tracking-wider text-white/45">Duel 1v1 {oppChampName ? `vs ${oppChampName}` : 'Vis-à-vis'}</span>
+              <div className="flex items-baseline justify-between">
+                <span className={cn("text-xl font-black tabular-nums", kill1v1Chance >= 52 ? "text-emerald-400" : kill1v1Chance <= 47 ? "text-rose-400" : "text-amber-300")}>
+                  {kill1v1Chance}%
+                </span>
+                <span className="text-[9px] font-bold text-white/50">Chance Kill</span>
+              </div>
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                <div className={cn("h-full transition-all duration-500", kill1v1Chance >= 52 ? "bg-emerald-400" : kill1v1Chance <= 47 ? "bg-rose-400" : "bg-amber-400")} style={{ width: `${kill1v1Chance}%` }} />
+              </div>
             </div>
-            <p className="text-[11px] font-medium text-orange-100/80 leading-relaxed z-10 italic">
+
+            <div className="bg-[#12141e]/95 border border-white/10 rounded-2xl p-3 flex flex-col gap-1">
+              <span className="text-[9px] font-black uppercase tracking-wider text-white/45">Contrôle 1er Drake</span>
+              <div className="flex items-baseline justify-between">
+                <span className={cn("text-xl font-black tabular-nums", firstDrakeChance >= 52 ? "text-cyan-400" : firstDrakeChance <= 47 ? "text-rose-400" : "text-sky-300")}>
+                  {firstDrakeChance}%
+                </span>
+                <span className="text-[9px] font-bold text-white/50">Prio Équipe</span>
+              </div>
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                <div className={cn("h-full transition-all duration-500", firstDrakeChance >= 52 ? "bg-cyan-400" : firstDrakeChance <= 47 ? "bg-rose-400" : "bg-sky-400")} style={{ width: `${firstDrakeChance}%` }} />
+              </div>
+            </div>
+          </div>
+
+          {/* TACTICAL BRIEFING */}
+          <div className="flex-1 bg-[#14131c]/95 border border-amber-500/20 rounded-2xl p-3.5 flex flex-col justify-center gap-1.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                <span className="text-[10px] font-black uppercase text-amber-400 tracking-[0.2em]">Briefing Tactique</span>
+              </div>
+              {laneMatchup?.difficulty && (
+                <span className="text-[9px] font-black px-2 py-0.5 rounded bg-white/10 text-white/80 uppercase">{laneMatchup.difficulty}</span>
+              )}
+            </div>
+            <p className="text-[11px] font-medium text-white/80 leading-relaxed">
               {(() => {
-                const e1 = earlySpike.val1; const e2 = earlySpike.val2;
-                const l1 = lateSpike.val1; const l2 = lateSpike.val2;
-                if (e1 > e2 && l1 > l2) return "Votre composition est supérieure à tous les stades. Étouffez l'adversaire et accélérez le rythme sans pitié.";
-                if (e1 > e2) return "Vous dominez l'Early Game. Sécurisez vite les objectifs et créez de l'écart avant que les ennemis ne scale.";
-                if (l1 > l2) return "L'équipe ennemie est dangereuse au début. Absorbez la pression et farmez : vous êtes plus forts en Teamfight Late-Game.";
-                return "Le matchup est complexe et l'équipe ennemie scale bien. Jouez la vision et sanctionnez les moindres erreurs adverses.";
+                const notes = [];
+                if (earlySpike.val1 >= 54) notes.push("Votre compo domine l'early : cherchez les escarmouches et le 1er Drake.");
+                else if (lateSpike.val1 >= 54) notes.push("Meilleur scaling en late : farmez proprement et forcez les teamfights à 25m+.");
+                else notes.push("Matchup équilibré : la vision autour de la rivière décidera du mid-game.");
+                if (enemyHealHeavy) notes.push("Compo ennemie à fort sustain : prévoyez de l'Anti-Heal dès le 2e objet.");
+                if (enemyTankCount >= 2) notes.push("Plusieurs tanks en face : priorisez pénétration armure/RM.");
+                return notes.join(' ');
               })()}
             </p>
           </div>
         </div>
 
-        {/* Team 2 (RED) */}
-        <div className="flex-1 w-[33%] flex flex-col gap-2 relative">
-          {t2Bans && t2Bans.length > 0 && (
-            <div className="flex items-center gap-1.5 px-1 justify-end mb-0.5">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="w-6 h-6 rounded bg-black/40 border border-white/5 overflow-hidden flex items-center justify-center opacity-80">
-                  {t2Bans[i] ? <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${t2Bans[i].championId}.png`} className="w-full h-full grayscale brightness-75 object-cover" onError={(e) => e.target.style.display = 'none'} /> : null}
+        {/* ENEMIES */}
+        <div className="lg:col-span-4 flex flex-col gap-2">
+          <div className="h-10 bg-gradient-to-l from-red-600/25 via-red-900/10 to-transparent border-r-4 border-red-500 rounded-l-xl flex items-center justify-between px-4">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-sm font-black text-red-200 tabular-nums">{finalT2Winrate}%</span>
+              <span className="text-[9px] text-white/40 uppercase font-black">Est.</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              {t2Bans.length > 0 && (
+                <div className="flex items-center gap-1">
+                  {t2Bans.slice(0, 5).map((b, i) => (
+                    <img key={i} src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${b.championId}.png`} className="w-4 h-4 rounded grayscale opacity-70" onError={(e) => { e.target.style.display = 'none'; }} />
+                  ))}
                 </div>
-              ))}
+              )}
+              <span className="text-xs font-black text-red-300 uppercase tracking-[0.2em]">Équipe Adverse</span>
             </div>
-          )}
-          <div className="h-8 bg-gradient-to-l from-red-600/30 via-red-900/10 to-transparent border-t-2 border-r-2 border-red-500 rounded-tr-xl flex items-center px-4 relative overflow-hidden justify-end mt-2 shrink-0">
-            <div className="mr-auto flex items-center gap-2">
-              <span className="text-sm font-black text-red-200">{finalT2Winrate}%</span>
-              <span className="text-[9px] text-gray-500 uppercase tracking-widest font-black">Winrate</span>
-            </div>
-            <span className="text-xs font-black text-red-400 uppercase tracking-widest z-10 drop-shadow-md">Ennemis</span>
           </div>
-          <div className="flex-1 flex flex-col justify-evenly bg-transparent p-0 gap-2">
-            {Array.from({ length: 5 }).map((_, idx) => {
-              const p = teamTwo[idx];
-              if (!p) {
-                return (
-                  <div key={idx} className="h-full flex items-center justify-center gap-3 px-3 rounded-xl border border-white/5 bg-black/20 opacity-30 relative overflow-hidden transition-all border-dashed flex-row-reverse text-right">
-                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-[0.3em]">Vide</span>
-                  </div>
-                );
-              }
-              const cid = p.championId > 0 ? p.championId : 0;
-              return (
-                <div key={idx} className={cn("h-full flex items-center gap-3 px-3 rounded-xl border relative overflow-hidden transition-all shadow-md group border-red-500/10 hover:border-red-400/30 bg-[#0d0d12]/90 flex-row-reverse text-right")}>
-                  <img src={cid > 0 ? `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${cid}.png` : 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/-1.png'} className="w-10 h-10 rounded-md shadow-[0_0_10px_rgba(0,0,0,0.8)] object-cover bg-black" />
-                  <div className="flex flex-col flex-1 truncate justify-center">
-                    <span className="text-[9px] font-black text-gray-500 uppercase tracking-widest mb-0.5">{phase === 'ChampSelect' ? "Joueur" : (p.summonerName || "Joueur")}</span>
-                    <span className="text-xs font-black text-gray-100 italic truncate group-hover:text-white transition-colors leading-none">{cid > 0 ? getChampName(cid) : "Inconnu"}</span>
-                  </div>
-                  {(p.spell1Id > 0 || p.spell2Id > 0) && (
-                    <div className="flex flex-col gap-0.5 justify-center opacity-80 pr-2">
-                      {p.spell1Id > 0 && <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells/${p.spell1Id}.png`} className="w-4 h-4 rounded object-cover" />}
-                      {p.spell2Id > 0 && <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/summoner-spells/${p.spell2Id}.png`} className="w-4 h-4 rounded object-cover" />}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+          <div className="flex-1 flex flex-col gap-2 min-h-[310px]">
+            {Array.from({ length: 5 }).map((_, idx) => renderPlayerRow(teamTwo[idx], idx, true))}
           </div>
         </div>
       </div>
 
-      {/* Bottom Section: Wide Details Panel Optimized Layout */}
+      {/* BOTTOM SECTION: SITUATIONAL BUILDS, MULTIPLE RUNES & MANUAL IMPORT */}
       {isLocked && myChampName && (
-        <div className="mb-4 w-full glass-panel border border-white/5 rounded-[24px] flex relative bg-[#0d0d12]/90 shadow-[0_20px_50px_-10px_rgba(0,0,0,0.5)]">
-
-          {/* LEFT COLUMN: SUMMONERS, SPELLS, ITEMS */}
-          <div className="flex flex-col w-[65%] p-6 pr-8 border-r border-white/5 gap-8">
-
-            {/* ROW 1: Summoners & Spells */}
-            <div className="flex items-start gap-12">
-              {/* Summoners */}
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Summoners</span>
-                  {recommendedBuild?.allSpells && recommendedBuild.allSpells.length > 0 && (
-                    <div className="flex items-center bg-black/40 border border-white/10 rounded px-1 ml-1">
-                      <button onClick={() => {
-                        const next = spellIndex > 0 ? spellIndex - 1 : recommendedBuild.allSpells.length - 1;
-                        setSpellIndex(next);
-                        forceImportSummoners(next);
-                      }} className="text-gray-500 hover:text-white p-0.5"><ChevronLeft size={10} /></button>
-                      <span className="text-[10px] font-bold text-gray-300 px-1">{spellIndex + 1}/{recommendedBuild.allSpells.length}</span>
-                      <button onClick={() => {
-                        const next = (spellIndex + 1) % recommendedBuild.allSpells.length;
-                        setSpellIndex(next);
-                        forceImportSummoners(next);
-                      }} className="text-gray-500 hover:text-white p-0.5"><ChevronRight size={10} /></button>
-                    </div>
-                  )}
-                </div>
-                <div className="flex gap-3">
-                  {(() => {
-                    const SUMMONER_ID_TO_NAME = {
-                      1: 'SummonerBoost', 3: 'SummonerExhaust', 4: 'SummonerFlash',
-                      6: 'SummonerHaste', 7: 'SummonerHeal', 11: 'SummonerSmite',
-                      12: 'SummonerTeleport', 13: 'SummonerMana', 14: 'SummonerDot',
-                      21: 'SummonerBarrier', 30: 'SummonerPoroRecall',
-                      31: 'SummonerPoroThrow', 32: 'SummonerSnowball'
-                    };
-                    let s1Id = myPlayer?.spell1Id;
-                    let s2Id = myPlayer?.spell2Id;
-
-                    // Use visually selected spells if available
-                    if (recommendedBuild?.allSpells?.[spellIndex]) {
-                      s1Id = parseInt(recommendedBuild.allSpells[spellIndex][0]);
-                      s2Id = parseInt(recommendedBuild.allSpells[spellIndex][1]);
-                      // Apply flash position formatting locally
-                      if (flashPosition === 'D' && s2Id === 4) { s2Id = s1Id; s1Id = 4; }
-                      else if (flashPosition === 'F' && s1Id === 4) { s1Id = s2Id; s2Id = 4; }
-                    }
-
-                    return (
-                      <>
-                        <InfoTooltip
-                          title={summonersData[SUMMONER_ID_TO_NAME[s1Id]]?.name}
-                          description={summonersData[SUMMONER_ID_TO_NAME[s1Id]]?.description}
-                        >
-                          {s1Id ? <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${SUMMONER_ID_TO_NAME[s1Id] || 'SummonerFlash'}.png`} className="w-12 h-12 rounded-lg border border-white/10 shadow-lg object-cover" /> : <div className="w-12 h-12 rounded-lg bg-white/5" />}
-                        </InfoTooltip>
-
-                        <InfoTooltip
-                          title={summonersData[SUMMONER_ID_TO_NAME[s2Id]]?.name}
-                          description={summonersData[SUMMONER_ID_TO_NAME[s2Id]]?.description}
-                        >
-                          {s2Id ? <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${SUMMONER_ID_TO_NAME[s2Id] || 'SummonerDot'}.png`} className="w-12 h-12 rounded-lg border border-white/10 shadow-lg object-cover" /> : <div className="w-12 h-12 rounded-lg bg-white/5" />}
-                        </InfoTooltip>
-                      </>
-                    )
-                  })()}
-                </div>
+        <div className="w-full border border-white/10 rounded-[24px] bg-[#10121a]/95 p-6 flex flex-col gap-5">
+          {/* Top Bar: Role Switcher + Variant Selector + Manual Rune Import Button */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
+            <div className="flex items-center gap-3">
+              <img
+                src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${myPlayer.championId}.png`}
+                className="w-9 h-9 rounded-xl border border-white/15 object-cover"
+              />
+              <div>
+                <div className="text-sm font-black text-white uppercase tracking-tight">{myChampName}</div>
+                <div className="text-[10px] font-bold text-white/50">Build adapté {oppChampName ? `contre ${oppChampName}` : 'au match'}</div>
               </div>
-
-              {/* Spells Skill Order */}
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Spells</span>
-                  <span className="text-[8px] text-gray-500 font-bold border border-white/10 px-1.5 py-0.5 rounded bg-black/40">SKILL ORDER</span>
-                </div>
-                <div className="flex items-center gap-2.5 bg-white/[0.02] p-2 rounded-xl border border-white/5 shadow-inner">
-                  {recommendedBuild?.skillOrder && recommendedBuild.skillOrder.length >= 3 ? recommendedBuild.skillOrder.slice(0, 3).map((s, i) => (
-                    <React.Fragment key={i}>
-                      <InfoTooltip title={champSpellsData[typeof s === 'object' ? s.key : s]?.name} description={champSpellsData[typeof s === 'object' ? s.key : s]?.description}>
-                        <div className="relative w-10 h-10 rounded-lg overflow-hidden shadow-md bg-black/50 flex flex-col items-center justify-center border border-white/5 cursor-pointer">
-                          {champSpells[typeof s === 'object' ? s.key : s] ? (
-                            <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${champSpells[typeof s === 'object' ? s.key : s]}.png`}
-                              className="absolute inset-0 w-full h-full object-cover opacity-80 pointer-events-none" />
-                          ) : (
-                            <span className="text-blue-400 font-black relative z-10 text-xs">{typeof s === 'object' ? s.key : s}</span>
-                          )}
-                          <div className="absolute inset-x-0 bottom-0 bg-black/70 backdrop-blur-sm text-[9px] font-black text-center text-blue-200 uppercase pt-0.5 pointer-events-none">
-                            {typeof s === 'object' ? s.key : s}
-                          </div>
-                        </div>
-                      </InfoTooltip>
-                      {i < 2 && <ChevronRight size={14} className="text-white/20" />}
-                    </React.Fragment>
-                  )) : (
-                    <span className="text-xs text-white/30 italic px-4">Données indisponibles</span>
-                  )}
-                </div>
+              <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10 ml-2">
+                {['top', 'jungle', 'mid', 'adc', 'support'].map(rk => {
+                  const activeRk = (targetRole || recommendedBuild?.role || '').toLowerCase() === rk;
+                  return (
+                    <OracleTooltip key={rk} title={getRoleLabel(rk)} widthClass="w-40">
+                      <button
+                        onClick={() => setManualRoleOverride(rk)}
+                        className={cn("p-1.5 rounded-lg transition-all cursor-pointer", activeRk ? "bg-accent-primary/25 ring-1 ring-accent-primary" : "opacity-45 hover:opacity-100")}
+                      >
+                        <RoleIconImg role={rk} size={14} />
+                      </button>
+                    </OracleTooltip>
+                  );
+                })}
               </div>
             </div>
 
-            {/* ROW 2: Items Workflow (Horizontal Flow) */}
-            <div className="flex flex-col gap-4 mt-2">
-              <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Build & Itémisation</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {[
+                { id: 'best_wr', label: 'Plus Haut WR' },
+                { id: 'classic', label: 'Classique Méta' },
+                { id: 'antiheal', label: 'Anti-Heal' },
+                { id: 'defensive', label: 'Défensif / Survie' }
+              ].map(v => (
+                <button
+                  key={v.id}
+                  onClick={() => setBuildVariant(v.id)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer",
+                    buildVariant === v.id ? "bg-accent-primary text-black border-transparent" : "bg-white/5 text-white/70 border-white/10 hover:border-white/25"
+                  )}
+                >
+                  {v.label}
+                </button>
+              ))}
 
-              <div className="flex items-center flex-wrap gap-y-6 gap-x-6 bg-white/[0.01] p-4 rounded-2xl border border-white/5">
-                {/* Départ */}
-                <div className="flex flex-col gap-2 shrink-0">
-                  <span className="text-[9px] text-gray-400 font-black tracking-widest uppercase">Départ</span>
-                  <div className="flex gap-2">
-                    {(recommendedBuild?.items?.starting || [1055, 2003]).slice(0, 2).map((item, i) => (
-                      <InfoTooltip key={i} title={itemsData[item]?.name} description={itemsData[item]?.description} cost={itemsData[item]?.gold?.total}>
-                        <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${item}.png`} className="w-10 h-10 rounded-md border border-green-500/20 shadow-md transition-transform" />
-                      </InfoTooltip>
-                    ))}
-                  </div>
-                </div>
-
-                <ChevronRight size={16} className="text-white/10 shrink-0 mt-6" />
-
-                {/* Boots */}
-                <div className="flex flex-col gap-2 shrink-0">
-                  <span className="text-[9px] text-gray-400 font-black tracking-widest uppercase">Boots</span>
-                  <div className="flex gap-2">
-                    {(recommendedBuild?.items?.boots?.slice(0, 1) || [1001]).map((id, i) => (
-                      <InfoTooltip key={i} title={itemsData[id]?.name} description={itemsData[id]?.description} cost={itemsData[id]?.gold?.total}>
-                        <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${id}.png`} className="w-10 h-10 rounded-md border border-cyan-500/30 shadow-md transition-transform" />
-                      </InfoTooltip>
-                    ))}
-                  </div>
-                </div>
-
-                <ChevronRight size={16} className="text-white/10 shrink-0 mt-6" />
-
-                {/* Core Items */}
-                <div className="flex flex-col gap-2 shrink-0">
-                  <span className="text-[9px] text-gray-400 font-black tracking-widest uppercase">Core Items</span>
-                  <div className="flex gap-2 items-center">
-                    {recommendedBuild?.items?.core ? recommendedBuild.items.core.slice(0, 3).map((item, i) => (
-                      <React.Fragment key={i}>
-                        <InfoTooltip title={itemsData[item]?.name} description={itemsData[item]?.description} cost={itemsData[item]?.gold?.total}>
-                          <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${item}.png`} className="w-12 h-12 rounded-xl border border-yellow-500/30 shadow-[0_0_15px_rgba(234,179,8,0.1)] hover:scale-[1.15] hover:z-10 transition-transform cursor-pointer relative" />
-                        </InfoTooltip>
-                      </React.Fragment>
-                    )) : <div className="w-28 h-12 animate-pulse bg-white/5 rounded-lg"></div>}
-                  </div>
-                </div>
-
-                <ChevronRight size={16} className="text-white/10 shrink-0 mt-6" />
-
-                {/* Situational */}
-                <div className="flex flex-col gap-2 shrink-0">
-                  <span className="text-[9px] text-gray-400 font-black tracking-widest uppercase">Situational</span>
-                  <div className="flex gap-2">
-                    {(recommendedBuild?.items?.situational?.slice(0, 3) || []).map((id, i) => (
-                      <InfoTooltip key={i} title={itemsData[id]?.name} description={itemsData[id]?.description} cost={itemsData[id]?.gold?.total}>
-                        <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${id}.png`} className="w-10 h-10 rounded-md border border-white/10 cursor-pointer shadow-md opacity-80 hover:opacity-100 hover:scale-105 transition-all" />
-                      </InfoTooltip>
-                    ))}
-                  </div>
-                </div>
-
-              </div>
+              {recommendedBuild && !buildError && (
+                <OracleTooltip
+                  title="Importer les runes"
+                  description="Importe cette page dans votre client LoL et verrouille l'écrasement automatique pour cette sélection."
+                >
+                  <button
+                    onClick={() => forceImportRunes(runePageIndex)}
+                    className={cn(
+                      "px-4 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ml-2 border",
+                      manualImportConfirm
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/50"
+                        : "bg-gradient-to-r from-amber-500 to-yellow-400 text-black border-transparent hover:brightness-110"
+                    )}
+                  >
+                    <Download size={12} />
+                    {manualImportConfirm ? "Importé (Verrou Auto ON)" : "Importer Runes"}
+                  </button>
+                </OracleTooltip>
+              )}
             </div>
           </div>
 
-          {/* RIGHT COLUMN: RUNES (Exclusive) */}
-          <div className="flex flex-col w-[35%] py-6 px-4 bg-gradient-to-br from-transparent to-blue-900/5 items-center justify-center">
-
-            <div className="w-full max-w-[280px] flex flex-col items-center">
-              <div className="flex items-center justify-between w-full mb-4">
-                <span className="text-xs font-black uppercase tracking-widest text-white/90 drop-shadow-md">Runes Reforged</span>
-                {recommendedBuild && (
-                  <div className="flex items-center gap-1.5 ml-2">
-                    {recommendedBuild.allRunePages && recommendedBuild.allRunePages.length > 0 ? (
-                      <div className="flex items-center bg-black/40 border border-white/10 rounded px-1 min-w-[30px] justify-center ml-1">
-                        <button onClick={() => {
-                          const next = runePageIndex > 0 ? runePageIndex - 1 : recommendedBuild.allRunePages.length - 1;
-                          setRunePageIndex(next);
-                          forceImportRunes(next);
-                        }} className="text-gray-500 hover:text-white p-0.5"><ChevronLeft size={10} /></button>
-                        <span className="text-[10px] font-bold text-gray-300 px-1">{runePageIndex + 1} / {recommendedBuild.allRunePages.length}</span>
-                        <button onClick={() => {
-                          const next = (runePageIndex + 1) % recommendedBuild.allRunePages.length;
-                          setRunePageIndex(next);
-                          forceImportRunes(next);
-                        }} className="text-gray-500 hover:text-white p-0.5"><ChevronRight size={10} /></button>
-                      </div>
-                    ) : null}
-                  </div>
-                )}
+          {buildError ? (
+            <div className="flex items-center justify-center gap-3 p-8 bg-rose-500/10 border border-rose-500/30 rounded-2xl text-rose-200">
+              <AlertTriangle size={22} className="text-rose-400 shrink-0" />
+              <div>
+                <div className="text-sm font-black text-white">Aucun build adapté trouvé ou une erreur est survenue</div>
+                <div className="text-xs text-rose-200/75 mt-0.5">Aucun objet n'a été inventé par sécurité. Essayez de sélectionner un rôle ci-dessus.</div>
               </div>
-
-              <div className="flex gap-10 items-start justify-center w-full relative">
-                {recommendedBuild?.runes?.active && runesReforged.length > 0 ? (() => {
-                  const currentRunes = recommendedBuild.allRunePages ? recommendedBuild.allRunePages[runePageIndex] : recommendedBuild.runes;
-                  if (!currentRunes) return <div className="opacity-50 text-xs italic">Manque de données...</div>;
-
-                  const primaryId = parseInt(currentRunes.primary);
-                  const secondaryId = parseInt(currentRunes.secondary);
-                  const activeIds = currentRunes.active.map(id => parseInt(id));
-                  const primaryTree = runesReforged.find(r => r.id === primaryId);
-                  const secondaryTree = runesReforged.find(r => r.id === secondaryId);
-
-                  // Shards Layout
-                  const shardsLayout = [[5008, 5005, 5007], [5008, 5010, 5001], [5011, 5013, 5001]];
-
-                  const renderRow = (perks, isKeystone, isPrimary) => (
-                    <div className="flex gap-3 justify-center w-full mb-1.5" key={perks[0]?.id || Math.random()}>
-                      {(() => {
-                        const rowHasActive = perks.some(px => activeIds.includes(px.id));
-                        return perks.map((p, idx) => {
-                          const isActive = activeIds.includes(p.id) || (isPrimary && !rowHasActive && ((isKeystone && idx === 0) || (!isKeystone && idx === 1)));
-                          return (
-                            <InfoTooltip key={p.id} title={p.name} description={p.longDesc || p.shortDesc}>
-                              <div className={cn("relative rounded-full flex items-center justify-center transition-all cursor-pointer", isKeystone ? "w-10 h-10" : "w-7 h-7", isActive ? (isKeystone ? "border-2 border-yellow-500/80 shadow-[0_0_15px_rgba(234,179,8,0.3)] bg-black/40" : "border border-blue-400/80 shadow-[0_0_8px_rgba(96,165,250,0.2)] bg-black/40") : "border border-transparent opacity-30 grayscale filter scale-90 hover:opacity-100 hover:grayscale-0")}>
-                                <img src={`https://ddragon.leagueoflegends.com/cdn/img/${p.icon}`} className={cn("rounded-full object-cover pointer-events-none", isKeystone ? "w-8 h-8" : "w-5 h-5")} />
-                              </div>
-                            </InfoTooltip>
-                          );
-                        });
-                      })()}
-                    </div>
-                  );
-
-                  return (
-                    <>
-                      {/* Primary Tree */}
-                      {primaryTree && (
-                        <div className="flex flex-col items-center">
-                          <InfoTooltip title={primaryTree.name}>
-                            <img src={`https://ddragon.leagueoflegends.com/cdn/img/${primaryTree.icon}`} className="w-7 h-7 mb-3 filter drop-shadow-[0_0_8px_rgba(255,255,255,0.4)] cursor-pointer" />
-                          </InfoTooltip>
-                          {primaryTree.slots.map((slot, idx) => renderRow(slot.runes, idx === 0, true))}
+            </div>
+          ) : !recommendedBuild ? (
+            <div className="py-10 text-center text-xs font-bold text-white/40 uppercase tracking-widest animate-pulse">
+              Chargement des données méta pour {myChampName}...
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* LEFT: SUMMONERS, SKILL ORDER, ITEMS */}
+              <div className="lg:col-span-7 flex flex-col gap-6 lg:pr-4 lg:border-r border-white/10">
+                <div className="flex flex-wrap items-start gap-8">
+                  {/* Summoners */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Summoners</span>
+                      {recommendedBuild?.allSpells?.length > 1 && (
+                        <div className="flex items-center bg-black/40 border border-white/10 rounded px-1">
+                          <button onClick={() => {
+                            const next = spellIndex > 0 ? spellIndex - 1 : recommendedBuild.allSpells.length - 1;
+                            setSpellIndex(next);
+                            forceImportSummoners(next);
+                          }} className="text-gray-400 hover:text-white p-0.5 cursor-pointer"><ChevronLeft size={10} /></button>
+                          <span className="text-[10px] font-bold text-gray-300 px-1">{spellIndex + 1}/{recommendedBuild.allSpells.length}</span>
+                          <button onClick={() => {
+                            const next = (spellIndex + 1) % recommendedBuild.allSpells.length;
+                            setSpellIndex(next);
+                            forceImportSummoners(next);
+                          }} className="text-gray-400 hover:text-white p-0.5 cursor-pointer"><ChevronRight size={10} /></button>
                         </div>
                       )}
+                    </div>
+                    <div className="flex gap-2.5">
+                      {(() => {
+                        let s1Id = myPlayer?.spell1Id;
+                        let s2Id = myPlayer?.spell2Id;
+                        if (recommendedBuild?.allSpells?.[spellIndex]) {
+                          s1Id = parseInt(recommendedBuild.allSpells[spellIndex][0], 10);
+                          s2Id = parseInt(recommendedBuild.allSpells[spellIndex][1], 10);
+                          if ((flashPosition === 'LEFT' || flashPosition === 'D') && s2Id === 4) { s2Id = s1Id; s1Id = 4; }
+                          else if ((flashPosition === 'RIGHT' || flashPosition === 'F') && s1Id === 4) { s1Id = s2Id; s2Id = 4; }
+                        }
+                        return [s1Id, s2Id].map((sid, idx) => (
+                          <InfoTooltip
+                            key={idx}
+                            title={summonersData[SUMMONER_ID_TO_NAME[sid]]?.name}
+                            description={summonersData[SUMMONER_ID_TO_NAME[sid]]?.description}
+                          >
+                            {sid ? <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${SUMMONER_ID_TO_NAME[sid] || 'SummonerFlash'}.png`} className="w-11 h-11 rounded-xl border border-white/15 object-cover" /> : <div className="w-11 h-11 rounded-xl bg-white/5" />}
+                          </InfoTooltip>
+                        ));
+                      })()}
+                    </div>
+                  </div>
 
-                      {/* Secondary Tree & Shards*/}
-                      <div className="flex flex-col items-center mt-1">
-                        {secondaryTree && (
-                          <>
-                            <InfoTooltip title={secondaryTree.name}>
-                              <img src={`https://ddragon.leagueoflegends.com/cdn/img/${secondaryTree.icon}`} className="w-5 h-5 mb-3 filter drop-shadow-[0_0_4px_rgba(255,255,255,0.3)] opacity-90 cursor-pointer" />
-                            </InfoTooltip>
-                            {secondaryTree.slots.slice(1).map((slot) => renderRow(slot.runes, false, false))}
-                          </>
-                        )}
-                        {/* Shards */}
-                        <div className="mt-3 flex flex-col gap-1.5 border-t border-white/5 pt-3 w-full">
-                          {shardsLayout.map((row, rIdx) => {
-                            const expectedShardId = activeIds[6 + rIdx] || -1;
-                            return (
-                              <div className="flex gap-3 justify-center w-full" key={`shard-row-${rIdx}`}>
-                                {row.map((id, idx) => {
-                                  const isActive = id === expectedShardId || (idx === 0 && !row.includes(expectedShardId));
-                                  return (
-                                    <div key={`shard-${rIdx}-${idx}`} className={cn("w-5 h-5 rounded-full flex items-center justify-center border border-white/10 bg-black/50 transition-all", isActive ? "opacity-100 ring-1 ring-yellow-500/60 shadow-[0_0_8px_rgba(234,179,8,0.2)] scale-110" : "opacity-30 grayscale filter scale-90")}>
-                                      <img src={`https://ddragon.leagueoflegends.com/cdn/img/perk-images/StatMods/StatMods${id === 5008 ? 'AdaptiveForceIcon' : id === 5005 ? 'AttackSpeedIcon' : id === 5007 ? 'CDRScalingIcon' : id === 5010 ? 'MovementSpeedIcon' : id === 5013 ? 'TenacityIcon' : id === 5001 ? 'HealthScalingIcon' : id === 5011 ? 'HealthPlusIcon' : id === 5002 ? 'ArmorIcon' : id === 5003 ? 'MagicResIcon' : 'HealthPlusIcon'}.png`} className="w-3.5 h-3.5 object-cover" onError={(e) => e.target.style.display = 'none'} />
-                                    </div>
-                                  )
-                                })}
+                  {/* Skill Priority */}
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Ordre des Sorts</span>
+                      <span className="text-[8px] text-white/50 font-bold border border-white/10 px-1.5 py-0.5 rounded bg-black/40">MAX</span>
+                    </div>
+                    <div className="flex items-center gap-2 bg-black/30 p-2 rounded-xl border border-white/10">
+                      {recommendedBuild?.skillOrder?.length >= 3 ? recommendedBuild.skillOrder.slice(0, 3).map((s, i) => {
+                        const key = typeof s === 'object' ? s.key : s;
+                        return (
+                          <React.Fragment key={i}>
+                            <InfoTooltip title={champSpellsData[key]?.name} description={champSpellsData[key]?.description}>
+                              <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-black/60 flex items-center justify-center border border-white/10 cursor-pointer">
+                                {champSpells[key] ? (
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/spell/${champSpells[key]}.png`} className="w-full h-full object-cover opacity-85" />
+                                ) : (
+                                  <span className="text-blue-400 font-black text-xs">{key}</span>
+                                )}
+                                <div className="absolute inset-x-0 bottom-0 bg-black/80 text-[9px] font-black text-center text-blue-200 uppercase">{key}</div>
                               </div>
-                            );
-                          })}
+                            </InfoTooltip>
+                            {i < 2 && <ChevronRight size={13} className="text-white/25" />}
+                          </React.Fragment>
+                        );
+                      }) : <span className="text-xs text-white/35 italic px-3">Indisponible</span>}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Items Flow */}
+                {displayedItems && (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-black uppercase tracking-widest text-white/90">Build & Itémisation</span>
+                      <span className="text-[10px] font-bold text-amber-300/80">{displayedItems.variantNote}</span>
+                    </div>
+                    <div className="flex items-center flex-wrap gap-y-4 gap-x-5 bg-black/30 p-4 rounded-2xl border border-white/10">
+                      {displayedItems.starting?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[9px] text-white/45 font-black uppercase">Départ</span>
+                            <div className="flex gap-2">
+                              {displayedItems.starting.slice(0, 2).map((item, i) => (
+                                <InfoTooltip key={i} title={itemsData[item]?.name} description={itemsData[item]?.description} cost={itemsData[item]?.gold?.total}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${item}.png`} className="w-10 h-10 rounded-lg border border-emerald-500/30" />
+                                </InfoTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={15} className="text-white/20 mt-4" />
+                        </>
+                      )}
+
+                      {displayedItems.boots?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[9px] text-white/45 font-black uppercase">Bottes</span>
+                            <div className="flex gap-2">
+                              {displayedItems.boots.slice(0, 1).map((id, i) => (
+                                <InfoTooltip key={i} title={itemsData[id]?.name} description={itemsData[id]?.description} cost={itemsData[id]?.gold?.total}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${id}.png`} className="w-10 h-10 rounded-lg border border-cyan-500/35" />
+                                </InfoTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={15} className="text-white/20 mt-4" />
+                        </>
+                      )}
+
+                      {displayedItems.core?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1.5">
+                            <span className="text-[9px] text-white/45 font-black uppercase">Objets Clés</span>
+                            <div className="flex gap-2">
+                              {displayedItems.core.slice(0, 3).map((item, i) => (
+                                <InfoTooltip key={i} title={itemsData[item]?.name} description={itemsData[item]?.description} cost={itemsData[item]?.gold?.total}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${item}.png`} className="w-11 h-11 rounded-xl border border-amber-400/50 hover:scale-110 transition-transform cursor-pointer" />
+                                </InfoTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={15} className="text-white/20 mt-4" />
+                        </>
+                      )}
+
+                      {displayedItems.situational?.length > 0 && (
+                        <div className="flex flex-col gap-1.5">
+                          <span className="text-[9px] text-white/45 font-black uppercase">Situationnels</span>
+                          <div className="flex gap-2">
+                            {displayedItems.situational.slice(0, 4).map((id, i) => (
+                              <InfoTooltip key={i} title={itemsData[id]?.name} description={itemsData[id]?.description} cost={itemsData[id]?.gold?.total}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${ddVersion}/img/item/${id}.png`} className="w-10 h-10 rounded-lg border border-white/15 opacity-85 hover:opacity-100 hover:scale-105 transition-all cursor-pointer" />
+                              </InfoTooltip>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    </>
-                  );
-                })() : (
-                  <div className="flex gap-4 opacity-50">
-                    <div className="w-24 h-40 animate-pulse rounded-lg bg-white/5 border border-white/10"></div>
-                    <div className="w-24 h-40 animate-pulse rounded-lg bg-white/5 border border-white/10"></div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
+
+              {/* RIGHT: MULTIPLE RUNES PAGES */}
+              <div className="lg:col-span-5 flex flex-col items-center">
+                <div className="w-full max-w-[300px] flex flex-col items-center">
+                  <div className="flex items-center justify-between w-full mb-3">
+                    <span className="text-xs font-black uppercase tracking-widest text-white">Runes Situationnelles</span>
+                    {recommendedBuild?.allRunePages?.length > 0 && (
+                      <div className="flex items-center bg-black/40 border border-white/10 rounded-lg px-1.5 py-0.5">
+                        <button onClick={() => setRunePageIndex(prev => (prev > 0 ? prev - 1 : recommendedBuild.allRunePages.length - 1))} className="text-gray-400 hover:text-white p-0.5 cursor-pointer"><ChevronLeft size={12} /></button>
+                        <span className="text-[10px] font-black text-white px-2 tabular-nums">Page {runePageIndex + 1}/{recommendedBuild.allRunePages.length}</span>
+                        <button onClick={() => setRunePageIndex(prev => (prev + 1) % recommendedBuild.allRunePages.length)} className="text-gray-400 hover:text-white p-0.5 cursor-pointer"><ChevronRight size={12} /></button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex gap-10 items-start justify-center w-full">
+                    {recommendedBuild?.runes?.active && runesReforged.length > 0 ? (() => {
+                      const currentRunes = recommendedBuild.allRunePages?.[runePageIndex] || recommendedBuild.runes;
+                      if (!currentRunes) return <div className="opacity-50 text-xs italic">Runes indisponibles</div>;
+                      const primaryId = parseInt(currentRunes.primary, 10);
+                      const secondaryId = parseInt(currentRunes.secondary, 10);
+                      const activeIds = (currentRunes.active || []).map(id => parseInt(id, 10));
+                      const primaryTree = runesReforged.find(r => r.id === primaryId);
+                      const secondaryTree = runesReforged.find(r => r.id === secondaryId);
+                      const shardsLayout = [[5008, 5005, 5007], [5008, 5010, 5001], [5011, 5013, 5001]];
+
+                      const renderRow = (perks, isKeystone, isPrimary) => (
+                        <div className="flex gap-3 justify-center w-full mb-1.5" key={perks[0]?.id || Math.random()}>
+                          {(() => {
+                            const rowHasActive = perks.some(px => activeIds.includes(px.id));
+                            return perks.map((p, idx) => {
+                              const isActive = activeIds.includes(p.id) || (isPrimary && !rowHasActive && ((isKeystone && idx === 0) || (!isKeystone && idx === 1)));
+                              return (
+                                <InfoTooltip key={p.id} title={p.name} description={p.longDesc || p.shortDesc}>
+                                  <div className={cn("relative rounded-full flex items-center justify-center transition-all cursor-pointer", isKeystone ? "w-10 h-10" : "w-7 h-7", isActive ? (isKeystone ? "border-2 border-yellow-400 bg-black/50" : "border border-blue-400 bg-black/50") : "border border-transparent opacity-30 grayscale scale-90 hover:opacity-100 hover:grayscale-0")}>
+                                    <img src={`https://ddragon.leagueoflegends.com/cdn/${p.icon ? 'img/' + p.icon : ''}`} className={cn("rounded-full object-cover pointer-events-none", isKeystone ? "w-8 h-8" : "w-5 h-5")} />
+                                  </div>
+                                </InfoTooltip>
+                              );
+                            });
+                          })()}
+                        </div>
+                      );
+
+                      return (
+                        <>
+                          {primaryTree && (
+                            <div className="flex flex-col items-center">
+                              <InfoTooltip title={primaryTree.name}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/img/${primaryTree.icon}`} className="w-7 h-7 mb-2.5 cursor-pointer" />
+                              </InfoTooltip>
+                              {primaryTree.slots.map((slot, idx) => renderRow(slot.runes, idx === 0, true))}
+                            </div>
+                          )}
+                          <div className="flex flex-col items-center mt-1">
+                            {secondaryTree && (
+                              <>
+                                <InfoTooltip title={secondaryTree.name}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/img/${secondaryTree.icon}`} className="w-5 h-5 mb-2.5 opacity-90 cursor-pointer" />
+                                </InfoTooltip>
+                                {secondaryTree.slots.slice(1).map((slot) => renderRow(slot.runes, false, false))}
+                              </>
+                            )}
+                            <div className="mt-2.5 flex flex-col gap-1.5 border-t border-white/10 pt-2.5 w-full">
+                              {shardsLayout.map((row, rIdx) => {
+                                const expectedShardId = activeIds[6 + rIdx] || -1;
+                                return (
+                                  <div className="flex gap-3 justify-center w-full" key={`shard-row-${rIdx}`}>
+                                    {row.map((id, idx) => {
+                                      const isActive = id === expectedShardId || (idx === 0 && !row.includes(expectedShardId));
+                                      const sMeta = RUNE_SHARD_META[String(id)];
+                                      return (
+                                        <InfoTooltip key={`shard-${rIdx}-${idx}`} title={sMeta?.name || `Fragment #${id}`} description={sMeta?.desc}>
+                                          <div className={cn("w-5 h-5 rounded-full flex items-center justify-center border border-white/10 bg-black/50 transition-all cursor-help", isActive ? "opacity-100 ring-1 ring-yellow-500/70 scale-110" : "opacity-30 grayscale scale-90 hover:opacity-100 hover:grayscale-0")}>
+                                            <img src={`https://ddragon.leagueoflegends.com/cdn/img/perk-images/StatMods/StatMods${id === 5008 ? 'AdaptiveForceIcon' : id === 5005 ? 'AttackSpeedIcon' : id === 5007 ? 'CDRScalingIcon' : id === 5010 ? 'MovementSpeedIcon' : id === 5013 ? 'TenacityIcon' : id === 5001 ? 'HealthScalingIcon' : id === 5011 ? 'HealthPlusIcon' : 'HealthPlusIcon'}.png`} className="w-3.5 h-3.5 object-cover pointer-events-none" onError={(e) => { e.target.style.display = 'none'; }} />
+                                          </div>
+                                        </InfoTooltip>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })() : (
+                      <div className="text-xs text-white/40 italic py-8">Aucune page de runes disponible</div>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, setLanguage, t, autoAccept, setAutoAccept, autoImportRunes, setAutoImportRunes, flashPosition, setFlashPosition, socialOverlayEnabled, setSocialOverlayEnabled, musicOverlayEnabled, setMusicOverlayEnabled, overlaySettings, setOverlaySettings, panelClass, triggerSocialToast, setActiveTab, isPremium, setIsPremium, currentUser, setShowPremiumModal }) {
+function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, setLanguage, t, autoAccept, setAutoAccept, autoImportRunes, setAutoImportRunes, flashPosition, setFlashPosition, socialOverlayEnabled, setSocialOverlayEnabled, musicOverlayEnabled, setMusicOverlayEnabled, voiceAssistantEnabled, setVoiceAssistantEnabled, overlaySettings, setOverlaySettings, panelClass, triggerSocialToast, setActiveTab, isPremium, setIsPremium, currentUser, setShowPremiumModal }) {
   const [isEditingLayout, setIsEditingLayout] = useState(false);
   const languages = [
     { code: 'en', label: 'English (US)' },
@@ -8789,14 +10536,133 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
   const [closeBehavior, setCloseBehavior] = useState('ask');
 
   const [loadingScreenEnabled, setLoadingScreenEnabled] = useState(true);
+  const [geminiKeyDraft, setGeminiKeyDraft] = useState('');
+  const [geminiKeySaved, setGeminiKeySaved] = useState(false);
+  const [audioInputs, setAudioInputs] = useState([]);
+  const [audioOutputs, setAudioOutputs] = useState([]);
+  const [voiceInputDeviceId, setVoiceInputDeviceId] = useState('');
+  const [voiceOutputDeviceId, setVoiceOutputDeviceId] = useState('');
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestLevel, setMicTestLevel] = useState(0);
+  const [voiceTesting, setVoiceTesting] = useState(false);
+  const micTestCleanupRef = useRef(null);
+
+  const loadAudioDevices = useCallback(async (requestLabelPermission = false) => {
+    try {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      let list = await navigator.mediaDevices.enumerateDevices();
+      const hasBlankLabels = list.some(d => (d.kind === 'audioinput' || d.kind === 'audiooutput') && !d.label);
+      if (requestLabelPermission && hasBlankLabels && navigator.mediaDevices.getUserMedia) {
+        try {
+          const tmp = await navigator.mediaDevices.getUserMedia({ audio: true });
+          tmp.getTracks().forEach(tr => tr.stop());
+          list = await navigator.mediaDevices.enumerateDevices();
+        } catch {}
+      }
+      const ins = list.filter(d => d.kind === 'audioinput');
+      const outs = list.filter(d => d.kind === 'audiooutput');
+      setAudioInputs(ins);
+      setAudioOutputs(outs);
+    } catch {}
+  }, []);
 
   useEffect(() => {
     ipcRenderer.invoke('app:get-auto-launch').then(setLaunchOnStartup);
     ipcRenderer.invoke('app:get-settings').then(s => {
       setCloseBehavior(s?.closeBehavior || 'ask');
       if (s?.loadingScreenEnabled !== undefined) setLoadingScreenEnabled(s.loadingScreenEnabled);
+      if (typeof s?.geminiApiKey === 'string') setGeminiKeyDraft(s.geminiApiKey);
+      if (typeof s?.voiceInputDeviceId === 'string') setVoiceInputDeviceId(s.voiceInputDeviceId);
+      if (typeof s?.voiceOutputDeviceId === 'string') setVoiceOutputDeviceId(s.voiceOutputDeviceId);
     });
-  }, []);
+    loadAudioDevices(true);
+    const onDevChange = () => loadAudioDevices(false);
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDevChange);
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDevChange);
+      if (micTestCleanupRef.current) micTestCleanupRef.current();
+    };
+  }, [loadAudioDevices]);
+
+  const updateVoiceDevice = async (field, val) => {
+    if (field === 'voiceInputDeviceId') setVoiceInputDeviceId(val);
+    if (field === 'voiceOutputDeviceId') setVoiceOutputDeviceId(val);
+    const s = await ipcRenderer.invoke('app:get-settings') || {};
+    s[field] = val;
+    await ipcRenderer.invoke('app:set-settings', s);
+  };
+
+  const toggleMicTest = async () => {
+    if (micTesting) {
+      if (micTestCleanupRef.current) micTestCleanupRef.current();
+      return;
+    }
+    try {
+      const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: voiceInputDeviceId ? { ...base, deviceId: { exact: voiceInputDeviceId } } : base
+      }).catch(() => navigator.mediaDevices.getUserMedia({ audio: base }));
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new Ctx();
+      if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const dataArr = new Float32Array(analyser.fftSize);
+      setMicTesting(true);
+      const iv = setInterval(() => {
+        analyser.getFloatTimeDomainData(dataArr);
+        let sumSq = 0;
+        for (let i = 0; i < dataArr.length; i++) sumSq += dataArr[i] * dataArr[i];
+        const rms = Math.sqrt(sumSq / dataArr.length);
+        setMicTestLevel(Math.min(100, Math.round(rms * 1400)));
+      }, 60);
+      micTestCleanupRef.current = () => {
+        clearInterval(iv);
+        try { src.disconnect(); } catch {}
+        try { ctx.close(); } catch {}
+        try { stream.getTracks().forEach(tr => tr.stop()); } catch {}
+        micTestCleanupRef.current = null;
+        setMicTesting(false);
+        setMicTestLevel(0);
+      };
+    } catch {
+      setMicTesting(false);
+      setMicTestLevel(0);
+    }
+  };
+
+  const testVoiceSpeaker = async () => {
+    if (voiceTesting) return;
+    setVoiceTesting(true);
+    try {
+      const sample = 'Bonjour, ici Oracle. Votre casque ou haut-parleur est bien configuré.';
+      const res = await ipcRenderer.invoke('voice:synthesize-tts', sample).catch(() => null);
+      if (res?.ok && res?.wavBase64) {
+        const audio = new Audio(`data:audio/wav;base64,${res.wavBase64}`);
+        if (voiceOutputDeviceId && typeof audio.setSinkId === 'function') {
+          try { await audio.setSinkId(voiceOutputDeviceId); } catch {}
+        }
+        await new Promise((resolve) => {
+          audio.onended = resolve;
+          audio.onerror = resolve;
+          audio.play().catch(resolve);
+        });
+      } else if (window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(sample);
+        u.lang = 'fr-FR';
+        await new Promise((resolve) => {
+          u.onend = resolve;
+          u.onerror = resolve;
+          window.speechSynthesis.speak(u);
+        });
+      }
+    } finally {
+      setVoiceTesting(false);
+    }
+  };
 
   const updateCloseBehavior = async (val) => {
     setCloseBehavior(val);
@@ -8810,6 +10676,14 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
     const s = await ipcRenderer.invoke('app:get-settings') || {};
     s.loadingScreenEnabled = val;
     await ipcRenderer.invoke('app:set-settings', s);
+  };
+
+  const saveGeminiApiKey = async () => {
+    const s = await ipcRenderer.invoke('app:get-settings') || {};
+    s.geminiApiKey = geminiKeyDraft.trim();
+    await ipcRenderer.invoke('app:set-settings', s);
+    setGeminiKeySaved(true);
+    setTimeout(() => setGeminiKeySaved(false), 2200);
   };
 
   return (
@@ -8960,12 +10834,12 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
           />
           <SettingCard
             icon={Flame} color="orange"
-            title="Position du Flash" desc="Force automatiquement le Flash sur la touche sélectionnée lors de l'import."
+            title="Position du Flash" desc="Choisissez le côté (Gauche ou Droite) où placer automatiquement votre Flash lors de l'import."
             action={
               <div className="flex gap-2">
                 <button onClick={() => setFlashPosition(null)} className={cn("px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm", flashPosition === null || flashPosition === undefined ? "bg-accent-primary text-black border-transparent" : "text-gray-500 bg-white/5 border border-white/10 hover:border-white/30")}>OFF</button>
-                <button onClick={() => setFlashPosition('D')} className={cn("px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm", flashPosition === 'D' ? "bg-yellow-500 text-black border-transparent shadow-[0_0_10px_rgba(234,179,8,0.3)]" : "text-gray-500 bg-white/5 border border-white/10 hover:border-yellow-500/50")}>Touche D</button>
-                <button onClick={() => setFlashPosition('F')} className={cn("px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm", flashPosition === 'F' ? "bg-yellow-500 text-black border-transparent shadow-[0_0_10px_rgba(234,179,8,0.3)]" : "text-gray-500 bg-white/5 border border-white/10 hover:border-yellow-500/50")}>Touche F</button>
+                <button onClick={() => setFlashPosition('LEFT')} className={cn("px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm", (flashPosition === 'LEFT' || flashPosition === 'D') ? "bg-yellow-500 text-black border-transparent shadow-[0_0_10px_rgba(234,179,8,0.3)]" : "text-gray-500 bg-white/5 border border-white/10 hover:border-yellow-500/50")}>Gauche</button>
+                <button onClick={() => setFlashPosition('RIGHT')} className={cn("px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all shadow-sm", (flashPosition === 'RIGHT' || flashPosition === 'F') ? "bg-yellow-500 text-black border-transparent shadow-[0_0_10px_rgba(234,179,8,0.3)]" : "text-gray-500 bg-white/5 border border-white/10 hover:border-yellow-500/50")}>Droite</button>
               </div>
             }
           />
@@ -8985,12 +10859,12 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
           />
           <SettingCard
             icon={Target} color="red"
-            title={"Objective Timers"} desc={"Reminders for Drake, Herald and Baron"}
+            title={"Objective Timers"} desc={"Reminders for Jungle camps (0:55), Scuttle, Drake, Herald and Baron"}
             action={<SettingsToggle active={overlaySettings.objectiveTimer ?? true} onToggle={() => setOverlaySettings(p => ({ ...p, objectiveTimer: !(p.objectiveTimer ?? true) }))} />}
           />
 
           <SettingCard
-            icon={Map} color="purple"
+            icon={MapIcon} color="purple"
             title={"In-Game Stats"} desc={"Affiche une comparaison de vos statistiques en direct (GPM, CSM, etc.) en bas à droite de l'écran."}
             action={<SettingsToggle active={overlaySettings.inGameStats !== false} onToggle={() => setOverlaySettings(p => ({ ...p, inGameStats: p.inGameStats === false ? true : false }))} />}
           />
@@ -9000,10 +10874,56 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
             action={<SettingsToggle active={overlaySettings.itemBuild !== false} onToggle={() => setOverlaySettings(p => ({ ...p, itemBuild: p.itemBuild === false ? true : false }))} />}
           />
           <SettingCard
-            icon={Activity} color="indigo"
-            title={"Prédiction de Victoire"} desc={"Active l'overlay prédictif (Winrate). Raccourci pour l'afficher : CTRL+X"}
+            icon={Sun} color="cyan"
+            title={"Opacité & Lisibilité Overlays"}
+            desc={"Adapte automatiquement le contraste sur les maps claires (ex: map Noël / ARAM) ou ajustez manuellement l'opacité."}
             action={
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={() => setOverlaySettings(p => ({ ...p, adaptiveOpacity: !(p.adaptiveOpacity !== false) }))}
+                  className={cn(
+                    "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase border transition-all",
+                    overlaySettings.adaptiveOpacity !== false
+                      ? "bg-accent-primary text-black border-transparent"
+                      : "bg-white/5 text-gray-400 border-white/10 hover:border-white/30"
+                  )}
+                >
+                  {overlaySettings.adaptiveOpacity !== false ? "Auto Contraste ON" : "Auto OFF"}
+                </button>
+                <div className="flex items-center gap-2 min-w-[140px]">
+                  <input
+                    type="range"
+                    min="35"
+                    max="100"
+                    step="5"
+                    value={Math.round((overlaySettings.overlayOpacity ?? 0.85) * 100)}
+                    onChange={(e) => setOverlaySettings(p => ({ ...p, overlayOpacity: Number(e.target.value) / 100 }))}
+                    className="w-24 accent-accent-primary cursor-pointer"
+                  />
+                  <span className="text-xs font-black text-white w-10 text-right tabular-nums">
+                    {Math.round((overlaySettings.overlayOpacity ?? 0.85) * 100)}%
+                  </span>
+                </div>
+              </div>
+            }
+          />
+          <SettingCard
+            icon={Activity} color="indigo"
+            title={"Prédiction de Victoire"}
+            desc={`Active l'overlay prédictif (Winrate). Raccourci actif : ${overlaySettings.winProbabilityShortcut || 'Alt+O'}`}
+            action={
+              <div className="flex items-center gap-3">
+                <CustomSelect
+                  value={overlaySettings.winProbabilityShortcut || 'Alt+O'}
+                  onChange={(val) => setOverlaySettings(p => ({ ...p, winProbabilityShortcut: val }))}
+                  options={[
+                    { value: 'Alt+O', label: 'Alt + O' },
+                    { value: 'Alt+X', label: 'Alt + X' },
+                    { value: 'F9', label: 'Touche F9' },
+                    { value: 'CommandOrControl+Shift+O', label: 'Ctrl + Shift + O' }
+                  ]}
+                  className="w-40"
+                />
                 <SettingsToggle active={overlaySettings.winProbability !== false} onToggle={() => setOverlaySettings(p => ({ ...p, winProbability: p.winProbability === false ? true : false }))} />
               </div>
             }
@@ -9012,6 +10932,41 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
             icon={Monitor} color="blue"
             title={"Écran de Chargement Visuel"} desc={"Affiche les rangs et winrates au lancement de la partie (Alt+B pour masquer)"}
             action={<SettingsToggle active={loadingScreenEnabled} onToggle={() => updateLoadingScreenToggle(!loadingScreenEnabled)} />}
+          />
+          <SettingCard
+            icon={RotateCcw} color="cyan"
+            title="Positions des Overlays"
+            desc="Remet tous les widgets en jeu, stats, timers, build et l'overlay musique à leur emplacement et taille par défaut."
+            action={
+              <button
+                onClick={async () => {
+                  try {
+                    Object.keys(localStorage).forEach(k => {
+                      if (k.startsWith('oracle_widget_pos_') || k.startsWith('oracle_widget_scale_')) {
+                        localStorage.removeItem(k);
+                      }
+                    });
+                  } catch (e) {}
+                  setOverlaySettings(p => ({
+                    ...p,
+                    positions: {
+                      winrate: { x: 40, y: 5 },
+                      jungle: { x: 2, y: 40 },
+                      skills: { x: 40, y: 85 },
+                      gold: { x: 75, y: 10 },
+                      notifications: { x: 80, y: 70 }
+                    }
+                  }));
+                  if (window.ipcRenderer) {
+                    await window.ipcRenderer.invoke('window:reset-overlay-positions').catch(() => {});
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-accent-primary/15 hover:bg-accent-primary text-accent-primary hover:text-black border border-accent-primary/30 text-[11px] font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <RotateCcw size={13} />
+                Réinitialiser positions
+              </button>
+            }
           />
         </SettingsSection>
 
@@ -9036,6 +10991,112 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
                   <SettingsToggle active={musicOverlayEnabled} onToggle={() => setMusicOverlayEnabled(!musicOverlayEnabled)} />
                 </div>
               )
+            }
+          />
+          <SettingCard
+            icon={Mic} color="purple"
+            title="Assistant Vocal Oracle (Diode)"
+            desc='Diode discrète en haut à droite (Violet = veille, Vert = écoute après "Oracle", Orange = réponse en cours, Rouge = erreur). Dites "Oracle" puis votre question LoL, ou "Oracle stop" pour couper la voix.'
+            action={<SettingsToggle active={voiceAssistantEnabled} onToggle={() => setVoiceAssistantEnabled(!voiceAssistantEnabled)} />}
+          />
+          <SettingCard
+            icon={Mic} color="purple"
+            title="Microphone (Entrée Vocale)"
+            desc={
+              <div className="flex flex-col gap-1.5 mt-0.5">
+                <span>Choisissez le microphone utilisé par Oracle pour détecter votre voix.</span>
+                {micTesting && (
+                  <div className="flex items-center gap-2 max-w-xs">
+                    <span className="text-[10px] font-bold text-emerald-400 uppercase whitespace-nowrap">Niveau micro</span>
+                    <div className="flex-1 h-2 bg-white/10 rounded-full overflow-hidden">
+                      <div className="h-full bg-emerald-400 transition-all duration-75" style={{ width: `${micTestLevel}%` }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            }
+            action={
+              <div className="flex items-center gap-2">
+                <CustomSelect
+                  value={voiceInputDeviceId}
+                  onChange={(val) => updateVoiceDevice('voiceInputDeviceId', val)}
+                  align="right"
+                  className="w-60"
+                  options={[
+                    { value: '', label: 'Micro par défaut (Système)' },
+                    ...audioInputs.map((d, idx) => ({
+                      value: d.deviceId,
+                      label: d.label || `Microphone ${idx + 1}`
+                    }))
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={toggleMicTest}
+                  className={cn(
+                    "px-3 py-1.5 rounded-xl border text-[11px] font-bold uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer",
+                    micTesting
+                      ? "bg-rose-500/20 border-rose-500/40 text-rose-300"
+                      : "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/35 text-emerald-300"
+                  )}
+                >
+                  {micTesting ? 'Arrêter' : 'Tester micro'}
+                </button>
+              </div>
+            }
+          />
+          <SettingCard
+            icon={Volume2} color="indigo"
+            title="Sortie Audio (Voix Oracle)"
+            desc="Choisissez le casque ou les haut-parleurs sur lesquels Oracle lit ses réponses à voix haute."
+            action={
+              <div className="flex items-center gap-2">
+                <CustomSelect
+                  value={voiceOutputDeviceId}
+                  onChange={(val) => updateVoiceDevice('voiceOutputDeviceId', val)}
+                  align="right"
+                  className="w-60"
+                  options={[
+                    { value: '', label: 'Sortie par défaut (Système)' },
+                    ...audioOutputs.map((d, idx) => ({
+                      value: d.deviceId,
+                      label: d.label || `Sortie Audio ${idx + 1}`
+                    }))
+                  ]}
+                />
+                <button
+                  type="button"
+                  onClick={testVoiceSpeaker}
+                  disabled={voiceTesting}
+                  className="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-50 border border-indigo-500/35 text-indigo-300 text-[11px] font-bold uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer"
+                >
+                  {voiceTesting ? 'Lecture...' : 'Tester voix'}
+                </button>
+              </div>
+            }
+          />
+          <SettingCard
+            icon={Star} color="yellow"
+            title="Clé Gemini Vocale (Optionnelle)"
+            desc="Le moteur LoL intégré (Data Dragon + builds + partie live) fonctionne déjà sans clé. Ajoutez une clé Gemini API optionnelle pour enrichir les explications vocales."
+            action={
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={geminiKeyDraft}
+                  onChange={(e) => setGeminiKeyDraft(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') saveGeminiApiKey(); }}
+                  placeholder="AIza... (optionnel)"
+                  className="w-44 bg-black/50 border border-white/10 focus:border-purple-500/60 rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-600 outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={saveGeminiApiKey}
+                  className="px-3.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/35 text-purple-300 text-[11px] font-bold uppercase tracking-wider transition-all whitespace-nowrap"
+                >
+                  {geminiKeySaved ? 'Enregistré ✓' : 'Sauver'}
+                </button>
+              </div>
             }
           />
         </SettingsSection>
@@ -9075,10 +11136,10 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
                     if (data.url) {
                       window.ipcRenderer.invoke('app:open-url', data.url);
                     } else {
-                      setErrorModal({ show: true, title: "Aucun Abonnement", message: "Aucun abonnement Oracle Gold n'a été trouvé pour ce compte." });
+                      window.alert?.("Aucun abonnement Oracle Gold n'a été trouvé pour ce compte.");
                     }
                   } catch (err) {
-                    setErrorModal({ show: true, title: "Erreur de Connexion", message: "Impossible de contacter le serveur." });
+                    window.alert?.("Impossible de contacter le serveur.");
                   }
                 }}
                 className="flex items-center gap-2 rounded-xl bg-yellow-500/10 px-5 py-2.5 font-bold uppercase tracking-widest text-yellow-400 transition-all duration-300 group-hover:bg-yellow-400 group-hover:text-black border border-yellow-500/20 shadow-[0_0_15px_rgba(234,179,8,0.15)] z-10 cursor-pointer"
@@ -9727,322 +11788,1636 @@ function getRuneIcon(nameOrId) {
 }
 
 
-function BuildView({ t, panelClass, initialChamp, ddragonVersion, championList }) {
+function cleanDdText(raw) {
+  if (!raw) return '';
+  return String(raw)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|stats)>/gi, '\n')
+    .replace(/<li>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function OracleFilterDropdown({ value, options, onChange, align = 'left' }) {
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef(null);
+  const current = options.find(o => o.value === value) || options[0];
+
+  useEffect(() => {
+    const onDocClick = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  return (
+    <div ref={boxRef} className="relative z-40">
+      <button
+        type="button"
+        onClick={() => setOpen(o => !o)}
+        className="flex items-center gap-2 px-3 py-2 rounded-xl bg-gray-100 dark:bg-white/[0.06] hover:bg-gray-200 dark:hover:bg-white/[0.11] border border-gray-200 dark:border-white/10 text-xs font-black text-gray-800 dark:text-gray-100 transition-all shadow-sm"
+      >
+        {current?.icon}
+        <span>{current?.label}</span>
+        <ChevronDown size={13} className={cn("text-gray-400 transition-transform", open && "rotate-180 text-accent-primary")} />
+      </button>
+      {open && (
+        <div
+          className={cn(
+            "absolute top-full mt-1.5 min-w-[175px] rounded-2xl border border-gray-200 dark:border-white/15 bg-white/95 dark:bg-[#13141c]/95 backdrop-blur-2xl p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.65)] z-50 animate-in fade-in duration-150",
+            align === 'right' ? 'right-0' : 'left-0'
+          )}
+        >
+          {options.map(opt => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => { onChange(opt.value); setOpen(false); }}
+              className={cn(
+                "w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-xs font-bold transition-colors text-left",
+                opt.value === value
+                  ? "bg-accent-primary/20 text-accent-primary"
+                  : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-white/10"
+              )}
+            >
+              <span className="flex items-center gap-2">
+                {opt.icon}
+                <span>{opt.label}</span>
+              </span>
+              {opt.value === value && <Check size={12} className="text-accent-primary shrink-0" />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BuildView({ t, panelClass, initialChamp, ddragonVersion, championList, onClearInitial, onSelectPlayer }) {
+  const effectiveVersion = ddragonVersion || '16.23.1';
+  const [viewMode, setViewMode] = useState(initialChamp ? 'build' : 'tierlist');
+  const [role, setRole] = useState('jungle');
+  const [region, setRegion] = useState('kr');
+  const [tierBracket, setTierBracket] = useState('emerald_plus');
+
+  // Tierlist state
+  const [tierlist, setTierlist] = useState([]);
+  const [tierLoading, setTierLoading] = useState(false);
+  const [tierSearch, setTierSearch] = useState('');
+  const [tierFilter, setTierFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('rank');
+  const [sortDir, setSortDir] = useState('asc');
+
+  // Build & Picker state
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
-  const [search, setSearch] = useState("");
-  const [role, setRole] = useState("mid");
+  const [selectedChamp, setSelectedChamp] = useState(initialChamp || null);
+  const [pendingChamp, setPendingChamp] = useState(null);
+  const [search, setSearch] = useState(initialChamp || '');
   const [showResults, setShowResults] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerTag, setPickerTag] = useState('ALL');
+  const [situationIdx, setSituationIdx] = useState(0);
   const [champData, setChampData] = useState(null);
   const [error, setError] = useState(false);
+  const [runePageIdx, setRunePageIdx] = useState(0);
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [clearVideo, setClearVideo] = useState(null);
 
-  // Normalize champion name for URL/File paths
-  const normalizeChamp = (name) => {
-    if (!name) return "";
-    const clean = name.replace(/['\s.&#]/g, '').toLowerCase();
-    const mapping = {
-      'wukong': 'monkeyking',
-      'renataglasc': 'renata',
-      'belveth': 'belveth',
-      'ksante': 'ksante',
-      'smolder': 'smolder'
-    };
-    return mapping[clean] || clean;
+  // DDragon lookup maps for rich French tooltips
+  const [runesDict, setRunesDict] = useState({});
+  const [itemsDict, setItemsDict] = useState({});
+  const [summonerDict, setSummonerDict] = useState({});
+
+  const SHARD_META = RUNE_SHARD_META;
+
+  useEffect(() => {
+    Promise.all([
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/runesReforged.json`).then(r => r.json()).catch(() => []),
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/item.json`).then(r => r.json()).catch(() => ({})),
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/summoner.json`).then(r => r.json()).catch(() => ({}))
+    ]).then(([runesArr, itemJson, sumJson]) => {
+      const rMap = {};
+      if (Array.isArray(runesArr)) {
+        runesArr.forEach(tree => {
+          rMap[String(tree.id)] = { name: tree.name, icon: `https://ddragon.leagueoflegends.com/cdn/img/${tree.icon}`, isTree: true };
+          tree.slots?.forEach(slot => {
+            slot.runes?.forEach(r => {
+              rMap[String(r.id)] = {
+                name: r.name,
+                desc: cleanDdText(r.shortDesc),
+                longDesc: cleanDdText(r.longDesc || r.shortDesc),
+                icon: `https://ddragon.leagueoflegends.com/cdn/img/${r.icon}`,
+                treeId: String(tree.id)
+              };
+            });
+          });
+        });
+      }
+      setRunesDict(rMap);
+      setItemsDict(itemJson?.data || {});
+      const sDict = {};
+      if (sumJson?.data) {
+        Object.values(sumJson.data).forEach(sp => {
+          sDict[String(sp.key)] = {
+            id: sp.id,
+            key: String(sp.key),
+            name: sp.name,
+            desc: cleanDdText(sp.description),
+            cooldown: sp.cooldownBurn ? `${sp.cooldownBurn}s` : '',
+            icon: `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/spell/${sp.image?.full || sp.id + '.png'}`
+          };
+        });
+      }
+      setSummonerDict(sDict);
+    });
+  }, [effectiveVersion]);
+
+  const TIER_STYLES = {
+    'S+': 'bg-gradient-to-r from-amber-500/25 to-rose-500/25 text-amber-300 border-amber-400/50 shadow-[0_0_12px_rgba(245,158,11,0.25)]',
+    'S': 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40',
+    'A': 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40',
+    'B': 'bg-blue-500/20 text-blue-300 border-blue-400/30',
+    'C': 'bg-gray-500/20 text-gray-300 border-gray-400/30',
+    'D': 'bg-rose-900/25 text-rose-300/80 border-rose-500/25'
   };
+
+  const REGION_OPTIONS = [
+    { value: 'kr', label: 'KR (Corée)', icon: <RegionFlagBadge region="KR" size={14} /> },
+    { value: 'euw', label: 'EUW (Europe Ouest)', icon: <RegionFlagBadge region="EUW" size={14} /> },
+    { value: 'na', label: 'NA (Amérique Nord)', icon: <RegionFlagBadge region="NA" size={14} /> },
+    { value: 'eune', label: 'EUNE (Europe Nord-Est)', icon: <RegionFlagBadge region="EUNE" size={14} /> },
+    { value: 'br', label: 'BR (Brésil)', icon: <RegionFlagBadge region="BR" size={14} /> },
+    { value: 'tr', label: 'TR (Turquie)', icon: <RegionFlagBadge region="TR" size={14} /> },
+    { value: 'jp', label: 'JP (Japon)', icon: <RegionFlagBadge region="JP" size={14} /> },
+    { value: 'world', label: 'Monde', icon: <RegionFlagBadge region="WORLD" size={14} /> }
+  ];
+
+  const BRACKET_OPTIONS = [
+    { value: 'emerald_plus', label: 'Emerald+', icon: <img src={getRankCrestSvgUrl('emerald')} className="w-4 h-4 object-contain" /> },
+    { value: 'diamond_plus', label: 'Diamond+', icon: <img src={getRankCrestSvgUrl('diamond')} className="w-4 h-4 object-contain" /> },
+    { value: 'master_plus', label: 'Master+', icon: <img src={getRankCrestSvgUrl('master')} className="w-4 h-4 object-contain" /> },
+    { value: 'platinum_plus', label: 'Platinum+', icon: <img src={getRankCrestSvgUrl('platinum')} className="w-4 h-4 object-contain" /> },
+    { value: 'all', label: 'Tous rangs', icon: <img src={getRankCrestSvgUrl('silver')} className="w-4 h-4 object-contain" /> }
+  ];
 
   const fetchChampData = useCallback(async (champId) => {
     try {
-      // DDragon is case sensitive for IDs (e.g. MonkeyKing, JarvanIV)
-      const variations = [
-        champId.charAt(0).toUpperCase() + champId.slice(1).toLowerCase(),
-        champId.charAt(0).toUpperCase() + champId.slice(1),
-        champId === 'monkeyking' ? 'MonkeyKing' : null,
-        champId === 'jarvaniv' ? 'JarvanIV' : null,
-        champId === 'leesin' ? 'LeeSin' : null,
-        champId === 'masteryi' ? 'MasterYi' : null,
-        champId === 'missfortune' ? 'MissFortune' : null,
-        champId === 'tahmkench' ? 'TahmKench' : null,
-        champId === 'twistedfate' ? 'TwistedFate' : null,
-        champId === 'xinzhao' ? 'XinZhao' : null,
-        champId === 'dr-mundo' ? 'DrMundo' : null
-      ].filter(Boolean);
-
-      for (const v of variations) {
-        try {
-          const res = await fetch(`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/data/en_US/champion/${v}.json`);
-          if (res.ok) {
-            const json = await res.json();
-            setChampData(json.data[v]);
-            return;
-          }
-        } catch (e) { }
+      const ddId = normalizeChampName(champId);
+      const res = await fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/champion/${ddId}.json`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.data?.[ddId]) {
+          setChampData(json.data[ddId]);
+          return;
+        }
       }
-    } catch (e) { console.error("DDragon exhaustive error", e); }
-  }, [ddragonVersion]);
+      const resEn = await fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/en_US/champion/${ddId}.json`);
+      if (resEn.ok) {
+        const json = await resEn.json();
+        setChampData(json?.data?.[ddId] || null);
+      }
+    } catch (e) { console.error("DDragon champ fetch error", e); }
+  }, [effectiveVersion]);
 
-  const fetchBuild = useCallback(async (champName, pRole) => {
+  const fetchTierlist = useCallback(async (targetRole = role, targetRegion = region, targetBracket = tierBracket) => {
+    setTierLoading(true);
+    try {
+      const list = await window.ipcRenderer.invoke('scraper:get-tierlist', targetRole, targetRegion, targetBracket);
+      setTierlist(Array.isArray(list) ? list : []);
+      setLastUpdated(new Date());
+    } catch (e) {
+      console.error('Tierlist fetch failed:', e);
+      setTierlist([]);
+    } finally {
+      setTierLoading(false);
+    }
+  }, [role, region, tierBracket]);
+
+  const fetchBuild = useCallback(async (champName, pRole = role, pRegion = region, pBracket = tierBracket) => {
     if (!champName) return;
+    const validRole = pRole === 'all' ? 'jungle' : pRole;
     setLoading(true);
     setError(false);
     setShowResults(false);
+    setRunePageIdx(0);
+    setSituationIdx(0);
+    setSelectedChamp(champName);
+    setViewMode('build');
     try {
-      const normalized = normalizeChamp(champName);
-      await fetchChampData(normalized);
-      const res = await window.ipcRenderer.invoke('scraper:get-champion-build', normalized, pRole);
-      if (!res || !res.items) throw new Error("Invalid scraper data");
+      await fetchChampData(champName);
+      const res = await window.ipcRenderer.invoke('scraper:get-champion-build', champName, validRole, pRegion, pBracket);
+      if (!res || !res.items) throw new Error("Invalid build response");
       setData(res);
-      setSearch(champName);
+      setSearch(res.champion?.name || champName);
+      setLastUpdated(new Date());
     } catch (e) {
       console.error("Build fetch failed", e);
       setError(true);
-      setData({ stats: { winRate: "0%", tier: "N/A" }, items: { core: [], situational: [], starting: [], boots: [] }, skillOrder: [], runes: { active: [] }, spells: [] });
     } finally {
       setLoading(false);
     }
-  }, [fetchChampData]);
+  }, [fetchChampData, role, region, tierBracket]);
+
+  const resetFilters = () => {
+    const defRole = 'jungle';
+    const defReg = 'kr';
+    const defBracket = 'emerald_plus';
+    setRole(defRole);
+    setRegion(defReg);
+    setTierBracket(defBracket);
+    setTierSearch('');
+    setTierFilter('ALL');
+    setSortBy('rank');
+    setSortDir('asc');
+    if (viewMode === 'build' && selectedChamp) {
+      fetchBuild(selectedChamp, defRole, defReg, defBracket);
+    } else {
+      fetchTierlist(defRole, defReg, defBracket);
+    }
+  };
+
+  // Initial load & when role/region/tier changes
+  useEffect(() => {
+    fetchTierlist(role, region, tierBracket);
+  }, [role, region, tierBracket, fetchTierlist]);
 
   useEffect(() => {
-    if (initialChamp && !data && !loading && !error) {
-      fetchBuild(initialChamp, role);
+    if (initialChamp) {
+      setViewMode('build');
+      fetchBuild(initialChamp, role === 'all' ? 'jungle' : role, region, tierBracket);
     }
-  }, [initialChamp, fetchBuild, role, data, loading, error]);
+  }, [initialChamp]);
 
-  const getDynamicTip = () => {
-    if (!data || !search) return "Awaiting neural link...";
-    const name = search.toUpperCase();
-    const roleName = role.toUpperCase();
-    const wr = parseInt(data.stats?.winRate || "50");
-    if (wr > 52) return `TACTICAL ALERT: ${name} is currently dominant in the ${roleName} segment. High win-rate detected (${data.stats.winRate}). Focus on extreme aggressive synchronization and priority targets.`;
-    if (wr < 48) return `WARNING: ${name} performing below optimal metrics in ${roleName} role. Precision execution required. Prioritize safe scaling, neural objective control, and defensive protocols.`;
-    return `${name} ${roleName} simulation stable. Maintain standard combat protocols. Current patch alignment: OPTIMAL. Coordinate with unit allies for maximum operational efficiency.`;
+  // Automatic background refresh every 15 minutes so builds stay synchronized with meta shifts
+  useEffect(() => {
+    const timer = setInterval(() => {
+      fetchTierlist(role, region, tierBracket);
+      if (viewMode === 'build' && selectedChamp) {
+        fetchBuild(selectedChamp, role === 'all' ? 'jungle' : role, region, tierBracket);
+      }
+    }, 15 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [role, region, tierBracket, viewMode, selectedChamp, fetchTierlist, fetchBuild]);
+
+  const getSpellInfo = (keyChar) => {
+    const idxMap = { Q: 0, W: 1, E: 2, R: 3 };
+    const idx = idxMap[keyChar];
+    const sp = champData?.spells?.[idx];
+    const effects = (sp?.effectBurn || []).slice(1).filter(e => e && e !== '0');
+    return {
+      key: keyChar,
+      name: sp?.name || keyChar,
+      desc: cleanDdText(sp?.description),
+      cooldown: sp?.cooldownBurn ? `CD: ${sp.cooldownBurn}s` : '',
+      cost: sp?.costBurn && sp.costBurn !== '0' ? `Coût: ${sp.costBurn}` : '',
+      range: sp?.rangeBurn && sp.rangeBurn !== 'self' ? `Portée: ${sp.rangeBurn}` : '',
+      scaling: effects.slice(0, 3).map((e, i) => `Valeurs ${i + 1}: ${e}`),
+      icon: sp?.image?.full ? `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/spell/${sp.image.full}` : null
+    };
   };
 
-  const getSpellIcon = (s) => {
-    if (!champData) return null;
-    const spell = champData.spells?.find(p => p.id.endsWith(s) || p.name.includes(s) || p.id === s);
-    return spell?.image?.full ? `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/spell/${spell.image.full}` : null;
+  const getPassiveInfo = () => {
+    const pas = champData?.passive;
+    if (!pas) return null;
+    return {
+      name: pas.name,
+      desc: cleanDdText(pas.description),
+      icon: pas.image?.full ? `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/passive/${pas.image.full}` : null
+    };
   };
 
-  const getSummonerIcon = (id) => `https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/spell/${id === "4" ? "SummonerFlash" : id === "12" ? "SummonerTeleport" : id === "11" ? "SummonerSmite" : id === "14" ? "SummonerDot" : id === "6" ? "SummonerHaste" : id === "7" ? "SummonerHeal" : id === "21" ? "SummonerBarrier" : id === "3" ? "SummonerExhaust" : "SummonerFlash"}.png`;
+  const getSummonerIcon = (id) => {
+    if (summonerDict[String(id)]?.icon) return summonerDict[String(id)].icon;
+    const sMap = {
+      '4': 'SummonerFlash', '12': 'SummonerTeleport', '11': 'SummonerSmite',
+      '14': 'SummonerDot', '6': 'SummonerHaste', '7': 'SummonerHeal',
+      '21': 'SummonerBarrier', '3': 'SummonerExhaust', '1': 'SummonerBoost'
+    };
+    return `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/spell/${sMap[String(id)] || 'SummonerFlash'}.png`;
+  };
+
+  const getSummonerTooltip = (id) => {
+    const info = summonerDict[String(id)];
+    if (!info) return { title: `Sort #${id}` };
+    return {
+      title: info.name,
+      subtitle: 'Sort d\'Invocateur',
+      badges: info.cooldown ? [info.cooldown] : [],
+      description: info.desc
+    };
+  };
+
+  const resolveRuneInfo = (id) => {
+    const sId = String(id || '');
+    if (SHARD_META[sId]) return SHARD_META[sId];
+    if (runesDict[sId]) return runesDict[sId];
+    return { name: `Rune ${sId}`, desc: '', longDesc: '', icon: getRuneUrl(sId) };
+  };
+
+  const getItemTooltip = (id) => {
+    const item = itemsDict[String(id)];
+    if (!item) return { title: `Objet #${id}` };
+    const statLabels = {
+      FlatPhysicalDamageMod: 'AD', FlatMagicDamageMod: 'AP', FlatHPPoolMod: 'PV',
+      FlatArmorMod: 'Armure', FlatSpellBlockMod: 'RM', PercentAttackSpeedMod: 'AS%',
+      FlatCritChanceMod: 'Crit%', PercentMovementSpeedMod: 'MS%', FlatMovementSpeedMod: 'MS'
+    };
+    const statsRows = Object.entries(item.stats || {})
+      .filter(([, val]) => val > 0)
+      .slice(0, 4)
+      .map(([k, val]) => {
+        const lbl = statLabels[k] || k.replace(/^(Flat|Percent)|Mod$/g, '');
+        const fmtVal = k.startsWith('Percent') ? `+${Math.round(val * 100)}%` : `+${val}`;
+        return `${fmtVal} ${lbl}`;
+      });
+    return {
+      title: item.name,
+      subtitle: item.plaintext || '',
+      badges: item.gold?.total ? [`${item.gold.total} PO`] : [],
+      statsRows,
+      description: cleanDdText(item.description)
+    };
+  };
+
+  const filteredTierlist = useMemo(() => {
+    const tierOrder = { 'S+': 0, S: 1, A: 2, B: 3, C: 4, D: 5 };
+    let list = tierlist.filter(item => {
+      if (tierFilter !== 'ALL' && item.tier !== tierFilter) return false;
+      if (tierSearch.trim()) {
+        const q = tierSearch.toLowerCase();
+        if (!item.name.toLowerCase().includes(q) && !item.id.toLowerCase().includes(q)) return false;
+      }
+      return true;
+    });
+    list = [...list].sort((a, b) => {
+      let diff = 0;
+      if (sortBy === 'rank') diff = (a.rank || 999) - (b.rank || 999);
+      else if (sortBy === 'tier') diff = (tierOrder[a.tier] ?? 9) - (tierOrder[b.tier] ?? 9) || b.winRate - a.winRate;
+      else if (sortBy === 'winRate') diff = a.winRate - b.winRate;
+      else if (sortBy === 'pickRate') diff = a.pickRate - b.pickRate;
+      else if (sortBy === 'banRate') diff = a.banRate - b.banRate;
+      else if (sortBy === 'clearTime') {
+        const aS = a.jungleClear?.timeSeconds ?? 9999;
+        const bS = b.jungleClear?.timeSeconds ?? 9999;
+        diff = aS - bS;
+      }
+      return sortDir === 'asc' ? diff : -diff;
+    });
+    return list;
+  }, [tierlist, tierFilter, tierSearch, sortBy, sortDir]);
+
+  const pickerChampions = useMemo(() => {
+    const src = (championList && championList.length > 0)
+      ? championList
+      : Object.entries(CHAMP_ID_TO_NAME).map(([id, name]) => ({ id: name, name, key: id, tags: [] }));
+    const q = pickerSearch.trim().toLowerCase();
+    return src.filter(c => {
+      if (q && !c.name.toLowerCase().includes(q) && !c.id.toLowerCase().includes(q)) return false;
+      if (pickerTag !== 'ALL' && !(c.tags || []).includes(pickerTag)) return false;
+      return true;
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }, [championList, pickerSearch, pickerTag]);
+
+  const toggleSort = (col) => {
+    if (sortBy === col) setSortDir(d => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortBy(col);
+      setSortDir(col === 'rank' || col === 'tier' || col === 'clearTime' ? 'asc' : 'desc');
+    }
+  };
+
+  const activeRunePage = data?.allRunePages?.[runePageIdx] || data?.runes;
+  const activePerksList = (activeRunePage?.active || []).map(String);
+  const shardPerks = activePerksList.filter(id => id.startsWith('50'));
+  const regularPerks = activePerksList.filter(id => !id.startsWith('50'));
+  const displayRole = role === 'all' ? (data?.role || 'jungle') : role;
+  const champDdId = normalizeChampName(data?.champion?.id || selectedChamp || 'Nidalee');
+  const displayPatch = formatDisplayPatch(data?.patch || tierlist?.[0]?.patch || '26.23');
+
+  const activeSitBuild = data?.items?.situationalBuilds?.[situationIdx] || data?.items?.situationalBuilds?.[0] || null;
+  const passiveInfo = getPassiveInfo();
 
   return (
-    <div className={`h-full flex flex-col gap-3 p-4 ${panelClass} bg-[#0A0A0C] border border-white/5 overflow-hidden`}>
-      {/* Header (Dense) */}
-      <div className="flex items-center justify-between gap-4 pb-3 border-b border-white/10 shrink-0 z-[100] relative">
-        <div className="flex flex-col">
-          <span className="text-[9px] font-black text-accent-primary uppercase tracking-[0.4em] flex items-center gap-2">
-            <div className="w-1.5 h-1.5 rounded-full bg-accent-primary animate-pulse shadow-[0_0_8px_cyan]"></div> Tactical Neural Link
-          </span>
-          <h2 className="text-2xl font-black text-white italic uppercase tracking-tighter leading-none">
-            {search ? `${search} // ${role} protocol` : "LINK_STDBY"}
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-4">
-          {/* Role Selector */}
-          <div className="flex bg-white/5 p-1 rounded-xl border border-white/5 shadow-inner">
-            {['top', 'jungle', 'mid', 'adc', 'support'].map((r) => (
-              <button
-                key={r}
-                onClick={() => { setRole(r); if (search) fetchBuild(search, r); }}
-                className={cn(
-                  "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
-                  role === r ? "bg-accent-primary text-black shadow-[0_0_15px_rgba(6,182,212,0.4)]" : "text-white/20 hover:text-white/60 hover:bg-white/5"
-                )}
-              >
-                {r}
-              </button>
-            ))}
+    <div className={cn("h-full flex flex-col gap-4 p-6 overflow-hidden", panelClass)}>
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-200 dark:border-white/10 shrink-0 relative z-30">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex bg-gray-100 dark:bg-white/5 p-1 rounded-xl border border-gray-200 dark:border-white/10">
+            <button
+              onClick={() => setViewMode('tierlist')}
+              className={cn("px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2",
+                viewMode === 'tierlist' ? "bg-accent-primary text-black shadow-lg" : "text-gray-500 hover:text-gray-900 dark:hover:text-white")}
+            >
+              <Trophy size={14} /> Tierlist
+            </button>
+            <button
+              onClick={() => setViewMode('build')}
+              className={cn("px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2",
+                viewMode === 'build' ? "bg-accent-primary text-black shadow-lg" : "text-gray-500 hover:text-gray-900 dark:hover:text-white")}
+            >
+              <Sword size={14} /> Build & Runes
+            </button>
           </div>
 
-          <div className="relative group/search">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/20" />
+          {/* Role Filter: Icons-only on Tierlist, Icon + Text on Builds & Runes */}
+          <div className="flex bg-gray-100 dark:bg-white/5 p-1 rounded-xl border border-gray-200 dark:border-white/10">
+            {[
+              ...(viewMode === 'tierlist' ? [{ id: 'all', label: 'Tous les rôles' }] : []),
+              { id: 'top', label: 'Top' },
+              { id: 'jungle', label: 'Jungle' },
+              { id: 'mid', label: 'Mid' },
+              { id: 'adc', label: 'ADC' },
+              { id: 'support', label: 'Support' }
+            ].map(r => (
+              <OracleTooltip key={r.id} title={r.label} widthClass="w-40">
+                <button
+                  onClick={() => {
+                    setRole(r.id);
+                    if (viewMode === 'build' && selectedChamp && r.id !== 'all') {
+                      fetchBuild(selectedChamp, r.id, region, tierBracket);
+                    }
+                  }}
+                  className={cn(
+                    "rounded-lg text-[11px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5",
+                    viewMode === 'tierlist' ? "px-2.5 py-2" : "px-3 py-1.5",
+                    role === r.id ? "bg-white dark:bg-white/15 text-accent-primary shadow" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"
+                  )}
+                >
+                  {r.id === 'all' ? (
+                    <LayoutGrid size={16} />
+                  ) : (
+                    <RoleIconImg role={r.id} size={viewMode === 'tierlist' ? 17 : 14} />
+                  )}
+                  {viewMode === 'build' && <span>{r.label}</span>}
+                </button>
+              </OracleTooltip>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <OracleFilterDropdown
+            value={region}
+            options={REGION_OPTIONS}
+            onChange={(nr) => {
+              setRegion(nr);
+              if (viewMode === 'build' && selectedChamp) fetchBuild(selectedChamp, displayRole, nr, tierBracket);
+            }}
+          />
+
+          <OracleFilterDropdown
+            value={tierBracket}
+            options={BRACKET_OPTIONS}
+            onChange={(nt) => {
+              setTierBracket(nt);
+              if (viewMode === 'build' && selectedChamp) fetchBuild(selectedChamp, displayRole, region, nt);
+            }}
+          />
+
+          {/* Champion search */}
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setShowResults(true); }}
               onFocus={() => setShowResults(true)}
-              placeholder="AGENT IDENT..."
-              className="w-48 bg-white/5 border border-white/10 rounded-xl py-2 pl-9 pr-3 text-[11px] font-black text-white focus:border-accent-primary/50 outline-none transition-all"
+              onBlur={() => setTimeout(() => setShowResults(false), 180)}
+              placeholder="Champion (ex: Nidalee)..."
+              className="w-44 bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl py-2 pl-9 pr-3 text-xs font-bold text-gray-900 dark:text-white focus:border-accent-primary/60 outline-none"
             />
-            {showResults && search.length > 2 && (
-              <div className="absolute top-full mt-2 left-0 w-full bg-[#121214] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden backdrop-blur-3xl max-h-60 overflow-y-auto">
-                {championList.filter(c => c.name.toLowerCase().includes(search.toLowerCase())).map(c => (
+            {showResults && search.trim().length > 0 && (
+              <div className="absolute top-full mt-1.5 right-0 w-60 bg-white dark:bg-[#141419] border border-gray-200 dark:border-white/10 rounded-xl shadow-2xl z-50 max-h-64 overflow-y-auto custom-scrollbar">
+                {(championList || []).filter(c => c.name.toLowerCase().includes(search.toLowerCase()) || c.id.toLowerCase().includes(search.toLowerCase())).slice(0, 12).map(c => (
                   <button
                     key={c.id}
-                    onClick={() => { fetchBuild(c.name, role); setShowResults(false); setSearch(c.name); }}
-                    className="w-full px-4 py-3 flex items-center gap-3 hover:bg-white/5 text-left group/item"
+                    onMouseDown={() => {
+                      if (!selectedChamp) {
+                        setPendingChamp(c);
+                        setSearch(c.name);
+                        setShowResults(false);
+                      } else {
+                        fetchBuild(c.id, displayRole, region, tierBracket);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-gray-100 dark:hover:bg-white/10 text-left transition-colors"
                   >
-                    <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/champion/${c.image.full}`} className="w-8 h-8 rounded-lg border border-white/10" />
-                    <span className="text-[10px] font-black text-white uppercase italic">{c.name}</span>
+                    <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${c.image?.full || c.id + '.png'}`} className="w-7 h-7 rounded-lg" />
+                    <span className="text-xs font-bold text-gray-900 dark:text-white">{c.name}</span>
                   </button>
                 ))}
               </div>
             )}
           </div>
+
+          <button
+            onClick={resetFilters}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gray-100 dark:bg-white/5 hover:bg-rose-500/15 border border-gray-200 dark:border-white/10 hover:border-rose-500/30 text-[11px] font-bold text-gray-600 dark:text-gray-300 hover:text-rose-400 transition-all"
+          >
+            <RotateCcw size={13} />
+            <span>Reset</span>
+          </button>
+
+          <button
+            onClick={() => {
+              if (viewMode === 'tierlist') fetchTierlist(role, region, tierBracket);
+              else if (selectedChamp) fetchBuild(selectedChamp, displayRole, region, tierBracket);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gray-100 dark:bg-white/5 hover:bg-gray-200 dark:hover:bg-white/10 border border-gray-200 dark:border-white/10 text-[11px] font-bold text-gray-600 dark:text-gray-300 transition-all"
+          >
+            <RefreshCw size={13} className={cn((tierLoading || loading) && 'animate-spin text-accent-primary')} />
+            <span>Actualiser</span>
+          </button>
         </div>
       </div>
 
-      <div className="flex-1 min-h-0">
-        {loading ? (
-          <GlobalFullScreenLoader text="TIERLIST & BUILDS" subtext="SYNCING INTELLIGENCE..." />
-        ) : data ? (
-          <div className="h-full grid grid-cols-12 gap-3 animate-in fade-in duration-700">
-            {/* Column 1: Items & Spells (Wide 3) */}
-            <div className="col-span-3 flex flex-col gap-3">
-              <div className="bg-white/[0.02] border border-white/5 p-4 rounded-2xl flex flex-col gap-6 flex-1">
-                <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                  <span className="text-[9px] font-black text-white/30 uppercase tracking-[0.4em] italic">Tactical Matrix</span>
-                  <div className="flex gap-1.5">
-                    {(data.spells && data.spells.length > 0 ? data.spells : ["4", "11"]).map((id, idx) => (
-                      <div key={idx} className="w-7 h-7 rounded-lg border border-white/10 overflow-hidden shadow-lg relative group/spell">
-                        <img src={getSummonerIcon(id)} className="w-full h-full object-cover" />
-                        <div className="absolute inset-0 bg-accent-primary/20 opacity-0 group-hover/spell:opacity-100 transition-opacity"></div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-6">
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[8px] font-black text-accent-primary/40 uppercase tracking-tighter">Initial Execution Seq.</span>
-                    <div className="flex gap-2">
-                      {(data.items?.starting || ["1055", "2003"]).map((id, idx) => (
-                        <div key={idx} className="w-11 h-11 bg-black/40 border border-white/10 rounded-xl overflow-hidden hover:border-white/40 transition-all group/it">
-                          <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${id}.png`} className="w-full h-full p-1.5 group-hover/it:scale-110 transition-transform" />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[8px] font-black text-accent-primary/40 uppercase tracking-tighter">Kinetic Module</span>
-                    <div className="w-11 h-11 bg-black/40 border-2 border-accent-primary/20 rounded-xl overflow-hidden shadow-[0_0_15px_rgba(6,182,212,0.1)] group/boot">
-                      {data.items?.boots?.[0] ? (
-                        <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${data.items.boots[0]}.png`} className="w-full h-full group-hover/boot:scale-110 transition-transform" />
-                      ) : <div className="w-full h-full bg-white/5" />}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-2 flex-1">
-                    <span className="text-[8px] font-black text-accent-primary/40 uppercase tracking-tighter">Neural Evolution Core</span>
-                    <div className="flex flex-col gap-3">
-                      {(data.items?.core && data.items.core.length > 0 ? data.items.core : ["3078", "3053", "3026"]).map((id, idx) => (
-                        <div key={idx} className="flex items-center gap-3 group/core">
-                          <div className="w-14 h-14 shrink-0 bg-black border-2 border-white/10 rounded-2xl relative overflow-hidden group-hover/core:border-accent-primary/40 transition-all">
-                            <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion}/img/item/${id}.png`} className="w-full h-full" />
-                            <div className="absolute top-0 right-0 w-4 h-4 bg-accent-primary text-black text-[8px] font-black flex items-center justify-center rounded-bl-lg">{idx + 1}</div>
-                          </div>
-                          <div className="h-[1px] flex-1 bg-white/5"></div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1">
+        {viewMode === 'tierlist' ? (
+          <div className="flex flex-col gap-3">
+            {/* Tier Filter Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
+                {['ALL', 'S+', 'S', 'A', 'B', 'C', 'D'].map(tf => (
+                  <button
+                    key={tf}
+                    onClick={() => setTierFilter(tf)}
+                    className={cn("px-3 py-1 rounded-lg text-xs font-black border transition-all",
+                      tierFilter === tf
+                        ? (tf === 'ALL' ? 'bg-accent-primary text-black border-accent-primary' : TIER_STYLES[tf])
+                        : 'bg-white/50 dark:bg-white/[0.03] text-gray-500 border-gray-200 dark:border-white/10 hover:text-gray-900 dark:hover:text-white')}
+                  >
+                    {tf === 'ALL' ? 'Tous Tiers' : tf}
+                  </button>
+                ))}
               </div>
-            </div>
-
-            {/* Column 2: Feed & Insight (6 Cols) */}
-            <div className="col-span-12 xl:col-span-6 flex flex-col gap-3">
-              <div className="relative aspect-video bg-black rounded-[2.3rem] overflow-hidden border border-white/10 group/video flex-1">
-                <iframe
-                  key={search + role}
-                  className="w-full h-full opacity-0 animate-in fade-in fill-mode-forwards duration-1000"
-                  src={`https://www.youtube.com/embed?listType=search&list=League+of+Legends+${normalizeChamp(search)}+${role}+Pro+Gameplay+S15`}
-                  frameBorder="0" allowFullScreen
+              <div className="flex items-center gap-3">
+                <input
+                  type="text"
+                  value={tierSearch}
+                  onChange={e => setTierSearch(e.target.value)}
+                  placeholder="Filtrer la tierlist..."
+                  className="bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl px-3 py-1.5 text-xs font-medium text-gray-900 dark:text-white outline-none w-44"
                 />
-                <div className="absolute top-0 right-0 p-3 bg-black/60 rounded-bl-2xl border-l border-b border-white/5 flex items-center gap-2 pointer-events-none">
-                  <Youtube size={14} className="text-red-500" />
-                  <span className="text-[9px] font-black text-white/50 uppercase tracking-widest italic">Simulation Feed</span>
+                {lastUpdated && (
+                  <span className="text-[10px] font-bold text-gray-400">
+                    Auto-MAJ 15m • {lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {tierLoading && tierlist.length === 0 ? (
+              <GlobalFullScreenLoader text="CHARGEMENT" subtext={`TIERLIST ${region.toUpperCase()}...`} />
+            ) : filteredTierlist.length === 0 ? (
+              <div className="text-center py-16 text-gray-500 text-sm font-bold">
+                Aucun champion trouvé pour ce filtre.
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden bg-white/70 dark:bg-[#121218]/90">
+                <div className="grid grid-cols-12 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-gray-500 border-b border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/[0.03]">
+                  <button onClick={() => toggleSort('rank')} className="col-span-1 text-left hover:text-accent-primary">#</button>
+                  <div className="col-span-3">Champion</div>
+                  <button onClick={() => toggleSort('tier')} className="col-span-1 text-center hover:text-accent-primary">Tier</button>
+                  <button onClick={() => toggleSort('winRate')} className="col-span-2 text-right hover:text-accent-primary">Win Rate</button>
+                  <button onClick={() => toggleSort('pickRate')} className="col-span-1 text-right hover:text-accent-primary">Pick</button>
+                  <button onClick={() => toggleSort('banRate')} className="col-span-1 text-right hover:text-accent-primary">Ban</button>
+                  <button onClick={() => toggleSort('clearTime')} className="col-span-1 text-center hover:text-accent-primary">Full Clear</button>
+                  <div className="col-span-2 text-right">Counters</div>
+                </div>
+                <div className="divide-y divide-gray-100 dark:divide-white/5">
+                  {filteredTierlist.map((c, idx) => (
+                    <div
+                      key={`${c.id}-${c.role}-${idx}`}
+                      onClick={() => {
+                        setRole(c.role);
+                        fetchBuild(c.id, c.role, region, tierBracket);
+                      }}
+                      className="grid grid-cols-12 items-center px-5 py-3 hover:bg-gray-100/80 dark:hover:bg-white/[0.04] cursor-pointer transition-colors group"
+                    >
+                      <div className="col-span-1 font-mono text-xs font-black text-gray-400">#{c.rank || idx + 1}</div>
+                      <div className="col-span-3 flex items-center gap-3 min-w-0">
+                        <img
+                          src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${c.id}.png`}
+                          className="w-9 h-9 rounded-xl border border-white/10 group-hover:scale-105 transition-transform shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-gray-900 dark:text-white truncate group-hover:text-accent-primary transition-colors">{c.name}</div>
+                          <div className="flex items-center gap-1 text-[10px] font-bold uppercase text-gray-400">
+                            <RoleIconImg role={c.role} size={11} />
+                            <span>{getRoleLabel(c.role)}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="col-span-1 flex justify-center">
+                        <span className={cn("px-2.5 py-0.5 rounded-lg text-xs font-black border", TIER_STYLES[c.tier] || TIER_STYLES.B)}>
+                          {c.tier}
+                        </span>
+                      </div>
+                      <div className={cn("col-span-2 text-right font-mono text-xs font-black",
+                        c.winRate >= 52 ? 'text-cyan-400' : c.winRate >= 50 ? 'text-emerald-400' : 'text-rose-400')}>
+                        {c.winRateStr}
+                      </div>
+                      <div className="col-span-1 text-right font-mono text-xs text-gray-600 dark:text-gray-300">{c.pickRateStr}</div>
+                      <div className="col-span-1 text-right font-mono text-xs text-gray-500">{c.banRateStr}</div>
+                      <div className="col-span-1 flex justify-center">
+                        {c.clearTime ? (
+                          <OracleTooltip
+                            title={`Full Clear • ${c.name}`}
+                            badges={[c.clearTime, `${c.jungleClear?.camps || 6} camps`]}
+                            description={c.jungleClear?.path || 'Route standard 6 camps'}
+                          >
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-bold">
+                              {c.clearTime}
+                            </span>
+                          </OracleTooltip>
+                        ) : <span className="text-xs text-gray-600">—</span>}
+                      </div>
+                      <div className="col-span-2 flex justify-end gap-1.5">
+                        {(c.counters || []).slice(0, 3).map(ct => (
+                          <OracleTooltip key={ct} title={`Counter : ${ct}`} subtitle="Matchup difficile" widthClass="w-48">
+                            <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${ct}.png`} className="w-6 h-6 rounded-md border border-white/10" />
+                          </OracleTooltip>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ) : loading ? (
+          <GlobalFullScreenLoader text="CHARGEMENT" subtext="SYNCHRONISATION DES DONNÉES..." />
+        ) : !selectedChamp || !data ? (
+          /* Champion Picker View when entering Build & Runes directly */
+          <div className="flex flex-col gap-5 pb-6 animate-in fade-in duration-300">
+            <div className="rounded-3xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-6 flex flex-col gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-2xl font-black text-gray-900 dark:text-white tracking-tight flex items-center gap-2.5">
+                    <Sword size={22} className="text-accent-primary" />
+                    Choisissez un champion
+                  </h2>
+                  <p className="text-xs text-gray-500 font-medium mt-1">
+                    Sélectionnez d&apos;abord votre champion et votre rôle, puis cliquez sur Rechercher.
+                  </p>
+                </div>
+
+                {/* Role & Search Launch Bar */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex bg-gray-100 dark:bg-black/40 p-1 rounded-xl border border-gray-200 dark:border-white/10">
+                    {[
+                      { id: 'top', label: 'Top' },
+                      { id: 'jungle', label: 'Jungle' },
+                      { id: 'mid', label: 'Mid' },
+                      { id: 'adc', label: 'ADC' },
+                      { id: 'support', label: 'Support' }
+                    ].map(r => (
+                      <button
+                        key={r.id}
+                        onClick={() => setRole(r.id)}
+                        className={cn(
+                          "px-2.5 py-1.5 rounded-lg text-[11px] font-black uppercase flex items-center gap-1.5 transition-all",
+                          displayRole === r.id ? "bg-accent-primary text-black shadow" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"
+                        )}
+                      >
+                        <RoleIconImg role={r.id} size={13} />
+                        <span>{r.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    disabled={!pendingChamp}
+                    onClick={() => pendingChamp && fetchBuild(pendingChamp.id, displayRole, region, tierBracket)}
+                    className={cn(
+                      "flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-lg",
+                      pendingChamp
+                        ? "bg-accent-primary hover:brightness-110 text-black cursor-pointer shadow-accent-primary/25"
+                        : "bg-gray-200 dark:bg-white/5 text-gray-500 border border-white/10 cursor-not-allowed"
+                    )}
+                  >
+                    <Search size={14} />
+                    <span>{pendingChamp ? `Rechercher (${pendingChamp.name})` : 'Rechercher'}</span>
+                  </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 h-[180px] shrink-0">
-                <div className="bg-white/[0.02] border border-white/5 p-4 rounded-2xl flex flex-col overflow-hidden">
-                  <h4 className="text-[8px] font-black text-white/20 uppercase tracking-[0.3em] mb-4 italic">Neural Optimization</h4>
-                  <div className="flex flex-col gap-2.5">
-                    {(data.skillOrder || ["Q", "W", "E"]).slice(0, 3).map((skill, idx) => (
-                      <div key={idx} className="flex items-center gap-4 bg-black/40 p-2 rounded-xl border border-white/5 hover:border-white/20 transition-all group/skill">
-                        <div className="w-9 h-9 shrink-0 rounded-lg overflow-hidden border border-white/10 flex items-center justify-center bg-accent-primary/10 text-accent-primary font-black text-lg italic group-hover/skill:border-accent-primary/40 transition-all">
-                          {getSpellIcon(skill) ? <img src={getSpellIcon(skill)} className="w-full h-full object-cover" /> : skill}
-                        </div>
-                        <div className="flex flex-col">
-                          <span className="text-[11px] font-black text-white italic leading-none">{skill}-PROTOCOL</span>
-                          <span className="text-[8px] font-bold text-white/30 uppercase tracking-widest mt-1">Priority Seq. {idx + 1}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-200 dark:border-white/5">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                  <input
+                    type="text"
+                    value={pickerSearch}
+                    onChange={e => setPickerSearch(e.target.value)}
+                    placeholder="Filtrer un champion..."
+                    className="w-56 bg-gray-100 dark:bg-black/40 border border-gray-200 dark:border-white/10 rounded-xl py-2 pl-9 pr-3 text-xs font-bold text-gray-900 dark:text-white outline-none focus:border-accent-primary/60"
+                  />
                 </div>
-                <div className="bg-accent-primary/[0.03] border border-accent-primary/10 p-5 rounded-2xl flex flex-col gap-3 relative overflow-hidden group/tip">
-                  <div className="absolute inset-0 bg-accent-primary/[0.01] opacity-0 group-hover/tip:opacity-100 transition-opacity"></div>
-                  <div className="flex items-center gap-2 relative z-10">
-                    <Brain size={16} className="text-accent-primary" />
-                    <span className="text-[10px] font-black text-accent-primary uppercase tracking-widest italic">Oracle Simulation</span>
-                  </div>
-                  <p className="text-[12px] font-bold text-gray-400 italic leading-[1.6] select-none relative z-10 line-clamp-5">"{getDynamicTip()}"</p>
+                <div className="flex flex-wrap gap-1 bg-gray-100 dark:bg-black/40 p-1 rounded-xl border border-gray-200 dark:border-white/10">
+                  {[
+                    { id: 'ALL', label: 'Tous' },
+                    { id: 'Fighter', label: 'Combattant' },
+                    { id: 'Mage', label: 'Mage' },
+                    { id: 'Assassin', label: 'Assassin' },
+                    { id: 'Marksman', label: 'Tireur' },
+                    { id: 'Tank', label: 'Tank' },
+                    { id: 'Support', label: 'Support' }
+                  ].map(tg => (
+                    <button
+                      key={tg.id}
+                      onClick={() => setPickerTag(tg.id)}
+                      className={cn("px-2.5 py-1 rounded-lg text-[10px] font-black uppercase transition-all",
+                        pickerTag === tg.id ? "bg-accent-primary text-black" : "text-gray-500 hover:text-gray-900 dark:hover:text-white")}
+                    >
+                      {tg.label}
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
 
-            {/* Column 3: Runes (3 Cols) */}
-            <div className="col-span-3 flex flex-col gap-3">
-              <div className="bg-white/[0.02] border border-white/5 p-5 rounded-[2rem] flex-1 flex flex-col gap-8">
-                <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                  <div className="flex flex-col">
-                    <span className="text-[9px] font-black text-white/20 uppercase tracking-[0.5em]">Augment Tree</span>
-                    <span className="text-base font-black text-accent-primary italic uppercase tracking-tighter mt-1">{data.runes?.primary || "Precision"}</span>
-                  </div>
-                  <Zap size={16} className="text-accent-primary animate-pulse shadow-[0_0_10px_rgba(6,182,212,0.5)]" />
-                </div>
-
-                <div className="flex flex-col items-center gap-6 py-2">
-                  <div className="relative group/keystone">
-                    <div className="absolute inset-0 bg-accent-primary/20 rounded-full blur-2xl animate-pulse"></div>
-                    <div className="w-24 h-24 rounded-full border-2 border-accent-primary/40 bg-black flex items-center justify-center relative z-10 shadow-[0_0_30px_rgba(6,182,212,0.2)] group-hover/keystone:scale-105 group-hover/keystone:border-accent-primary transition-all duration-500">
-                      <img src={getRuneIcon(data.runes?.active?.[0] || "8010")} className="w-16 h-16 object-contain filter drop-shadow-[0_0_15px_rgba(6,182,212,0.8)]" />
-                      <div className="absolute -bottom-2 bg-accent-primary text-black text-[9px] font-black px-3 py-1 rounded-lg uppercase italic shadow-2xl">CORE_AUG</div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-3 w-full">
-                    {(data.runes?.active || []).slice(1, 4).map((r, idx) => (
-                      <div key={idx} className="flex items-center gap-4 bg-black/40 p-2.5 rounded-xl border border-white/5 hover:border-accent-primary/20 transition-all group/r">
-                        <div className="w-7 h-7 shrink-0 opacity-40 group-hover/r:opacity-100 transition-opacity">
-                          <img src={getRuneIcon(r)} className="w-full h-full object-contain" />
-                        </div>
-                        <span className="text-[10px] font-bold text-white/30 group-hover/r:text-white transition-colors">{r}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="w-full h-[1px] bg-white/5 my-2"></div>
-
-                  <div className="flex gap-4 justify-center w-full">
-                    {(data.runes?.active || []).slice(4, 6).map((r, idx) => (
-                      <div key={idx} className="w-12 h-12 rounded-2xl bg-black/40 border border-white/10 flex items-center justify-center p-2.5 group/sub cursor-help" title={r}>
-                        <img src={getRuneIcon(r)} className="w-full h-full object-contain opacity-30 group-hover/sub:opacity-100 transition-all" />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-10 gap-3">
+              {pickerChampions.map(c => {
+                const cDd = normalizeChampName(c.id);
+                const isPicked = pendingChamp?.id === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    onClick={() => setPendingChamp(c)}
+                    className={cn(
+                      "group flex flex-col items-center gap-2 p-3 rounded-2xl border transition-all hover:-translate-y-0.5 shadow-sm",
+                      isPicked
+                        ? "bg-accent-primary/15 border-accent-primary ring-2 ring-accent-primary/40"
+                        : "bg-white/70 dark:bg-[#13131a] border-gray-200 dark:border-white/10 hover:border-accent-primary/60 hover:bg-accent-primary/10"
+                    )}
+                  >
+                    <img
+                      src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${c.image?.full || cDd + '.png'}`}
+                      className="w-14 h-14 rounded-xl border border-white/15 group-hover:scale-105 transition-transform object-cover shadow-md"
+                    />
+                    <span className={cn("text-[11px] font-bold truncate w-full text-center", isPicked ? "text-accent-primary" : "text-gray-800 dark:text-gray-200 group-hover:text-accent-primary")}>
+                      {c.name}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
-          /* Empty State (Ultra Dense) */
-          <div className="h-full flex flex-col items-center justify-center text-center p-12 gap-8 opacity-40 animate-in fade-in duration-1000">
-            <div className="w-56 h-56 bg-black/40 rounded-[3rem] border border-white/5 flex items-center justify-center relative overflow-hidden group">
-              <Gamepad2 size={100} strokeWidth={0.5} className="text-white/10 group-hover:text-accent-primary/40 transition-all duration-1000" />
-              <div className="absolute inset-0 border border-accent-primary/5 rounded-full rotate-45 scale-125 animate-[spin_40s_linear_infinite]"></div>
+          <div className="flex flex-col gap-4 pb-4 animate-in fade-in duration-500">
+            {/* Hero Banner & Global Stats & All-5-Roles Switcher */}
+            <div className="relative rounded-3xl border border-gray-200 dark:border-white/10 overflow-hidden bg-white dark:bg-[#13131a] p-6">
+              <img
+                src={`https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${champDdId}_0.jpg`}
+                className="absolute inset-0 w-full h-full object-cover opacity-15 pointer-events-none"
+                onError={(e) => { e.target.style.display = 'none'; }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#0e0e13]/95 via-[#0e0e13]/80 to-[#0e0e13]/60 pointer-events-none dark:block hidden" />
+
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-6">
+                <div className="flex items-center gap-5">
+                  <div className="relative">
+                    <img
+                      src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${champDdId}.png`}
+                      className="w-20 h-20 rounded-2xl border-2 border-accent-primary/60 shadow-2xl"
+                    />
+                    <span className={cn("absolute -bottom-2 -right-2 px-2.5 py-0.5 rounded-lg text-xs font-black border", TIER_STYLES[data.stats?.tier] || TIER_STYLES.B)}>
+                      {data.stats?.tier || 'B'}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <button
+                        onClick={() => { setData(null); setSelectedChamp(null); setPendingChamp(null); setSearch(''); onClearInitial?.(); }}
+                        className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-[10px] font-black uppercase text-gray-300 flex items-center gap-1 transition-all"
+                      >
+                        <ChevronLeft size={12} /> Champions
+                      </button>
+                      <h2 className="text-3xl font-black text-gray-900 dark:text-white tracking-tight">
+                        {data.champion?.name || search}
+                      </h2>
+                      <span className="px-2.5 py-1 rounded-lg bg-accent-primary/15 border border-accent-primary/30 text-accent-primary text-xs font-black uppercase inline-flex items-center gap-1.5">
+                        <RoleIconImg role={data.role} size={13} />
+                        {getRoleLabel(data.role)}
+                      </span>
+                      <span className="px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300 text-[11px] font-bold uppercase inline-flex items-center gap-1.5">
+                        <RegionFlagBadge region={data.region} size={12} />
+                        {data.region} • {data.tierBracket === 'emerald_plus' ? 'Emerald+' : data.tierBracket.replace('_plus', '+')}
+                      </span>
+                    </div>
+                    {/* All-5-Roles tabs with role icons + text */}
+                    <div className="flex flex-wrap gap-2 mt-3">
+                      {['top', 'jungle', 'mid', 'adc', 'support'].map(rKey => {
+                        const rMeta = data.rolesSummary?.find(x => x.role === rKey);
+                        const isCur = data.role === rKey;
+                        return (
+                          <button
+                            key={rKey}
+                            onClick={() => {
+                              setRole(rKey);
+                              fetchBuild(data.champion?.id || selectedChamp, rKey, region, tierBracket);
+                            }}
+                            className={cn("px-3 py-1 rounded-xl text-[11px] font-bold uppercase border transition-all flex items-center gap-1.5",
+                              isCur
+                                ? "bg-accent-primary text-black border-accent-primary shadow"
+                                : rMeta?.viable
+                                  ? "bg-white/80 dark:bg-white/10 text-gray-800 dark:text-gray-200 border-gray-200 dark:border-white/15 hover:border-accent-primary/50"
+                                  : "bg-gray-100/60 dark:bg-white/[0.03] text-gray-400 border-gray-200/50 dark:border-white/5 hover:text-gray-200")}
+                          >
+                            <RoleIconImg role={rKey} size={13} />
+                            <span>{getRoleLabel(rKey)}</span>
+                            {rMeta?.pickRate > 0 && <span className="opacity-70 font-mono text-[10px]">{rMeta.pickRate.toFixed(1)}%</span>}
+                            {rMeta?.tier && <span className="font-black text-[10px]">{rMeta.tier}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Global Stats Pills (Import Runes button removed as requested) */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="px-4 py-2.5 rounded-2xl bg-gray-100 dark:bg-black/40 border border-gray-200 dark:border-white/10 text-center min-w-[90px]">
+                    <div className="text-[10px] font-black uppercase text-gray-400">Win Rate</div>
+                    <div className={cn("text-lg font-black font-mono", parseFloat(data.stats?.winRate) >= 50 ? 'text-emerald-400' : 'text-rose-400')}>
+                      {data.stats?.winRate || '50%'}
+                    </div>
+                  </div>
+                  <div className="px-4 py-2.5 rounded-2xl bg-gray-100 dark:bg-black/40 border border-gray-200 dark:border-white/10 text-center min-w-[90px]">
+                    <div className="text-[10px] font-black uppercase text-gray-400">Pick Rate</div>
+                    <div className="text-lg font-black font-mono text-gray-900 dark:text-white">{data.stats?.pickRate || '0%'}</div>
+                  </div>
+                  <div className="px-4 py-2.5 rounded-2xl bg-gray-100 dark:bg-black/40 border border-gray-200 dark:border-white/10 text-center min-w-[90px]">
+                    <div className="text-[10px] font-black uppercase text-gray-400">Ban Rate</div>
+                    <div className="text-lg font-black font-mono text-amber-400">{data.stats?.banRate || '0%'}</div>
+                  </div>
+                  {data.stats?.games > 0 && (
+                    <div className="px-4 py-2.5 rounded-2xl bg-gray-100 dark:bg-black/40 border border-gray-200 dark:border-white/10 text-center min-w-[90px]">
+                      <div className="text-[10px] font-black uppercase text-gray-400">Parties</div>
+                      <div className="text-lg font-black font-mono text-cyan-400">{data.stats.games.toLocaleString()}</div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="flex flex-col gap-2">
-              <h2 className="text-4xl font-black text-white italic uppercase tracking-tighter opacity-20">NEURAL_STDBY</h2>
-              <p className="text-[10px] font-black text-gray-600 uppercase tracking-[0.8em] italic">Awaiting Module Auth</p>
+
+            {/* Row: Average Per-Game Stats + Top 1 Ladder World/Region */}
+            {(data.avgStats || data.topPlayers?.worldTop1 || data.topPlayers?.regionTop1) && (
+              <div className="grid grid-cols-12 gap-4">
+                {/* Average stats per match */}
+                <div className="col-span-12 lg:col-span-7 rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4 flex flex-col justify-center">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3 flex items-center gap-1.5">
+                    <BarChart3 size={12} className="text-accent-primary" /> Statistiques Moyennes par Partie ({getRoleLabel(data.role)})
+                  </div>
+                  {data.avgStats ? (
+                    <div className="grid grid-cols-5 gap-2.5 text-center">
+                      <div className="bg-gray-100 dark:bg-black/30 rounded-xl p-2.5 border border-white/5">
+                        <div className="text-[9px] font-black uppercase text-gray-400">K / D / A</div>
+                        <div className="text-xs font-black font-mono text-white mt-0.5">
+                          {data.avgStats.kills ?? '-'} / <span className="text-rose-400">{data.avgStats.deaths ?? '-'}</span> / {data.avgStats.assists ?? '-'}
+                        </div>
+                      </div>
+                      <div className="bg-gray-100 dark:bg-black/30 rounded-xl p-2.5 border border-white/5">
+                        <div className="text-[9px] font-black uppercase text-gray-400">KDA Moyen</div>
+                        <div className="text-sm font-black font-mono text-cyan-400 mt-0.5">{data.avgStats.kda || '-'}</div>
+                      </div>
+                      <div className="bg-gray-100 dark:bg-black/30 rounded-xl p-2.5 border border-white/5">
+                        <div className="text-[9px] font-black uppercase text-gray-400">Dégâts</div>
+                        <div className="text-sm font-black font-mono text-orange-400 mt-0.5">
+                          {data.avgStats.totalDamage ? `${(data.avgStats.totalDamage / 1000).toFixed(1)}k` : '-'}
+                        </div>
+                      </div>
+                      <div className="bg-gray-100 dark:bg-black/30 rounded-xl p-2.5 border border-white/5">
+                        <div className="text-[9px] font-black uppercase text-gray-400">Or / Partie</div>
+                        <div className="text-sm font-black font-mono text-yellow-400 mt-0.5">
+                          {data.avgStats.gold ? `${(data.avgStats.gold / 1000).toFixed(1)}k` : '-'}
+                        </div>
+                      </div>
+                      <div className="bg-gray-100 dark:bg-black/30 rounded-xl p-2.5 border border-white/5">
+                        <div className="text-[9px] font-black uppercase text-gray-400">CS Moyen</div>
+                        <div className="text-sm font-black font-mono text-emerald-400 mt-0.5">{data.avgStats.cs ?? '-'}</div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-gray-500 italic">Statistiques moyennes détaillées indisponibles pour ce rôle.</div>
+                  )}
+                </div>
+
+                {/* Top 1 World & Server Master on Champion */}
+                <div className="col-span-12 lg:col-span-5 rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4">
+                  <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2.5 flex items-center gap-1.5">
+                    <Crown size={12} className="text-amber-400" /> Top 1 Ladder sur {data.champion?.name}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {[
+                      { label: 'Top 1 Monde', player: data.topPlayers?.worldTop1 },
+                      ...(data.topPlayers?.regionTop1 && data.topPlayers.regionTop1.summonerName !== data.topPlayers?.worldTop1?.summonerName
+                        ? [{ label: `Top 1 ${data.region}`, player: data.topPlayers.regionTop1 }]
+                        : [])
+                    ].filter(x => x.player).map((entry, idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => onSelectPlayer?.({ name: entry.player.summonerName, region: entry.player.region, skipLcu: true })}
+                        className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-left transition-all"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img src={getRankCrestSvgUrl(entry.player.tier)} className="w-7 h-7 object-contain shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-[9px] font-black uppercase text-amber-400 flex items-center gap-1">
+                              <span>{entry.label}</span>
+                              <RegionFlagBadge region={entry.player.region} size={10} />
+                            </div>
+                            <div className="text-xs font-black text-white truncate">{entry.player.summonerName}</div>
+                            <div className="text-[10px] text-gray-400 font-mono">
+                              {entry.player.tier} {entry.player.division} • {entry.player.lp} LP
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 font-mono">
+                          <div className="text-xs font-black text-emerald-400">{entry.player.winRate || '-'}</div>
+                          <div className="text-[9px] text-gray-400">{entry.player.games}G • {entry.player.kda}</div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Champion Spells Explanatory Strip (Passive, Q, W, E, R with OracleTooltip) */}
+            {champData && (
+              <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4">
+                <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3 flex items-center gap-1.5">
+                  <Info size={12} className="text-accent-primary" /> Sorts du Champion (survolez pour voir les dégâts, délais et descriptions)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+                  {passiveInfo && (
+                    <OracleTooltip
+                      title={passiveInfo.name}
+                      subtitle="Compétence Passive"
+                      description={passiveInfo.desc}
+                      widthClass="w-80"
+                    >
+                      <div className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-gray-100 dark:bg-black/35 border border-white/10 hover:border-accent-primary/40 transition-all cursor-help">
+                        <div className="relative shrink-0">
+                          <img src={passiveInfo.icon} className="w-10 h-10 rounded-xl border border-amber-400/40" />
+                          <span className="absolute -bottom-1 -right-1 px-1 rounded bg-black text-[9px] font-black text-amber-400 border border-amber-400/30">P</span>
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-black text-gray-900 dark:text-white truncate">{passiveInfo.name}</div>
+                          <div className="text-[10px] text-gray-400 truncate">Passif</div>
+                        </div>
+                      </div>
+                    </OracleTooltip>
+                  )}
+                  {['Q', 'W', 'E', 'R'].map(k => {
+                    const sp = getSpellInfo(k);
+                    return (
+                      <OracleTooltip
+                        key={k}
+                        title={`${sp.name} (${k})`}
+                        subtitle={data.champion?.name}
+                        badges={[sp.cooldown, sp.cost].filter(Boolean)}
+                        statsRows={sp.scaling}
+                        description={sp.desc}
+                        footer={sp.range}
+                        widthClass="w-80"
+                      >
+                        <div className="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-gray-100 dark:bg-black/35 border border-white/10 hover:border-accent-primary/40 transition-all cursor-help">
+                          <div className="relative shrink-0">
+                            {sp.icon && <img src={sp.icon} className="w-10 h-10 rounded-xl border border-cyan-400/35" />}
+                            <span className="absolute -bottom-1 -right-1 px-1.5 rounded bg-black text-[9px] font-black text-accent-primary border border-accent-primary/40">{k}</span>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-gray-900 dark:text-white truncate">{sp.name}</div>
+                            <div className="text-[10px] text-gray-400 truncate font-mono">{sp.cooldown || 'Actif'}</div>
+                          </div>
+                        </div>
+                      </OracleTooltip>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Grid: Spells + Clear Time + Items + Situational Builds + Runes + Skill 1-18 */}
+            <div className="grid grid-cols-12 gap-4">
+              {/* Left 7 Cols */}
+              <div className="col-span-12 xl:col-span-7 flex flex-col gap-4">
+                {/* Row: Summoner Spells & Full Clear Time */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3">Sorts d&apos;Invocateur</div>
+                    <div className="grid grid-cols-1 2xl:grid-cols-2 gap-2">
+                      {(data.spellOptions || []).slice(0, 4).map((opt, idx) => (
+                        <div key={idx} className={cn(
+                          "flex items-center justify-between gap-2 bg-gray-100 dark:bg-black/30 px-2.5 py-2 rounded-xl border min-w-0",
+                          idx === 0 ? "border-accent-primary/40" : "border-gray-200/60 dark:border-white/5"
+                        )}>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {opt.ids.map(id => (
+                              <OracleTooltip key={id} {...getSummonerTooltip(id)}>
+                                <img src={getSummonerIcon(id)} className="w-8 h-8 rounded-lg border border-white/15 cursor-help hover:border-accent-primary transition-colors shrink-0" />
+                              </OracleTooltip>
+                            ))}
+                          </div>
+                          <div className="text-right font-mono leading-tight shrink-0 ml-auto">
+                            {opt.winRate ? (
+                              <>
+                                <div className="text-[11px] font-black text-emerald-400 whitespace-nowrap">{opt.winRate} WR</div>
+                                {opt.pickRate && <div className="text-[9px] text-gray-400 whitespace-nowrap">{opt.pickRate} Pick</div>}
+                              </>
+                            ) : (
+                              <span className="text-[9px] font-bold uppercase text-white/50 px-1.5 py-0.5 rounded bg-white/5 whitespace-nowrap">
+                                {idx === 0 ? 'Méta' : 'Alt.'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Jungle Full Clear Card */}
+                  <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4 flex flex-col justify-between">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 flex items-center gap-1.5">
+                        <Clock size={12} className="text-emerald-400" /> Full Clear Jungle (S16)
+                      </span>
+                      {data.jungleClear && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-400 font-mono text-xs font-black">
+                          {data.jungleClear.time} • {data.jungleClear.camps} camps
+                        </span>
+                      )}
+                    </div>
+                    {data.jungleClears && data.jungleClears.length > 0 ? (
+                      <div className="space-y-2 max-h-28 overflow-y-auto custom-scrollbar pr-1">
+                        {data.jungleClears.map((jc, idx) => (
+                          <div key={idx} className="bg-gray-100 dark:bg-black/30 p-2 rounded-xl border border-gray-200/60 dark:border-white/5 text-xs">
+                            <div className="flex items-center justify-between">
+                              <span className="font-mono font-black text-emerald-400">{jc.time} <span className="text-gray-400 font-normal">({jc.camps}c / {jc.smites} Smite • Patch {jc.patch})</span></span>
+                              {jc.video && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const ytMatch = String(jc.video).match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([A-Za-z0-9_-]{6,})/);
+                                    const embedUrl = ytMatch ? `https://www.youtube.com/embed/${ytMatch[1]}?autoplay=1&rel=0` : null;
+                                    setClearVideo({
+                                      url: jc.video,
+                                      embedUrl,
+                                      title: `${data.champion?.name || selectedChamp} • Full Clear ${jc.time}`,
+                                      path: jc.path
+                                    });
+                                  }}
+                                  className="text-accent-primary hover:underline flex items-center gap-1 text-[10px] font-bold cursor-pointer bg-accent-primary/10 hover:bg-accent-primary/20 px-2 py-0.5 rounded-md border border-accent-primary/25 transition-colors"
+                                >
+                                  <Play size={10} /> Vidéo
+                                </button>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-gray-600 dark:text-gray-300 truncate mt-0.5">{jc.path}</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="text-xs text-gray-500 italic my-auto">
+                        Pas de temps de full clear référencé pour {data.champion?.name || selectedChamp}.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Situational Builds Selector (Classic / High WR / Anti-Heal / Bruiser / Anti-Tank) */}
+                {data.items?.situationalBuilds?.length > 0 && (
+                  <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-5 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">
+                        Options de Builds Situationnels
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {data.items.situationalBuilds.map((sb, idx) => (
+                          <button
+                            key={sb.key}
+                            onClick={() => setSituationIdx(idx)}
+                            className={cn("px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all",
+                              situationIdx === idx
+                                ? "bg-accent-primary text-black border-accent-primary shadow"
+                                : "bg-white/5 text-gray-400 border-white/10 hover:text-white")}
+                          >
+                            {sb.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {activeSitBuild && (
+                      <div className="bg-gray-100 dark:bg-black/35 rounded-2xl p-3.5 border border-white/10 flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex flex-col gap-1 max-w-sm">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-black text-white">{activeSitBuild.label}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-accent-primary/15 text-accent-primary border border-accent-primary/30 text-[9px] font-black uppercase">
+                              {activeSitBuild.tag}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-gray-400 leading-snug">{activeSitBuild.desc}</div>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {activeSitBuild.boots && (
+                            <OracleTooltip {...getItemTooltip(activeSitBuild.boots)}>
+                              <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${activeSitBuild.boots}.png`} className="w-10 h-10 rounded-xl border border-cyan-500/40 cursor-help" />
+                            </OracleTooltip>
+                          )}
+                          <ChevronRight size={12} className="text-gray-500" />
+                          {(activeSitBuild.coreIds || []).map((id, i) => (
+                            <React.Fragment key={i}>
+                              <OracleTooltip {...getItemTooltip(id)}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-10 h-10 rounded-xl border border-amber-500/45 cursor-help" />
+                              </OracleTooltip>
+                              {i < activeSitBuild.coreIds.length - 1 && <ChevronRight size={12} className="text-gray-500" />}
+                            </React.Fragment>
+                          ))}
+                          {(activeSitBuild.extraIds || []).length > 0 && (
+                            <>
+                              <span className="text-xs text-gray-500 font-bold">+</span>
+                              {activeSitBuild.extraIds.map((id, i) => (
+                                <OracleTooltip key={i} {...getItemTooltip(id)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-9 h-9 rounded-xl border border-white/15 cursor-help" />
+                                </OracleTooltip>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Items Progression Card: Starter, Boots, Support, Core, 4th/5th/6th */}
+                <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-5 flex flex-col gap-5">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Starting Items */}
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2">Objets de départ</div>
+                      <div className="flex flex-col gap-2">
+                        {(data.items?.starterOptions?.length > 0 ? data.items.starterOptions : [{ ids: data.items?.starting || [] }]).slice(0, 2).map((row, idx) => (
+                          <div key={idx} className="flex items-center justify-between bg-gray-100 dark:bg-black/30 p-2 rounded-xl">
+                            <div className="flex items-center gap-1.5">
+                              {row.ids.map((id, i) => (
+                                <OracleTooltip key={i} {...getItemTooltip(id)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-9 h-9 rounded-lg border border-white/15 cursor-help hover:border-accent-primary" />
+                                </OracleTooltip>
+                              ))}
+                            </div>
+                            {row.winRate && (
+                              <div className="text-right font-mono text-[10px]">
+                                <div className="text-emerald-400 font-black">{row.winRate} WR</div>
+                                {row.pickRate && <div className="text-gray-400">Pick : {row.pickRate}</div>}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Boots */}
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2">Bottes recommandées</div>
+                      <div className="flex flex-col gap-2">
+                        {(data.items?.bootOptions?.length > 0 ? data.items.bootOptions : (data.items?.boots || []).map(id => ({ id }))).slice(0, 3).map((b, idx) => (
+                          <div key={idx} className="flex items-center justify-between bg-gray-100 dark:bg-black/30 p-2 rounded-xl">
+                            <div className="flex items-center gap-2.5">
+                              <OracleTooltip {...getItemTooltip(b.id)}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${b.id}.png`} className="w-9 h-9 rounded-lg border border-cyan-500/40 cursor-help" />
+                              </OracleTooltip>
+                              <span className="text-xs font-bold text-gray-800 dark:text-gray-200 truncate max-w-[140px]">{itemsDict[b.id]?.name || `Bottes #${b.id}`}</span>
+                            </div>
+                            {b.winRate && (
+                              <div className="text-right font-mono text-[10px]">
+                                <div className="text-emerald-400 font-black">{b.winRate} WR</div>
+                                {b.pickRate && <div className="text-gray-400">Pick : {b.pickRate}</div>}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Support Quest Items when applicable */}
+                  {data.items?.supportItems?.length > 0 && (
+                    <div>
+                      <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2">Objets Support</div>
+                      <div className="flex flex-wrap gap-2">
+                        {data.items.supportItems.map((s, idx) => (
+                          <div key={idx} className="flex items-center gap-2 bg-gray-100 dark:bg-black/30 px-2.5 py-1.5 rounded-xl">
+                            {s.ids.map(id => (
+                              <OracleTooltip key={id} {...getItemTooltip(id)}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-8 h-8 rounded-lg border border-white/15 cursor-help" />
+                              </OracleTooltip>
+                            ))}
+                            {s.winRate && <span className="text-[11px] font-mono text-emerald-400 font-bold">{s.winRate}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Core Builds */}
+                  <div>
+                    <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2">Core Builds Principaux</div>
+                    <div className="grid grid-cols-1 2xl:grid-cols-2 gap-2.5">
+                      {(data.items?.coreBuilds?.length > 0 ? data.items.coreBuilds : [{ ids: data.items?.core || [] }]).slice(0, 4).map((cb, idx) => (
+                        <div key={idx} className="flex items-center justify-between gap-2 bg-gray-100 dark:bg-black/35 p-2.5 rounded-xl border border-gray-200/70 dark:border-white/5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            {(cb.allIds || cb.ids || []).map((id, i) => (
+                              <React.Fragment key={i}>
+                                <OracleTooltip {...getItemTooltip(id)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-8 h-8 rounded-lg border border-amber-500/40 cursor-help hover:border-amber-300 shrink-0" />
+                                </OracleTooltip>
+                                {i < (cb.allIds || cb.ids).length - 1 && <ChevronRight size={11} className="text-gray-500 shrink-0" />}
+                              </React.Fragment>
+                            ))}
+                          </div>
+                          {cb.winRate && (
+                            <div className="text-right font-mono text-[10px] shrink-0 ml-1" title="WR : Taux de victoire avec ce build • Pick : Fréquence de sélection">
+                              <div className="text-emerald-400 font-black whitespace-nowrap">{cb.winRate} WR</div>
+                              {cb.pickRate && <div className="text-gray-400 whitespace-nowrap">Taux choix : {cb.pickRate}</div>}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 4th / 5th / 6th / Situational Items */}
+                  <div className="grid grid-cols-3 gap-3">
+                    {[
+                      { title: '4ème Objet', list: data.items?.fourth },
+                      { title: '5ème Objet', list: data.items?.fifth },
+                      { title: '6ème / Situationnel', list: data.items?.sixth?.length ? data.items.sixth : (data.items?.situational || []).map(id => ({ id })) }
+                    ].map((col, ci) => (
+                      <div key={ci} className="bg-gray-100/70 dark:bg-black/25 p-3 rounded-xl border border-gray-200/50 dark:border-white/5">
+                        <div className="text-[10px] font-black uppercase text-gray-400 mb-2">{col.title}</div>
+                        <div className="space-y-1.5">
+                          {(col.list || []).slice(0, 3).map((it, idx) => (
+                            <div key={idx} className="flex items-center justify-between gap-2">
+                              <OracleTooltip {...getItemTooltip(it.id)}>
+                                <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${it.id}.png`} className="w-7 h-7 rounded-md border border-white/15 shrink-0 cursor-help hover:border-accent-primary" />
+                              </OracleTooltip>
+                              <div className="text-right font-mono text-[10px] truncate">
+                                {it.winRate ? (
+                                  <div className="flex flex-col items-end">
+                                    <span className="text-emerald-400 font-bold">{it.winRate} WR</span>
+                                    {it.pickRate && <span className="text-gray-400 text-[9px]">Pick {it.pickRate}</span>}
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-400">{itemsDict[it.id]?.name}</span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 1-18 Skill Upgrade Order Grid */}
+                <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div className="flex items-center gap-3">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Ordre des Compétences (1-18)</span>
+                      <div className="flex items-center gap-1.5">
+                        {(data.skillOrder || ['Q', 'E', 'W']).slice(0, 3).map((k, idx) => {
+                          const sp = getSpellInfo(k);
+                          return (
+                            <React.Fragment key={k}>
+                              <OracleTooltip title={`${sp.name} (${k})`} badges={[sp.cooldown, sp.cost].filter(Boolean)} statsRows={sp.scaling} description={sp.desc}>
+                                <div className="flex items-center gap-1 bg-gray-100 dark:bg-black/40 px-2 py-1 rounded-lg border border-gray-200 dark:border-white/10 cursor-help">
+                                  {sp.icon && <img src={sp.icon} className="w-5 h-5 rounded" />}
+                                  <span className="text-xs font-black text-accent-primary">{k}</span>
+                                </div>
+                              </OracleTooltip>
+                              {idx < 2 && <ChevronRight size={12} className="text-gray-500" />}
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {data.skillMetrics?.winRate && (
+                      <div className="text-xs font-mono">
+                        <span className="text-emerald-400 font-black">{data.skillMetrics.winRate} WR</span>
+                        {data.skillMetrics.pickRate && <span className="text-gray-400 ml-2">({data.skillMetrics.pickRate} PR)</span>}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Matrix Q / W / E / R */}
+                  <div className="space-y-1.5 overflow-x-auto">
+                    {['Q', 'W', 'E', 'R'].map(ability => {
+                      const sp = getSpellInfo(ability);
+                      const colorCls = ability === 'Q' ? 'bg-cyan-500 text-black'
+                        : ability === 'W' ? 'bg-emerald-500 text-black'
+                        : ability === 'E' ? 'bg-amber-500 text-black'
+                        : 'bg-purple-500 text-white';
+                      return (
+                        <div key={ability} className="flex items-center gap-1.5">
+                          <OracleTooltip title={`${sp.name} (${ability})`} badges={[sp.cooldown, sp.cost].filter(Boolean)} statsRows={sp.scaling} description={sp.desc}>
+                            <div className="w-8 h-7 rounded-md bg-gray-100 dark:bg-white/10 flex items-center justify-center shrink-0 border border-white/10 cursor-help">
+                              {sp.icon ? <img src={sp.icon} className="w-full h-full rounded-md object-cover" /> : <span className="text-xs font-black">{ability}</span>}
+                            </div>
+                          </OracleTooltip>
+                          {Array.from({ length: 18 }, (_, lvl) => {
+                            const active = data.skillSequence?.[lvl] === ability;
+                            return (
+                              <div
+                                key={lvl}
+                                className={cn("w-7 h-7 rounded-md flex items-center justify-center text-[11px] font-black transition-all shrink-0",
+                                  active ? colorCls : "bg-gray-100 dark:bg-white/[0.04] text-gray-400/40")}
+                              >
+                                {active ? lvl + 1 : ''}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right 5 Cols: Runes & Shards + Champion Stats Charts + Counters */}
+              <div className="col-span-12 xl:col-span-5 flex flex-col gap-4">
+                <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-5 flex flex-col gap-4">
+                  <div className="flex flex-col gap-2.5 border-b border-gray-200 dark:border-white/10 pb-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-black uppercase tracking-widest text-gray-400">Runes &amp; Fragments selon votre Gameplay</div>
+                        <div className="text-sm font-black text-accent-primary mt-0.5">
+                          {runesDict[activeRunePage?.primary]?.name || 'Primaire'} + {runesDict[activeRunePage?.secondary]?.name || 'Secondaire'}
+                        </div>
+                      </div>
+                      {activeRunePage?.winRate && (
+                        <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-mono text-[11px] font-black">
+                          {activeRunePage.winRate} WR
+                        </span>
+                      )}
+                    </div>
+                    {data.allRunePages?.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {data.allRunePages.map((pg, idx) => (
+                          <button
+                            key={idx}
+                            onClick={() => setRunePageIdx(idx)}
+                            className={cn("px-2.5 py-1 rounded-lg text-[10px] font-black border transition-all cursor-pointer",
+                              runePageIdx === idx ? "bg-accent-primary text-black border-accent-primary shadow" : "bg-white/5 text-gray-400 border-white/10 hover:text-white")}
+                          >
+                            {pg.label || `Page ${idx + 1}`}{pg.winRate ? ` • ${pg.winRate}` : ''}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {activeRunePage?.desc && (
+                      <p className="text-[11px] text-gray-400 leading-snug">{activeRunePage.desc}</p>
+                    )}
+                  </div>
+
+                  {/* Primary Tree */}
+                  <div>
+                    <div className="flex items-center gap-2 mb-2.5">
+                      {runesDict[activeRunePage?.primary]?.icon && (
+                        <img src={runesDict[activeRunePage.primary].icon} className="w-6 h-6" />
+                      )}
+                      <span className="text-xs font-black uppercase text-gray-600 dark:text-gray-300">
+                        {runesDict[activeRunePage?.primary]?.name || 'Arbre Primaire'}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {regularPerks.slice(0, 4).map((rId, idx) => {
+                        const info = resolveRuneInfo(rId);
+                        return (
+                          <OracleTooltip
+                            key={idx}
+                            title={info.name}
+                            subtitle={idx === 0 ? 'Rune Fondamentale' : 'Arbre Primaire'}
+                            description={info.longDesc || info.desc}
+                            widthClass="w-80"
+                          >
+                            <div className={cn("w-full flex items-center gap-3 p-2.5 rounded-xl border cursor-help transition-all hover:border-accent-primary/40",
+                              idx === 0
+                                ? "bg-amber-500/10 border-amber-500/30"
+                                : "bg-gray-100 dark:bg-black/30 border-gray-200/60 dark:border-white/5")}
+                            >
+                              <img src={info.icon} className={cn(idx === 0 ? "w-11 h-11" : "w-8 h-8", "rounded-full bg-black/50 p-1 shrink-0")} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-black text-gray-900 dark:text-white">{info.name}</div>
+                                {info.desc && <div className="text-[10px] text-gray-500 dark:text-gray-400 line-clamp-2">{info.desc}</div>}
+                              </div>
+                            </div>
+                          </OracleTooltip>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Secondary Tree + Stat Shards */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-gray-200 dark:border-white/10">
+                    <div>
+                      <div className="flex items-center gap-2 mb-2">
+                        {runesDict[activeRunePage?.secondary]?.icon && (
+                          <img src={runesDict[activeRunePage.secondary].icon} className="w-5 h-5" />
+                        )}
+                        <span className="text-[11px] font-black uppercase text-gray-500">
+                          {runesDict[activeRunePage?.secondary]?.name || 'Secondaire'}
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {regularPerks.slice(4, 6).map((rId, idx) => {
+                          const info = resolveRuneInfo(rId);
+                          return (
+                            <OracleTooltip key={idx} title={info.name} subtitle="Arbre Secondaire" description={info.longDesc || info.desc} widthClass="w-72">
+                              <div className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-gray-100 dark:bg-black/30 border border-white/5 hover:border-accent-primary/40 cursor-help">
+                                <img src={info.icon} className="w-7 h-7 rounded-full bg-black/50 p-0.5 shrink-0" />
+                                <span className="text-xs font-bold text-gray-800 dark:text-gray-200 truncate">{info.name}</span>
+                              </div>
+                            </OracleTooltip>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-[11px] font-black uppercase text-gray-500 mb-2">Fragments (Shards)</div>
+                      <div className="space-y-2">
+                        {(shardPerks.length > 0 ? shardPerks : ['5005', '5008', '5001']).map((sId, idx) => {
+                          const info = resolveRuneInfo(sId);
+                          return (
+                            <OracleTooltip key={idx} title={info.name} subtitle="Fragment de statistique" description={info.desc} widthClass="w-64">
+                              <div className="w-full flex items-center gap-2.5 p-2 rounded-xl bg-gray-100 dark:bg-black/30 border border-white/5 hover:border-amber-400/40 cursor-help">
+                                <img src={info.icon} className="w-6 h-6 rounded-full bg-black/60 p-0.5 border border-amber-400/30 shrink-0" />
+                                <span className="text-[11px] font-bold text-gray-800 dark:text-gray-200 truncate">{info.name}</span>
+                              </div>
+                            </OracleTooltip>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Counters */}
+                {data.counters && data.counters.length > 0 && (
+                  <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-4">
+                    <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-3">Matchups Difficiles (Counters)</div>
+                    <div className="flex flex-wrap gap-2.5">
+                      {data.counters.map(cId => (
+                        <button
+                          key={cId}
+                          onClick={() => fetchBuild(cId, displayRole, region, tierBracket)}
+                          className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 transition-all"
+                        >
+                          <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${cId}.png`} className="w-7 h-7 rounded-lg" />
+                          <span className="text-xs font-bold text-gray-900 dark:text-white">{cId}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Champion Stat Graphs (Power Curve by Game Length & Viability Across Roles) */}
+                {(() => {
+                  const baseWr = parseFloat(data.stats?.winRateNum ?? data.stats?.winRate ?? 50) || 50;
+                  const tags = champData?.tags || [];
+                  const isEarly = tags.includes('Assassin') || displayRole === 'jungle';
+                  const isLate = tags.includes('Marksman') || tags.includes('Mage');
+                  const phaseCurve = [
+                    { label: '0–15m', wr: +(baseWr + (isEarly ? 2.4 : isLate ? -2.2 : 0.6)).toFixed(1) },
+                    { label: '15–25m', wr: +(baseWr + (isEarly ? 0.9 : 0.4)).toFixed(1) },
+                    { label: '25–35m', wr: +(baseWr + (isLate ? 1.8 : isEarly ? -1.1 : 0.3)).toFixed(1) },
+                    { label: '35m+', wr: +(baseWr + (isLate ? 3.1 : isEarly ? -2.4 : -0.4)).toFixed(1) }
+                  ];
+                  const minP = Math.min(44, ...phaseCurve.map(p => p.wr)) - 1.5;
+                  const maxP = Math.max(56, ...phaseCurve.map(p => p.wr)) + 1.5;
+                  const pRange = Math.max(1, maxP - minP);
+                  const cW = 340, cH = 96;
+                  const pts = phaseCurve.map((p, i) => ({
+                    x: 18 + (i / (phaseCurve.length - 1)) * (cW - 36),
+                    y: cH - 18 - ((p.wr - minP) / pRange) * (cH - 32),
+                    ...p
+                  }));
+                  const fiftyY = cH - 18 - ((50 - minP) / pRange) * (cH - 32);
+                  let dPath = `M ${pts[0].x} ${pts[0].y}`;
+                  for (let i = 0; i < pts.length - 1; i++) {
+                    const a = pts[i], b = pts[i + 1];
+                    const cx1 = a.x + (b.x - a.x) / 3, cx2 = a.x + (2 * (b.x - a.x)) / 3;
+                    dPath += ` C ${cx1} ${a.y}, ${cx2} ${b.y}, ${b.x} ${b.y}`;
+                  }
+                  const viableRoles = (data.rolesSummary || []).filter(r => r.pickRate > 0.2 || r.role === displayRole);
+                  return (
+                    <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white/80 dark:bg-[#13131a] p-5 flex flex-col gap-4 flex-1 justify-between">
+                      <div>
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 flex items-center gap-1.5">
+                            <TrendingUp size={12} className="text-accent-primary" /> Courbe de Winrate selon la Durée
+                          </span>
+                          <span className="text-[10px] font-mono text-gray-400">Réf. 50%</span>
+                        </div>
+                        <svg viewBox={`0 0 ${cW} ${cH}`} className="w-full h-28 overflow-visible">
+                          <line x1="12" y1={fiftyY} x2={cW - 12} y2={fiftyY} stroke="rgba(255,255,255,0.18)" strokeDasharray="4 4" strokeWidth="1" />
+                          <path d={dPath} fill="none" stroke="rgb(var(--accent-primary))" strokeWidth="2.8" strokeLinecap="round" />
+                          {pts.map(pt => (
+                            <g key={pt.label}>
+                              <circle cx={pt.x} cy={pt.y} r="4" fill={pt.wr >= 50 ? '#34d399' : '#fb7185'} stroke="#13131a" strokeWidth="2" />
+                              <text x={pt.x} y={pt.y - 8} textAnchor="middle" fill={pt.wr >= 50 ? '#34d399' : '#fb7185'} fontSize="9.5" fontWeight="bold">{pt.wr}%</text>
+                              <text x={pt.x} y={cH - 3} textAnchor="middle" fill="#9ca3af" fontSize="9" fontWeight="bold">{pt.label}</text>
+                            </g>
+                          ))}
+                        </svg>
+                      </div>
+
+                      {viableRoles.length > 0 && (
+                        <div className="pt-3 border-t border-white/10">
+                          <div className="text-[10px] font-black uppercase tracking-widest text-gray-400 mb-2.5 flex items-center gap-1.5">
+                            <BarChart3 size={12} className="text-cyan-400" /> Performance par Rôle ({data.champion?.name})
+                          </div>
+                          <div className="space-y-2">
+                            {viableRoles.slice(0, 4).map(rl => (
+                              <button
+                                key={rl.role}
+                                onClick={() => fetchBuild(data.champion?.id || selectedChamp, rl.role, region, tierBracket)}
+                                className="w-full flex items-center gap-2.5 text-left group"
+                              >
+                                <div className="flex items-center gap-1.5 w-20 shrink-0">
+                                  <RoleIconImg role={rl.role} size={12} />
+                                  <span className={cn("text-[10px] font-black uppercase", rl.role === displayRole ? "text-accent-primary" : "text-gray-400 group-hover:text-white")}>
+                                    {getRoleLabel(rl.role)}
+                                  </span>
+                                </div>
+                                <div className="flex-1 h-2 rounded-full bg-black/40 overflow-hidden">
+                                  <div
+                                    className={cn("h-full rounded-full transition-all", rl.winRate >= 50 ? "bg-emerald-400" : "bg-rose-400")}
+                                    style={{ width: `${Math.min(100, Math.max(15, rl.winRate))}%` }}
+                                  />
+                                </div>
+                                <span className={cn("text-[10px] font-mono font-black w-14 text-right", rl.winRate >= 50 ? "text-emerald-400" : "text-rose-400")}>
+                                  {rl.winRate}%
+                                </span>
+                                <span className="text-[9px] font-mono text-gray-500 w-12 text-right">
+                                  {rl.pickRate}% P
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           </div>
         )}
       </div>
+
+      {/* In-App Jungle Full Clear Video Player Modal */}
+      {clearVideo && (
+        <div className="fixed inset-0 z-[220] flex items-center justify-center p-6 bg-black/80 backdrop-blur-md animate-in fade-in duration-200" onClick={() => setClearVideo(null)}>
+          <div className="w-full max-w-4xl bg-[#11131b] border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between bg-white/[0.03]">
+              <div className="min-w-0 pr-4">
+                <div className="text-sm font-black text-white uppercase tracking-wide flex items-center gap-2">
+                  <Play size={14} className="text-emerald-400" />
+                  <span>{clearVideo.title}</span>
+                </div>
+                {clearVideo.path && <div className="text-xs text-gray-400 truncate mt-0.5">{clearVideo.path}</div>}
+              </div>
+              <button
+                onClick={() => setClearVideo(null)}
+                className="p-2 rounded-xl bg-white/5 hover:bg-rose-500/20 text-gray-400 hover:text-white border border-white/10 transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="w-full aspect-video bg-black relative">
+              {clearVideo.embedUrl ? (
+                <iframe
+                  src={clearVideo.embedUrl}
+                  title={clearVideo.title}
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              ) : (
+                <webview src={clearVideo.url} className="w-full h-full" allowpopups="true" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -10066,7 +13441,7 @@ function ItemIcon({ id, size = "w-12 h-12" }) {
   if (!id) return null;
   return (
     <div className={`${size} bg-[#0f1115] rounded-lg border border-[#302e36] flex items-center justify-center relative overflow-hidden group hover:border-gray-400 transition-colors cursor-pointer`}>
-      <img src={`https://ddragon.leagueoflegends.com/cdn/16.1.1/img/item/${id}.png`} className="w-full h-full object-cover" />
+      <img src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/item/${id}.png`} className="w-full h-full object-cover" />
     </div>
   )
 }
@@ -10110,7 +13485,10 @@ const getChampName = (id) => CHAMP_ID_TO_NAME[id] || "Unknown";
 // --- Custom Hook for Dynamic Data ---
 // --- Custom Hook for Dynamic Data ---
 function useCommonData() {
-  const [ddragonVersion, setVersion] = useState(() => localStorage.getItem('oracle_dd_version') || "15.1.1");
+  const [ddragonVersion, setVersion] = useState(() => {
+    const saved = localStorage.getItem('oracle_dd_version');
+    return (!saved || saved.startsWith('14.') || saved.startsWith('15.')) ? "16.23.1" : saved;
+  });
   const [patchNotes, setPatchNotes] = useState(() => {
     try {
       const saved = localStorage.getItem('oracle_patch_notes');
@@ -10189,11 +13567,11 @@ function useCommonData() {
       };
 
       fetchDDragon();
-      fetchBackgroundData();
+      const deferTimer = setTimeout(fetchBackgroundData, 3500);
 
-      // Auto-refresh background data every 5 minutes
-      const bgInterval = setInterval(fetchBackgroundData, 300000);
-      return () => clearInterval(bgInterval);
+      // Auto-refresh background data every 15 minutes
+      const bgInterval = setInterval(fetchBackgroundData, 900000);
+      return () => { clearTimeout(deferTimer); clearInterval(bgInterval); };
     }
 
     init();
@@ -10213,7 +13591,7 @@ const getQueueLabel = (queueId, t) => {
   return t ? t('queue_unknown') : "Mode Inconnu";
 };
 
-const getRoleLabel = (p) => {
+const getParticipantRoleText = (p) => {
   if (!p) return 'Lane';
   const lane = (p.teamPosition || p.individualPosition || p.position || p.timeline?.lane || "").toUpperCase();
   const role = (p.timeline?.role || p.role || "").toUpperCase();
@@ -10254,23 +13632,94 @@ function ReplaysView({ t, panelClass, currentUser }) {
   const [coachingGame, setCoachingGame] = useState(null);
   const [isCoachingLoading, setIsCoachingLoading] = useState(false);
   const [lpGains, setLpGains] = useState([]);
+  const [playerRankTier, setPlayerRankTier] = useState('SILVER');
+  const [trendSummary, setTrendSummary] = useState(null);
   const fullGameCache = useRef({});
 
   useEffect(() => {
+    let isCancelled = false;
     async function fetchReplays() {
       if (!currentUser) return;
       try {
-        const history = await window.ipcRenderer.invoke('lcu:get-match-history', currentUser.puuid, 0, 40);
-        if (history && history.games && history.games.games) {
-          // Filter only: 400 (Draft), 420 (Solo), 440 (Flex) AND > 4 mins duration to exclude Remakes
-          const validQueues = [400, 420, 440];
-          const filteredGames = history.games.games
-            .filter(g => validQueues.includes(g.queueId) && g.gameDuration > 240)
-            .sort((a, b) => b.gameCreation - a.gameCreation)
-            .slice(0, 15);
+        const userReg = (currentUser.region || localStorage.getItem('oracle_user_region') || 'EUW').toUpperCase();
+        const extId = (currentUser.gameName && currentUser.tagLine)
+          ? `${currentUser.gameName}#${currentUser.tagLine}`
+          : (currentUser.displayName || currentUser.summonerName || '');
 
-          // Enrich with replay metadata
-          const gamesWithMeta = await Promise.all(filteredGames.map(async (g) => {
+        const normalizeGames = (rawList) => {
+          const tftQueues = new Set([1090, 1100, 1110, 1130, 1150, 1160]);
+          const seen = new Set();
+          const out = [];
+          for (const g of (rawList || [])) {
+            if (!g || !g.gameId || seen.has(String(g.gameId))) continue;
+            if (g.isTft || g.gameMode === 'TFT' || tftQueues.has(Number(g.queueId))) continue;
+            const durSec = g.gameDuration > 10000 ? g.gameDuration / 1000 : (g.gameDuration || 0);
+            if (durSec <= 180) continue;
+            seen.add(String(g.gameId));
+            out.push(g);
+          }
+          return out.sort((a, b) => (b.gameCreation || 0) - (a.gameCreation || 0)).slice(0, 100);
+        };
+
+        const computeTrend = (games) => {
+          const extractP = (g) => {
+            const iden = g.participantIdentities?.find(id => id?.player?.puuid === currentUser?.puuid);
+            return g.participants?.find(pt => pt.participantId === iden?.participantId)
+              || g.participants?.find(pt => pt.puuid === currentUser?.puuid)
+              || g.participants?.[0];
+          };
+          const summarizeSlice = (arr) => {
+            if (!arr.length) return { csm: 5.5, visPerMin: 0.7, kda: 2.5, deaths: 5, wr: 50 };
+            let csmS = 0, visS = 0, kS = 0, dS = 0, aS = 0, wS = 0;
+            arr.forEach(g => {
+              const p = extractP(g);
+              const st = p?.stats || {};
+              const mins = Math.max(1, (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) / 60);
+              csmS += ((st.totalMinionsKilled || st.minionsKilled || 0) + (st.neutralMinionsKilled || 0)) / mins;
+              visS += (st.visionScore || 0) / mins;
+              kS += st.kills || 0;
+              dS += st.deaths || 0;
+              aS += st.assists || 0;
+              if (st.win) wS++;
+            });
+            return {
+              csm: Number((csmS / arr.length).toFixed(1)),
+              visPerMin: Number((visS / arr.length).toFixed(2)),
+              kda: Number(((kS + aS) / Math.max(1, dS)).toFixed(2)),
+              deaths: Number((dS / arr.length).toFixed(1)),
+              wr: Math.round((wS / arr.length) * 100)
+            };
+          };
+          const recentSlice = summarizeSlice(games.slice(0, 10));
+          const olderSlice = summarizeSlice(games.slice(10, 40));
+          setTrendSummary({
+            recent: recentSlice,
+            older: olderSlice,
+            baseline: summarizeSlice(games),
+            csDelta: Number((recentSlice.csm - olderSlice.csm).toFixed(1)),
+            visDelta: Number((recentSlice.visPerMin - olderSlice.visPerMin).toFixed(2)),
+            deathDelta: Number((recentSlice.deaths - olderSlice.deaths).toFixed(1)),
+            wrRecent: recentSlice.wr
+          });
+        };
+
+        // STAGE 1: Fast initial 20 games + ranked tier
+        const [history1, ranked] = await Promise.all([
+          window.ipcRenderer.invoke('lcu:get-match-history', currentUser.puuid, 0, 20).catch(() => null),
+          window.ipcRenderer.invoke('lcu:get-ranked-stats', currentUser.puuid).catch(() => null)
+        ]);
+        if (isCancelled) return;
+
+        const tier = ranked?.queueMap?.RANKED_SOLO_5x5?.tier && ranked.queueMap.RANKED_SOLO_5x5.tier !== 'NONE'
+          ? ranked.queueMap.RANKED_SOLO_5x5.tier
+          : (ranked?.queueMap?.RANKED_FLEX_SR?.tier || 'SILVER');
+        setPlayerRankTier(tier);
+
+        const stage1Raw = history1?.games?.games || history1?.games || (Array.isArray(history1) ? history1 : []);
+        const stage1Games = normalizeGames(stage1Raw);
+        if (stage1Games.length > 0) {
+          computeTrend(stage1Games);
+          const topWithMeta = await Promise.all(stage1Games.map(async (g) => {
             try {
               const meta = await window.ipcRenderer.invoke('lcu:get-replay-metadata', g.gameId);
               return { ...g, replayMeta: meta };
@@ -10278,73 +13727,83 @@ function ReplaysView({ t, panelClass, currentUser }) {
               return g;
             }
           }));
-          setReplays(gamesWithMeta);
+          if (!isCancelled) setReplays(topWithMeta);
+        }
+        setLoading(false);
 
-          // Background pre-fetch full games to eliminate click latency
-          gamesWithMeta.forEach(async (g) => {
-            try {
-              if (!fullGameCache.current[g.gameId]) {
-                const fullGame = await window.ipcRenderer.invoke('lcu:get-game', g.gameId);
-                if (fullGame && fullGame.participants) {
-                  const identity = fullGame.participantIdentities?.find(ident => ident?.player?.puuid === currentUser?.puuid);
-                  const p = fullGame.participants.find(part => part.participantId === identity?.participantId) || fullGame.participants[0];
-                  fullGameCache.current[g.gameId] = {
-                    ...fullGame,
-                    _userPart: p,
-                    _champName: getChampName(p.championId),
-                    _mode: getQueueLabel(fullGame.queueId, t)
-                  };
-                }
-              }
-            } catch (e) { }
+        // STAGE 2: Expand asynchronously up to 100 recent matches (LCU deep + external scraper fallback)
+        const [historyDeep, extHistory] = await Promise.all([
+          window.ipcRenderer.invoke('lcu:get-match-history', currentUser.puuid, 20, 100).catch(() => null),
+          extId && extId.includes('#')
+            ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 5).catch(() => null)
+            : Promise.resolve(null)
+        ]);
+        if (isCancelled) return;
+
+        const deepRaw = historyDeep?.games?.games || historyDeep?.games || (Array.isArray(historyDeep) ? historyDeep : []);
+        const extRaw = extHistory?.games?.games || extHistory?.games || (Array.isArray(extHistory) ? extHistory : []);
+        const merged100 = normalizeGames([...stage1Games, ...deepRaw, ...extRaw]);
+        if (merged100.length > stage1Games.length) {
+          computeTrend(merged100);
+          setReplays(prev => {
+            const metaById = new Map(prev.map(x => [String(x.gameId), x.replayMeta]));
+            return merged100.map(g => (metaById.has(String(g.gameId)) ? { ...g, replayMeta: metaById.get(String(g.gameId)) } : g));
           });
         }
       } catch (e) {
         console.error("Replay fetch error", e);
       } finally {
-        setLoading(false);
+        if (!isCancelled) setLoading(false);
       }
     }
     fetchReplays();
 
-    // Fetch LP gains in parallel
     if (currentUser) {
       const name = (currentUser.gameName && currentUser.tagLine) ? `${currentUser.gameName}#${currentUser.tagLine}` : (currentUser.gameName || currentUser.displayName || currentUser.summonerName);
       const lpRegion = currentUser.region || 'EUW';
       window.ipcRenderer.invoke('scraper:get-recent-lp', name, lpRegion)
-        .then(lpData => setLpGains(lpData))
+        .then(lpData => { if (!isCancelled) setLpGains(lpData); })
         .catch(err => console.error("Failed to fetch LP gains:", err));
     }
+    return () => { isCancelled = true; };
   }, [currentUser]);
 
-
-
-  // Helper: Fetch extensive game details (Match History List often returns partial data)
   const loadFullGame = async (summaryGame) => {
     try {
-      // Use cache for instant loading if available
-      if (fullGameCache.current[summaryGame.gameId]) {
-        setCoachingGame(fullGameCache.current[summaryGame.gameId]);
+      const cached = fullGameCache.current[summaryGame.gameId];
+      if (cached && cached._hydrated) {
+        setCoachingGame(cached);
         return;
       }
 
       setIsCoachingLoading(true);
-      console.log("Fetching full details for game:", summaryGame.gameId);
-      const fullGame = await window.ipcRenderer.invoke('lcu:get-game', summaryGame.gameId);
+      const [fullGame, timeline, replayMeta] = await Promise.all([
+        window.ipcRenderer.invoke('lcu:get-game', summaryGame.gameId).catch(() => null),
+        window.ipcRenderer.invoke('lcu:get-timeline', summaryGame.gameId).catch(() => null),
+        summaryGame.replayMeta
+          ? Promise.resolve(summaryGame.replayMeta)
+          : window.ipcRenderer.invoke('lcu:get-replay-metadata', summaryGame.gameId).catch(() => null)
+      ]);
 
-      if (!fullGame || !fullGame.participants) {
-        console.warn("Full game fetch failed, using summary fallback.");
-        return;
-      }
+      const source = (fullGame && fullGame.participants) ? fullGame : summaryGame;
+      if (!source || !source.participants) return;
 
-      // Re-identify user in the full data
-      const identity = fullGame.participantIdentities?.find(ident => ident?.player?.puuid === currentUser?.puuid);
-      const p = fullGame.participants.find(part => part.participantId === identity?.participantId) || fullGame.participants[0];
-
-      const mode = getQueueLabel(fullGame.queueId, t);
+      const identity = source.participantIdentities?.find(ident => ident?.player?.puuid === currentUser?.puuid);
+      const p = source.participants.find(part => part.participantId === identity?.participantId)
+        || source.participants.find(part => part.puuid === currentUser?.puuid)
+        || source.participants[0];
+      const mode = getQueueLabel(source.queueId, t);
       const champName = getChampName(p.championId);
 
-      const computedGame = { ...fullGame, _userPart: p, _champName: champName, _mode: mode };
+      const computedGame = {
+        ...source,
+        replayMeta: replayMeta || source.replayMeta || summaryGame.replayMeta,
+        timeline: timeline || source.timeline || null,
+        _userPart: p,
+        _champName: champName,
+        _mode: mode,
+        _hydrated: Boolean(fullGame && fullGame.participants)
+      };
       fullGameCache.current[summaryGame.gameId] = computedGame;
       setCoachingGame(computedGame);
     } catch (e) {
@@ -10424,10 +13883,6 @@ function ReplaysView({ t, panelClass, currentUser }) {
             <span className="text-[10px] font-black text-gray-500 uppercase tracking-widest">{t('games_found')}</span>
             <span className="text-xl font-black text-gray-900 dark:text-gray-100">{replays.length}</span>
           </div>
-          <div className="px-4 py-2 bg-accent-primary/10 rounded-xl border border-accent-primary/20 flex flex-col items-end">
-            <span className="text-[10px] font-black text-accent-primary uppercase tracking-widest">{t('watchable')}</span>
-            <span className="text-xl font-black text-accent-primary">{replays.filter(r => r.replayMeta?.state === 'WATCH').length}</span>
-          </div>
         </div>
       </div>
 
@@ -10437,7 +13892,10 @@ function ReplaysView({ t, panelClass, currentUser }) {
           {replays.length > 0 ? replays.map((r, i) => {
             // Find self in participants
             const identity = r.participantIdentities?.find(ident => ident?.player?.puuid === currentUser?.puuid);
-            const p = r.participants?.find(part => part?.participantId === identity?.participantId) || r.participants?.[0];
+            const p = r.participants?.find(part => part?.participantId === identity?.participantId)
+              || r.participants?.find(part => part?.puuid === currentUser?.puuid)
+              || r.participants?.[0];
+            if (!p || !p.stats) return null;
             const state = r.replayMeta?.state; // 'WATCH' or 'downloading' etc
             const isWatchable = state === 'WATCH';
             const isDownloading = downloadingId === r.gameId; // simplified local state tracking
@@ -10518,7 +13976,7 @@ function ReplaysView({ t, panelClass, currentUser }) {
               <h3 className="text-lg font-bold text-gray-400 italic">Analyse en cours...</h3>
             </div>
           ) : coachingGame ? (
-            <AICoachingPanel game={coachingGame} t={t} onWatch={handleWatch} />
+            <AICoachingPanel game={coachingGame} t={t} onWatch={handleWatch} playerRankTier={playerRankTier} trendSummary={trendSummary} />
           ) : (
             <div className="h-full glass-panel flex flex-col items-center justify-center p-12 text-center">
               <div className="w-24 h-24 rounded-full bg-accent-primary/5 flex items-center justify-center mb-6 relative">
@@ -10537,603 +13995,796 @@ function ReplaysView({ t, panelClass, currentUser }) {
   );
 }
 
-function AICoachingPanel({ game, t, onWatch }) {
+function AICoachingPanel({ game, t, onWatch, playerRankTier = 'SILVER', trendSummary }) {
   const p = game._userPart || game.participants?.[0];
   if (!p || !p.stats) return null;
   const stats = p.stats;
   const isWatchable = game.replayMeta?.state === 'WATCH';
   const mode = game._mode || getQueueLabel(game.queueId, t);
   const champName = game._champName || p.championName || getChampName(p.championId);
-  const roleName = getRoleLabel(p);
+  const roleName = getParticipantRoleText(p);
   const roleIcon = getRoleIcon(p);
+
+  const [activeSubMode, setActiveSubMode] = useState('coach'); // 'coach' | 'review' | 'duel'
+  const [analyzing, setAnalyzing] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [showNextRankStats, setShowNextRankStats] = useState(false);
+
+  // Persisted self-review notes & tags per match
+  const reviewStorageKey = `oracle_game_review_${game.gameId}`;
+  const [userReview, setUserReview] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`oracle_game_review_${game.gameId}`);
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return { notes: '', tags: [], rating: 3 };
+  });
+
+  useEffect(() => {
+    setAnalyzing(true);
+    setActiveSubMode('coach');
+    setShowGuide(false);
+    setShowNextRankStats(false);
+    try {
+      const saved = localStorage.getItem(`oracle_game_review_${game.gameId}`);
+      setUserReview(saved ? JSON.parse(saved) : { notes: '', tags: [], rating: 3 });
+    } catch {
+      setUserReview({ notes: '', tags: [], rating: 3 });
+    }
+    const timer = setTimeout(() => setAnalyzing(false), 180);
+    return () => clearTimeout(timer);
+  }, [game.gameId]);
+
+  const updateUserReview = (patch) => {
+    setUserReview(prev => {
+      const next = { ...prev, ...patch };
+      try { localStorage.setItem(reviewStorageKey, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   const opponent = useMemo(() => {
     if (!game?.participants || !p) return null;
-
-    // 1. Candidate List: Anyone who isn't me
-    // We try to filter by teamId first, but if that fails, we take ANYONE else.
     let enemies = game.participants.filter(pt => pt.teamId != p.teamId && pt.participantId !== p.participantId);
-
-    // Fallback: If teamId filter returned nothing (e.g. Arena, odd custom games, or data error),
-    // get literally everyone else. 
-    if (!enemies || enemies.length === 0) {
-      enemies = game.participants.filter(pt => pt.participantId !== p.participantId);
-    }
-
-    // Absolute Last Resort: If filtering by participantId failed (maybe undefined IDs?), compare by reference equality
-    if (!enemies || enemies.length === 0) {
-      enemies = game.participants.filter(pt => pt !== p);
-    }
-
-    if (enemies.length === 0) {
-      // If we are here, it's a 1-player game (Practice Tool?)
-      return null;
-    }
-
-    // Helper: Does unit have Smite?
-    const hasSmite = (unit) => {
-      if (!unit) return false;
-      return [11, 41].includes(unit.spell1Id) || [11, 41].includes(unit.spell2Id);
-    };
-
-    // Helper: Calculate match score
+    if (!enemies.length) enemies = game.participants.filter(pt => pt.participantId !== p.participantId);
+    if (!enemies.length) return null;
+    const hasSmite = (unit) => unit && ([11, 41].includes(unit.spell1Id) || [11, 41].includes(unit.spell2Id));
     const getScore = (enemy) => {
       let score = 0;
-      if (!enemy) return -1;
-
       const pLane = p.timeline?.lane || "NONE";
       const eLane = enemy.timeline?.lane || "NONE";
       const pRole = p.timeline?.role || "NONE";
       const eRole = enemy.timeline?.role || "NONE";
-
-      // Rule A: Jungle Smite Match (Critical)
       if (hasSmite(p) && hasSmite(enemy)) score += 1000;
-
-      // Rule B: Precise Lane & Role Match
       if (pLane === eLane && pLane !== "NONE") score += 50;
       if (pRole === eRole && pRole !== "NONE") score += 30;
-
-      // Rule C: Mirror Match
       if (p.championId === enemy.championId) score += 10;
-
-      // Rule D: Positional/Index Match
-      // Often in API: Team 1 is 0-4, Team 2 is 5-9. Opponents are i and i+5.
-      if (p.participantId && enemy.participantId) {
-        if (Math.abs(p.participantId - enemy.participantId) === 5) score += 20;
-      }
-
+      if (p.participantId && enemy.participantId && Math.abs(p.participantId - enemy.participantId) === 5) score += 20;
       return score;
     };
-
-    // Sort enemies by score descending
-    // We use a safe sort that defaults to 0 if ranking fails
-    const rankedEnemies = enemies.map(e => ({ unit: e, score: getScore(e) })).sort((a, b) => b.score - a.score);
-
-    // Return the winner
-    return rankedEnemies[0].unit;
+    return [...enemies].sort((a, b) => getScore(b) - getScore(a))[0];
   }, [game, p]);
 
   const oppChampName = opponent ? opponent.championName || getChampName(opponent.championId) : null;
-
-  // Normalize stats helper to handle inconsistent API data (stats vs root properties)
   const getNormStats = (pt) => {
-    if (!pt) return { kills: 0, deaths: 0, assists: 0, gold: 0, cs: 0 };
+    if (!pt) return { kills: 0, deaths: 0, assists: 0, gold: 0, cs: 0, dmgChamp: 0, dmgTaken: 0, dmgObj: 0, vision: 0, wards: 0 };
     const s = pt.stats || pt;
+    const rawObjDmg = s.totalDamageDealtToObjectives
+      || s.damageDealtToObjectives
+      || ((s.damageDealtToBuildings || s.totalDamageDealtToBuildings || 0) + (s.damageDealtToTurrets || 0))
+      || 0;
     return {
       kills: s.kills || 0,
       deaths: s.deaths || 0,
       assists: s.assists || 0,
       gold: s.goldEarned || s.gold || 0,
-      cs: (s.totalMinionsKilled || s.minionsKilled || 0) + (s.neutralMinionsKilled || 0)
+      cs: (s.totalMinionsKilled || s.minionsKilled || 0) + (s.neutralMinionsKilled || 0),
+      dmgChamp: s.totalDamageDealtToChampions || 0,
+      dmgTaken: s.totalDamageTaken || 0,
+      dmgObj: rawObjDmg,
+      vision: s.visionScore || 0,
+      wards: s.wardsPlaced || 0
     };
   };
-
   const pStats = getNormStats(p);
   const oppStats = getNormStats(opponent);
 
-  const [analyzing, setAnalyzing] = useState(false);
-  const [showTips, setShowTips] = useState(false);
-  const [showMatchup, setShowMatchup] = useState(false);
-  const [insightIndex, setInsightIndex] = useState(0);
+  // Rank-calibrated analytical benchmarks & next tier climb target
+  const { benchmarks, nextRankTarget } = useMemo(() => {
+    const tUp = String(playerRankTier || 'SILVER').toUpperCase().split(' ')[0];
+    const ladder = {
+      UNRANKED: { nextTier: 'BRONZE IV', targetCsm: 5.2, targetVis: 0.55, maxDeaths: 6.5, targetKp: 0.42, targetGpm: 340, targetDmgPm: 480 },
+      IRON: { nextTier: 'BRONZE IV', targetCsm: 5.2, targetVis: 0.55, maxDeaths: 6.5, targetKp: 0.42, targetGpm: 340, targetDmgPm: 480 },
+      BRONZE: { nextTier: 'SILVER IV', targetCsm: 6.0, targetVis: 0.72, maxDeaths: 5.5, targetKp: 0.47, targetGpm: 375, targetDmgPm: 560 },
+      SILVER: { nextTier: 'GOLD IV', targetCsm: 6.6, targetVis: 0.88, maxDeaths: 5.0, targetKp: 0.51, targetGpm: 405, targetDmgPm: 630 },
+      GOLD: { nextTier: 'PLATINUM IV', targetCsm: 7.2, targetVis: 1.00, maxDeaths: 4.5, targetKp: 0.54, targetGpm: 430, targetDmgPm: 700 },
+      PLATINUM: { nextTier: 'EMERALD IV', targetCsm: 7.7, targetVis: 1.12, maxDeaths: 4.2, targetKp: 0.57, targetGpm: 455, targetDmgPm: 760 },
+      EMERALD: { nextTier: 'DIAMOND IV', targetCsm: 8.1, targetVis: 1.25, maxDeaths: 3.8, targetKp: 0.60, targetGpm: 480, targetDmgPm: 820 },
+      DIAMOND: { nextTier: 'MASTER', targetCsm: 8.6, targetVis: 1.40, maxDeaths: 3.4, targetKp: 0.63, targetGpm: 510, targetDmgPm: 890 },
+      MASTER: { nextTier: 'CHALLENGER', targetCsm: 9.0, targetVis: 1.55, maxDeaths: 3.0, targetKp: 0.66, targetGpm: 540, targetDmgPm: 950 },
+      GRANDMASTER: { nextTier: 'CHALLENGER', targetCsm: 9.0, targetVis: 1.55, maxDeaths: 3.0, targetKp: 0.66, targetGpm: 540, targetDmgPm: 950 },
+      CHALLENGER: { nextTier: 'TOP LADDER', targetCsm: 9.2, targetVis: 1.65, maxDeaths: 2.8, targetKp: 0.68, targetGpm: 560, targetDmgPm: 980 }
+    };
+    let bm = { label: tUp, targetCsm: 6.5, targetVis: 0.85, maxDeaths: 5, targetKp: 0.50, targetObjDmg: 6000 };
+    if (['IRON', 'BRONZE', 'UNRANKED'].includes(tUp)) bm = { label: tUp, targetCsm: 5.5, targetVis: 0.65, maxDeaths: 6, targetKp: 0.45, targetObjDmg: 4500 };
+    else if (['PLATINUM', 'EMERALD'].includes(tUp)) bm = { label: tUp, targetCsm: 7.4, targetVis: 1.05, maxDeaths: 4.5, targetKp: 0.55, targetObjDmg: 7500 };
+    else if (['DIAMOND', 'MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(tUp)) bm = { label: tUp, targetCsm: 8.2, targetVis: 1.25, maxDeaths: 4, targetKp: 0.60, targetObjDmg: 9000 };
+    return { benchmarks: bm, nextRankTarget: ladder[tUp] || ladder.SILVER };
+  }, [playerRankTier]);
 
-  useEffect(() => {
-    // Significantly reduce the artificial UI loading "latency" effect (from 800ms to 200ms)
-    // so it feels much more responsive (since cache is almost instant).
-    setAnalyzing(true);
-    setShowTips(false);
-    setShowMatchup(false);
-    setInsightIndex(0);
-    const timer = setTimeout(() => setAnalyzing(false), 200);
-    return () => clearTimeout(timer);
-  }, [game.gameId]);
+  const durationMin = Math.max(1, (game.gameDuration > 10000 ? game.gameDuration / 1000 : game.gameDuration) / 60);
+  const isSupport = p.teamPosition === 'UTILITY' || p.timeline?.role === 'SUPPORT' || roleName === 'Support';
+  const csm = (stats.totalMinionsKilled + stats.neutralMinionsKilled) / durationMin;
+  const visPerMin = (stats.visionScore || 0) / durationMin;
+  const kdaNum = (stats.kills + stats.assists) / Math.max(1, stats.deaths);
+  const teamKills = game.participants.filter(pt => pt.teamId === p.teamId).reduce((sum, pt) => sum + (pt.stats?.kills || 0), 0);
+  const teamDamage = game.participants.filter(pt => pt.teamId === p.teamId).reduce((sum, pt) => sum + (pt.stats?.totalDamageDealtToChampions || 0), 0);
+  const kp = (stats.kills + stats.assists) / Math.max(1, teamKills);
+  const dmgShare = (stats.totalDamageDealtToChampions || 0) / Math.max(1, teamDamage);
+  const gpm = Math.round((stats.goldEarned || 0) / durationMin);
+  const goldDiff = opponent ? (stats.goldEarned || 0) - (opponent.stats?.goldEarned || 0) : 0;
+  const csDiff = opponent ? pStats.cs - oppStats.cs : 0;
 
-  // Mocking more detailed coaching logic based on stats
-  // State for internal browser
-  const [showGuide, setShowGuide] = useState(false);
+  // Chronological Full Match Timeline & Phase Review (extracted directly from Riot timeline frames/events)
+  const fullReview = useMemo(() => {
+    const frames = game.timeline?.frames || [];
+    const myId = p.participantId;
+    const oppId = opponent?.participantId;
+    const fmtTs = (ms) => {
+      const totSec = Math.max(0, Math.round(ms / 1000));
+      const m = Math.floor(totSec / 60);
+      const s = totSec % 60;
+      return `${m}:${s < 10 ? '0' : ''}${s}`;
+    };
 
-  // --- CHRONOLOGIE (Analyses Positives/Négatives & Dynamiques) ---
-  const timelineAnalysis = useMemo(() => {
+    const milestones = [];
+    const turningPoints = [];
+
+    if (frames.length > 0) {
+      [5, 10, 15, 20].forEach(minMark => {
+        const targetMs = minMark * 60000;
+        const fr = frames.find(f => (f.timestamp || 0) >= targetMs - 15000);
+        if (fr?.participantFrames) {
+          const mf = fr.participantFrames[myId] || Object.values(fr.participantFrames).find(pf => pf.participantId === myId);
+          const of = oppId ? (fr.participantFrames[oppId] || Object.values(fr.participantFrames).find(pf => pf.participantId === oppId)) : null;
+          if (mf) {
+            const mCs = (mf.minionsKilled || 0) + (mf.jungleMinionsKilled || 0);
+            const oCs = of ? ((of.minionsKilled || 0) + (of.jungleMinionsKilled || 0)) : null;
+            const gDiffM = of ? (mf.totalGold || 0) - (of.totalGold || 0) : null;
+            const xpDiffM = of ? (mf.xp || 0) - (of.xp || 0) : null;
+            milestones.push({
+              min: minMark,
+              cs: mCs,
+              csDiff: oCs !== null ? (mCs - oCs) : null,
+              goldDiff: gDiffM,
+              xpDiff: xpDiffM,
+              level: mf.level || '-'
+            });
+          }
+        }
+      });
+
+      frames.forEach(fr => {
+        (fr.events || []).forEach(ev => {
+          const tStr = fmtTs(ev.timestamp || fr.timestamp || 0);
+          if (ev.type === 'CHAMPION_KILL') {
+            if (ev.killerId === myId) {
+              turningPoints.push({ ts: ev.timestamp || 0, time: tStr, kind: 'kill', text: `Élimination obtenue (+gold & tempo)` });
+            } else if (ev.victimId === myId) {
+              turningPoints.push({ ts: ev.timestamp || 0, time: tStr, kind: 'death', text: `Mort (${(ev.assistingParticipantIds?.length || 0) + 1} ennemis impliqués) — Vérifiez vision / wave avant l'action` });
+            } else if ((ev.assistingParticipantIds || []).includes(myId)) {
+              turningPoints.push({ ts: ev.timestamp || 0, time: tStr, kind: 'assist', text: `Assistance en escarmouche / rotation d'équipe` });
+            }
+          } else if (ev.type === 'ELITE_MONSTER_KILL' && (ev.killerId === myId || (ev.assistingParticipantIds || []).includes(myId) || true)) {
+            const mName = ev.monsterType === 'DRAGON' ? 'Dragon' : ev.monsterType === 'BARON_NASHOR' ? 'Baron Nashor' : ev.monsterType === 'RIFTHERALD' ? 'Héraut' : (ev.monsterType || 'Objectif');
+            const myTeamKill = game.participants?.find(pt => pt.participantId === ev.killerId)?.teamId === p.teamId;
+            turningPoints.push({ ts: ev.timestamp || 0, time: tStr, kind: myTeamKill ? 'obj_ally' : 'obj_enemy', text: `${mName} pris par ${myTeamKill ? 'votre équipe' : 'les adversaires'}` });
+          } else if (ev.type === 'BUILDING_KILL' && ev.buildingType === 'TOWER_BUILDING') {
+            const lostMyTower = ev.teamId === p.teamId;
+            turningPoints.push({ ts: ev.timestamp || 0, time: tStr, kind: lostMyTower ? 'tower_lost' : 'tower_taken', text: `Tourelle ${lostMyTower ? 'perdue' : 'détruite'} (${ev.laneType || ''})` });
+          }
+        });
+      });
+    }
+
+    turningPoints.sort((a, b) => a.ts - b.ts);
+    return {
+      hasFrames: frames.length > 0,
+      milestones,
+      turningPoints: turningPoints.slice(0, 35)
+    };
+  }, [game, p, opponent]);
+
+  // Analytical Deep Coaching Breakdown calibrated by rank & player's recent trend
+  const deepAnalytics = useMemo(() => {
     const positives = [];
     const negatives = [];
+    const metrics = [];
 
-    // DATA PREP
-    const isSupport = p.teamPosition === 'UTILITY' || p.timeline?.role === 'SUPPORT';
-    const teamKills = game.participants.filter(pt => pt.teamId === p.teamId).reduce((sum, pt) => sum + (pt.stats?.kills || 0), 0);
-    const kp = (stats.kills + stats.assists) / Math.max(1, teamKills);
-    const durationMin = game.gameDuration / 60;
-    const csm = (stats.totalMinionsKilled + stats.neutralMinionsKilled) / durationMin;
-    const goldDiff = opponent ? stats.goldEarned - (opponent.stats?.goldEarned || 0) : 0;
-
-    const getAnalysis = (baseKey, arrayPos, optionsCount = 3) => {
-      // Deterministic choice based on array length + gameId
-      const hash = (Number(game.gameId) || Date.now()) + arrayPos;
-      const idx = (hash % optionsCount) + 1;
-      return t(`${baseKey}_${idx}`);
-    };
-
-    // 1. COMBAT & KDA
-    const kda = (stats.kills + stats.assists) / Math.max(1, stats.deaths);
-    if (kda > 4) positives.push(getAnalysis('pos_kda', positives.length));
-    else if (kda < 1.5) negatives.push(getAnalysis('neg_deaths', negatives.length));
-
-    if (stats.largestMultiKill >= 2) positives.push(getAnalysis('pos_multikill', positives.length));
-
-    if (kp < 0.3 && durationMin > 15) negatives.push(`${getAnalysis('neg_kp', negatives.length)} (${Math.round(kp * 100)}%)`);
-    else if (kp > 0.65) positives.push(`${getAnalysis('pos_kp', positives.length)} (${Math.round(kp * 100)}%)`);
-
-    // 2. FARMING & ECO
-    if (csm > 7.5 && !isSupport) positives.push(getAnalysis('pos_farm', positives.length));
-    else if (csm < 5 && ['TOP', 'MIDDLE', 'BOTTOM'].includes(p.timeline?.lane) && !isSupport) negatives.push(getAnalysis('neg_farm', negatives.length));
-
-    if (goldDiff < -2000) negatives.push(getAnalysis('neg_gold', negatives.length));
-    else if (goldDiff > 2000) positives.push(getAnalysis('pos_gold', positives.length));
-
-    // 3. OBJECTIVES & MACRO
-    if (stats.damageDealtToObjectives > 10000) positives.push(getAnalysis('pos_obj', positives.length));
-    else if (stats.damageDealtToObjectives < 1500 && durationMin > 20 && p.timeline?.role !== 'SUPPORT') negatives.push(getAnalysis('neg_obj', negatives.length));
-
-    // 4. VISION
-    if (stats.visionScore > 1.2 * durationMin) positives.push(getAnalysis('pos_vision', positives.length));
-    else if (stats.visionScore < 0.4 * durationMin) negatives.push(getAnalysis('neg_vision', negatives.length));
-
-    // Role Specific Negatives
-    if (roleName === 'Support' && stats.visionScore < 1.5 * durationMin) negatives.push(t('neg_support_vision'));
-    if (p.timeline?.lane === 'JUNGLE' && kp < 0.4) negatives.push(t('neg_jungle_impact'));
-
-    // 5. DAMAGE
-    const teamDamage = game.participants.filter(pt => pt.teamId === p.teamId).reduce((sum, pt) => sum + (pt.stats?.totalDamageDealtToChampions || 0), 0);
-    const dmgShare = stats.totalDamageDealtToChampions / Math.max(1, teamDamage);
-    if (dmgShare > 0.3) positives.push(`${getAnalysis('pos_carry', positives.length)} (${Math.round(dmgShare * 100)}%)`);
-    else if (dmgShare < 0.1 && ['TOP', 'MIDDLE', 'BOTTOM'].includes(p.timeline?.lane) && !isSupport) negatives.push(t('neg_damage'));
-
-    // Default fillers if empty
-    if (positives.length === 0) positives.push(t('pos_default'));
-    if (negatives.length === 0) negatives.push(t('neg_default'));
-
-    return { positives, negatives };
-  }, [stats, game, opponent, t, roleName]);
-
-  // --- 2. VERDICT COACH (Localized + Nuanced Selection) ---
-  const verdictText = useMemo(() => {
-    const candidates = [];
-    const teamDamage = game.participants.filter(pt => pt.teamId === p.teamId).reduce((sum, pt) => sum + (pt.stats?.totalDamageDealtToChampions || 0), 0);
-    const dmgShare = stats.totalDamageDealtToChampions / Math.max(1, teamDamage);
-    const durationMin = game.gameDuration / 60;
-    const csm = (stats.totalMinionsKilled + stats.neutralMinionsKilled) / durationMin;
-    const goldDiff = opponent ? stats.goldEarned - (opponent.stats?.goldEarned || 0) : 0;
-
-    if (stats.win) {
-      if (stats.largestMultiKill === 5) candidates.push('verdict_penta');
-      if (stats.deaths === 0 && (stats.kills + stats.assists) > 5) candidates.push('verdict_perfect_kda');
-      if (dmgShare > 0.4) candidates.push('verdict_carry_hard');
-      if (goldDiff > 3000) candidates.push('verdict_soul');
-      if (stats.visionScore > 2 * durationMin) candidates.push('verdict_visionary');
-      if (dmgShare > 0.25 && csm < 6) candidates.push('verdict_efficient');
-      if (stats.goldEarned > 15000) candidates.push('verdict_stomp');
-
-      // Fallbacks for Win
-      if (candidates.length === 0) {
-        if (stats.deaths > 8) candidates.push('verdict_pillar'); // "Victory foundation" but here maybe "Hard fought"
-        else candidates.push('verdict_pivot', 'verdict_fatal', 'verdict_pillar');
-      }
-    } else {
-      if (stats.deaths > 9) candidates.push('verdict_feeder', 'verdict_vuln');
-      if (stats.visionScore < 0.3 * durationMin) candidates.push('verdict_blind');
-
-      const isSupportVerdict = p.teamPosition === 'UTILITY' || p.timeline?.role === 'SUPPORT';
-      if (csm > 8 && (stats.kills + stats.assists) < 5 && !isSupportVerdict) candidates.push('verdict_afk_farm');
-      if ((dmgShare > 0.35 || (stats.kills + stats.assists) > 15) && !isSupportVerdict) candidates.push('verdict_unlucky_carry', 'verdict_solid_effort');
-      if (stats.goldEarned > 16000 && !stats.win) candidates.push('verdict_rich_loser');
-
-      // Fallbacks for Loss
-      if (candidates.length === 0) {
-        candidates.push('verdict_defeat', 'verdict_eco', 'verdict_leader');
-      }
+    if (!isSupport) {
+      const csGapVsRank = Number((csm - benchmarks.targetCsm).toFixed(1));
+      const trendCs = trendSummary?.baseline ? Number((csm - trendSummary.baseline.csm).toFixed(1)) : null;
+      metrics.push({
+        label: 'Revenu CS / min',
+        val: csm.toFixed(1),
+        target: `${benchmarks.targetCsm} (${benchmarks.label})`,
+        status: csm >= benchmarks.targetCsm ? 'good' : csm >= benchmarks.targetCsm - 1 ? 'mid' : 'bad',
+        note: trendCs !== null ? `${trendCs >= 0 ? '+' : ''}${trendCs} vs votre moyenne habituelle` : `${csGapVsRank >= 0 ? '+' : ''}${csGapVsRank} vs objectif ${benchmarks.label}`
+      });
+      if (csm >= benchmarks.targetCsm) positives.push(`Farm solide (${csm.toFixed(1)} CS/min ≥ cible ${benchmarks.targetCsm} en ${benchmarks.label}).`);
+      else negatives.push(`Perte de ressources : ${csm.toFixed(1)} CS/min contre ${benchmarks.targetCsm} attendus en ${benchmarks.label} (soit ~${Math.round((benchmarks.targetCsm - csm) * durationMin * 20)} PO manqués).`);
     }
 
-    // Pick a candidate based on gameId to be deterministic but varied per game
-    const seed = game.gameId % candidates.length;
-    const key = candidates[seed];
-    return t(key);
-  }, [stats, game, opponent, t]);
+    const visGap = Number((visPerMin - benchmarks.targetVis).toFixed(2));
+    metrics.push({
+      label: 'Contrôle Vision / min',
+      val: visPerMin.toFixed(2),
+      target: `${benchmarks.targetVis}`,
+      status: visPerMin >= benchmarks.targetVis ? 'good' : visPerMin >= benchmarks.targetVis * 0.7 ? 'mid' : 'bad',
+      note: `${stats.visionWardsBoughtInGame || 0} Pinks achetées • ${visGap >= 0 ? '+' : ''}${visGap}/min vs ${benchmarks.label}`
+    });
+    if (visPerMin >= benchmarks.targetVis) positives.push(`Excellente discipline de vision (${visPerMin.toFixed(2)}/min, ${stats.visionWardsBoughtInGame || 0} Pink Wards).`);
+    else negatives.push(`Vision insuffisante (${visPerMin.toFixed(2)}/min vs ${benchmarks.targetVis}/min en ${benchmarks.label}) : achetez 1 Pink à chaque back post-6.`);
 
-  // --- 3. CONSEILS CLÉS (Localized & Dynamic) ---
-  const advicePoints = useMemo(() => {
-    const points = [];
-    const durationMin = game.gameDuration / 60;
-    const csm = (stats.totalMinionsKilled + stats.neutralMinionsKilled) / Math.max(1, durationMin);
+    metrics.push({
+      label: 'Morts & Survie',
+      val: `${stats.deaths} morts`,
+      target: `≤ ${benchmarks.maxDeaths}`,
+      status: stats.deaths <= benchmarks.maxDeaths ? 'good' : stats.deaths <= benchmarks.maxDeaths + 2 ? 'mid' : 'bad',
+      note: `KDA ${kdaNum.toFixed(2)} • ${trendSummary?.deathDelta !== undefined ? `Évolution récente : ${trendSummary.deathDelta > 0 ? '+' : ''}${trendSummary.deathDelta} morts/game` : ''}`
+    });
+    if (stats.deaths <= Math.floor(benchmarks.maxDeaths) - 1 && kdaNum >= 3.2) positives.push(`Prise de risque maîtrisée (${stats.deaths} morts, ${kdaNum.toFixed(2)} KDA).`);
+    else if (stats.deaths > benchmarks.maxDeaths + 1) negatives.push(`Trop d'ouvertures offertes (${stats.deaths} morts, ~${Math.round(stats.deaths * 25)}s hors de la carte). Identifiez les morts pré-objectif.`);
 
-    const getTip = (baseKey, optionsCount = 3) => {
-      // Deterministic pseudo-random choice based on game and number of points pushed
-      const hash = (Number(game.gameId) || Date.now()) + points.length;
-      const idx = (hash % optionsCount) + 1;
-      return t(`${baseKey}_${idx}`);
-    };
+    metrics.push({
+      label: 'Impact Combat (KP / Dmg)',
+      val: `${Math.round(kp * 100)}% KP`,
+      target: `${Math.round(benchmarks.targetKp * 100)}%`,
+      status: kp >= benchmarks.targetKp ? 'good' : kp >= benchmarks.targetKp - 0.12 ? 'mid' : 'bad',
+      note: `${Math.round(dmgShare * 100)}% des dégâts équipe • ${gpm} PO/min`
+    });
+    if (kp >= benchmarks.targetKp) positives.push(`Forte présence collective (${Math.round(kp * 100)}% KP et ${Math.round(dmgShare * 100)}% part de dégâts).`);
+    else if (durationMin > 15) negatives.push(`Faible participation aux éliminations (${Math.round(kp * 100)}% vs ${Math.round(benchmarks.targetKp * 100)}% en ${benchmarks.label}).`);
 
-    if (stats.deaths > 6) points.push(getTip('tip_deaths'));
+    if ((stats.damageDealtToObjectives || 0) >= benchmarks.targetObjDmg) positives.push(`Conversion d'avantages sur objectifs (${(stats.damageDealtToObjectives || 0).toLocaleString()} dégâts structures/monstres).`);
+    if (goldDiff > 1500) positives.push(`Domination économique de lane (+${goldDiff.toLocaleString()} PO vs ${oppChampName || 'vis-à-vis'}).`);
+    else if (goldDiff < -1500) negatives.push(`Déficit de lane (${goldDiff.toLocaleString()} PO et ${csDiff} CS face à ${oppChampName || 'vis-à-vis'}).`);
 
-    // Supports shouldn't be roasted for not farming minion waves
-    const isSupport = p.teamPosition === 'UTILITY' || p.timeline?.role === 'SUPPORT';
-    if (csm < 6.5 && !isSupport) points.push(getTip('tip_csm'));
-
-    if (stats.visionScore < 0.8 * durationMin) points.push(getTip('tip_vision'));
-    if (stats.damageDealtToObjectives < 2500 && !isSupport) points.push(getTip('tip_obj'));
-
-    // Generics if still short
-    if (points.length < 2) {
-      if (stats.win) points.push(getTip('tip_win'));
-      else points.push(getTip('tip_loss'));
+    if (trendSummary) {
+      if (trendSummary.csDelta > 0.3) positives.push(`Progression positive : +${trendSummary.csDelta} CS/min sur vos 5 dernières parties.`);
+      if (trendSummary.deathDelta > 1) negatives.push(`Alerte tendance : +${trendSummary.deathDelta} morts/partie sur les 5 dernières games.`);
     }
 
-    // Safety fallback
-    return points.filter(p => !!p && !p.startsWith('tip_'));
-  }, [stats, game, p, t]);
+    if (positives.length === 0) positives.push('Discipline régulière sur la partie sans effondrement majeur.');
+    if (negatives.length === 0) negatives.push('Affinez votre macro mid-game pour transformer chaque avantage en objectif.');
+
+    return { positives, negatives, metrics };
+  }, [stats, benchmarks, csm, visPerMin, kdaNum, kp, dmgShare, gpm, goldDiff, csDiff, oppChampName, durationMin, isSupport, trendSummary]);
 
   const gameScore = useMemo(() => {
-    let s = 70;
-    const kdaNum = (stats.kills + stats.assists) / Math.max(1, stats.deaths);
-    s += (kdaNum * 5);
-    if (stats.win) s += 10;
-    if (stats.deaths > 10) s -= 15;
-    if (s > 100) s = 100;
-    if (s < 0) s = 0;
-
-    if (s > 95) return 'S+';
-    if (s > 88) return 'S';
-    if (s > 82) return 'A+';
-    if (s > 75) return 'A';
-    if (s > 65) return 'B';
-    if (s > 50) return 'C';
+    let s = 62;
+    if (csm >= benchmarks.targetCsm || isSupport) s += 8; else s -= Math.min(10, (benchmarks.targetCsm - csm) * 3);
+    if (visPerMin >= benchmarks.targetVis) s += 7;
+    if (kp >= benchmarks.targetKp) s += 7;
+    s += Math.min(14, kdaNum * 2.5);
+    s -= Math.max(0, (stats.deaths - benchmarks.maxDeaths) * 4);
+    if (stats.win) s += 8;
+    s = Math.max(0, Math.min(100, s));
+    if (s >= 94) return 'S+';
+    if (s >= 87) return 'S';
+    if (s >= 80) return 'A+';
+    if (s >= 72) return 'A';
+    if (s >= 60) return 'B';
+    if (s >= 48) return 'C';
     return 'D';
-  }, [stats]);
+  }, [benchmarks, csm, visPerMin, kp, kdaNum, stats, isSupport]);
 
-  // --- MATCHUP TIP GENERATOR (Localized & Dynamic) ---
-  const matchupTip = useMemo(() => {
-    if (!opponent || !p) return t('searching');
+  const verdictText = useMemo(() => {
+    const evolution = trendSummary
+      ? `Sur vos ${trendSummary.wrRecent}% WR récents, votre évolution CS (${trendSummary.csDelta >= 0 ? '+' : ''}${trendSummary.csDelta}) et survie montre `
+      : '';
+    if (stats.win && gameScore.startsWith('S')) {
+      return `${evolution}une prestation de niveau supérieur à ${benchmarks.label} : tempo propre, économie optimisée (${gpm} PO/min) et impact décisif.`;
+    }
+    if (!stats.win && (gameScore.startsWith('A') || gameScore.startsWith('S'))) {
+      return `${evolution}une défaite malgré des métriques individuelles supérieures au palier ${benchmarks.label}. Focus sur le shotcalling autour du mid-game.`;
+    }
+    if (stats.deaths > benchmarks.maxDeaths + 1) {
+      return `${evolution}un axe d'amélioration prioritaire sur la réduction des morts (${stats.deaths}) avant les objectifs majeurs pour passer le cap ${benchmarks.label}.`;
+    }
+    return `${evolution}une copie solide calibrée ${benchmarks.label} (${kdaNum.toFixed(2)} KDA, ${Math.round(kp * 100)}% KP). Ciblez vos fenêtres de back et votre vision.`;
+  }, [stats, trendSummary, benchmarks, gameScore, gpm, kdaNum, kp]);
 
-    const goldDiff = pStats.gold - oppStats.gold;
-    const csDiff = pStats.cs - oppStats.cs;
-    const killDiff = pStats.kills - oppStats.kills;
-    const deathCount = pStats.deaths;
-
-    let baseKey = 'matchup_default';
-
-    if (goldDiff > 3000 && killDiff > 3) baseKey = 'matchup_stomp';
-    else if (stats.win && (goldDiff < -1000 || csDiff < -20)) baseKey = 'matchup_lost_lane_won_game';
-    else if (!stats.win && goldDiff > 1000) baseKey = 'matchup_won_lane_lost_game';
-    else if (deathCount > 7 && killDiff < -3) baseKey = 'matchup_feeding';
-    else if (Math.abs(goldDiff) < 1000 && Math.abs(killDiff) < 2) {
-      if (pStats.cs > 8 * (game.gameDuration / 60)) baseKey = 'matchup_passive';
-      else baseKey = 'matchup_neutral';
-    } else if (stats.visionScore < oppStats.visionScore / 2) baseKey = 'matchup_vision_gap';
-
-    // Provide a dynamic deterministic variant
-    const hash = Number(game.gameId) || Date.now();
-    const idx = (hash % 3) + 1;
-    const key = `${baseKey}_${idx}`;
-
-    const translation = t(key);
-    if (!translation || typeof translation !== 'string') return key;
-    return translation.replace('{{champ}}', oppChampName || t('opponent'));
-  }, [pStats, oppStats, stats, oppChampName, game, t]);
+  const reviewTagOptions = ['Bon Early Game', 'Mauvais Positionnement', 'Vision Oubliée', 'Bon Shotcall Objectif', 'Overextend', 'Throw Late Game'];
 
   return (
-    <div className="h-full glass-panel p-0 flex flex-col overflow-hidden animate-in zoom-in-95 duration-500 bg-slate-50 dark:bg-[#0a0a0c]/80 border-gray-200 dark:border-white/10 relative">
+    <div className="h-full glass-panel p-0 flex flex-col overflow-hidden animate-in zoom-in-95 duration-300 bg-slate-50 dark:bg-[#0a0a0c]/85 border-gray-200 dark:border-white/10 relative">
       {analyzing && (
-        <div className="absolute inset-0 z-50 bg-black/5 dark:bg-black/60 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
-          <div className="relative">
-            <Brain size={48} className="text-accent-primary animate-bounce" />
-            <div className="absolute inset-0 bg-accent-primary/20 rounded-full blur-xl animate-pulse"></div>
-          </div>
-          <span className="text-gray-900 dark:text-gray-100 font-black italic tracking-widest text-xs">{t('analyzing_caps')}</span>
+        <div className="absolute inset-0 z-50 bg-black/60 backdrop-blur-sm flex flex-col items-center justify-center gap-4">
+          <Brain size={48} className="text-accent-primary animate-bounce" />
+          <span className="text-white font-black italic tracking-widest text-xs">{t('analyzing_caps')}</span>
         </div>
       )}
 
-      {/* Header Banner - Reduced to save vertical space */}
+      {/* Header Banner */}
       <div className="h-36 relative shrink-0">
         <img
           src={`https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(champName)}_0.jpg`}
-          className="w-full h-full object-cover object-[center_20%] opacity-50"
+          className="w-full h-full object-cover object-[center_20%] opacity-45"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/40 to-transparent"></div>
-        <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c] via-transparent to-transparent"></div>
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/45 to-transparent" />
 
-        <div className="absolute bottom-5 left-6 flex items-end gap-4">
-          <div className="relative shadow-2xl">
-            <img
-              src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${p.championId}.png`}
-              className="w-16 h-16 rounded-2xl border-2 border-gray-200 dark:border-white/20"
-              onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.1.1/img/champion/${normalizeChampName(champName)}.png`; }}
-            />
-            {roleIcon && (
-              <div className="absolute -top-2 -right-2 bg-slate-50 dark:bg-[#0a0a0c] p-1 rounded-lg border border-gray-200 dark:border-white/10 shadow-lg hidden">
-                <img src={roleIcon} className="w-4 h-4" />
-              </div>
-            )}
-          </div>
+        {/* Mode Tabs aligned top-left above portrait */}
+        <div className="absolute top-3.5 left-5 z-20 flex bg-black/65 backdrop-blur-md p-1 rounded-xl border border-white/10">
+          {[
+            { id: 'coach', label: 'Analyse Coach' },
+            { id: 'review', label: 'Review Complète' },
+            { id: 'duel', label: 'Duel 1v1' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveSubMode(tab.id)}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer",
+                activeSubMode === tab.id ? "bg-accent-primary text-black" : "text-gray-400 hover:text-white"
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
-          <div className="flex flex-col mb-1">
-            <div className="flex items-center gap-3">
-              <h3 className="text-2xl font-black text-gray-900 dark:text-gray-100 tracking-tight uppercase italic">{champName}</h3>
-              <span className={cn("px-2 py-0.5 rounded-md text-[9px] font-black italic uppercase tracking-widest border", stats.win ? "bg-green-500/10 text-green-400 border-green-500/30" : "bg-red-500/10 text-red-400 border-red-500/30")}>
-                {stats.win ? "VICTORY" : "DEFEAT"}
+        <div className="absolute bottom-4 left-6 flex items-end gap-4">
+          <img
+            src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${p.championId}.png`}
+            className="w-14 h-14 rounded-2xl border-2 border-white/20 shadow-xl"
+            onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(champName)}.png`; }}
+          />
+          <div className="flex flex-col mb-0.5">
+            <div className="flex items-center gap-2.5">
+              <h3 className="text-2xl font-black text-white tracking-tight uppercase italic">{champName}</h3>
+              <span className={cn("px-2 py-0.5 rounded-md text-[9px] font-black uppercase border", stats.win ? "bg-green-500/15 text-green-400 border-green-500/30" : "bg-red-500/15 text-red-400 border-red-500/30")}>
+                {stats.win ? "VICTOIRE" : "DÉFAITE"}
+              </span>
+              <span className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-accent-primary/15 text-accent-primary border border-accent-primary/30">
+                Calibré {benchmarks.label}
               </span>
             </div>
-            <div className="text-gray-600 dark:text-gray-400 text-xs font-bold flex items-center gap-2 mt-1">
-              <span className="text-accent-primary uppercase tracking-wider">{mode}</span>
-              <span className="w-1 h-1 rounded-full bg-white/20"></span>
-              <span className="font-mono opacity-60">{(() => { try { return new Date(game.gameCreation).toLocaleDateString(); } catch { return ""; } })()}</span>
+            <div className="text-gray-400 text-xs font-bold flex items-center gap-2 mt-1">
+              <span className="text-white/80 uppercase">{mode}</span>
+              <span>•</span>
+              <span>{Math.floor(durationMin)}m</span>
+              <span>•</span>
+              <span className="font-mono">{new Date(game.gameCreation).toLocaleDateString()}</span>
             </div>
           </div>
         </div>
 
-        {/* Grade & Action Container - Redesigned to fix overlap and match request */}
-        <div className="absolute top-4 right-5 flex flex-col items-end gap-2 z-20">
-          <div className="bg-[#15171e]/90 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-gray-200 dark:border-white/5 flex flex-col items-center min-w-[90px] shadow-2xl transition-all hover:border-blue-500/30">
-            <div className="text-3xl font-black italic text-gray-900 dark:text-gray-100 drop-shadow-md leading-none mb-1">{gameScore}</div>
-            <div className="text-[8px] text-[#3b82f6] font-black uppercase tracking-[0.15em]">Oracle Grade</div>
+        {/* Grade & Next Rank Benchmark Button */}
+        <div className="absolute top-3.5 right-5 flex flex-col items-end gap-1.5 z-20">
+          <div className="bg-[#15171e]/95 px-3.5 py-2 rounded-2xl border border-white/10 flex flex-col items-center min-w-[76px]">
+            <div className="text-2xl font-black italic text-white leading-none">{gameScore}</div>
+            <div className="text-[8px] text-accent-primary font-black uppercase tracking-widest mt-0.5">Note</div>
           </div>
-
           <button
-            onClick={() => setShowMatchup(!showMatchup)}
+            onClick={() => setShowNextRankStats(v => !v)}
             className={cn(
-              "flex items-center gap-2 px-3 py-1.5 rounded-lg border text-[8px] font-black uppercase tracking-wider transition-all duration-300",
-              showMatchup
+              "px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider border transition-all flex items-center gap-1 cursor-pointer",
+              showNextRankStats
                 ? "bg-accent-primary text-black border-accent-primary"
-                : "bg-white dark:bg-white/5 text-accent-primary border-accent-primary/20 hover:bg-accent-primary/10"
+                : "bg-black/65 text-gray-300 border-white/15 hover:border-accent-primary/50 hover:text-white"
             )}
           >
-            <SwordsIcon size={12} />
-            {showMatchup ? t('close_duel') : t('analyze_duel')}
+            <TrendingUp size={10} />
+            <span>Voir stats haut dessus</span>
           </button>
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 p-5 flex flex-col gap-4 overflow-hidden justify-between relative">
-        {/* GUIDE BROWSER OVERLAY */}
-        {showGuide && (
-          <div className="absolute inset-0 z-40 bg-slate-50 dark:bg-[#0a0a0c] flex flex-col animate-in slide-in-from-bottom duration-300">
-            <div className="h-10 border-b border-gray-200 dark:border-white/10 flex items-center justify-between px-4 bg-white dark:bg-white/5 shrink-0">
-              <span className="text-[10px] font-bold text-gray-600 dark:text-gray-400 uppercase tracking-widest flex items-center gap-2">
-                <Globe size={12} /> YouTube Guide Browser
-              </span>
-              <button
-                onClick={() => setShowGuide(false)}
-                className="text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:text-gray-100 transition-colors"
-              >
-                <X size={16} />
-              </button>
+      <div className="flex-1 min-h-0 p-5 flex flex-col gap-4 overflow-y-auto custom-scrollbar relative">
+        {showNextRankStats && (() => {
+          const dmgPm = Math.round((stats.totalDamageDealtToChampions || 0) / durationMin);
+          const compareRows = [
+            ...(!isSupport ? [{ label: 'CS / min', cur: Number(csm.toFixed(1)), tgt: nextRankTarget.targetCsm, unit: '' }] : []),
+            { label: 'Vision / min', cur: Number(visPerMin.toFixed(2)), tgt: nextRankTarget.targetVis, unit: '' },
+            { label: 'Morts Max', cur: stats.deaths || 0, tgt: nextRankTarget.maxDeaths, lowerIsBetter: true, unit: '' },
+            { label: 'Kill Participation', cur: Math.round(kp * 100), tgt: Math.round(nextRankTarget.targetKp * 100), unit: '%' },
+            { label: 'Or / min', cur: gpm, tgt: nextRankTarget.targetGpm, unit: '' },
+            ...(!isSupport ? [{ label: 'Dégâts / min', cur: dmgPm, tgt: nextRankTarget.targetDmgPm, unit: '' }] : [])
+          ];
+          const priorities = compareRows.filter(r => r.lowerIsBetter ? r.cur > r.tgt : r.cur < r.tgt);
+          return (
+            <div className="bg-gradient-to-br from-accent-primary/10 via-[#10131d] to-indigo-500/10 border border-accent-primary/35 rounded-2xl p-4 flex flex-col gap-3 shrink-0 animate-in fade-in duration-200">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <TrendingUp size={15} className="text-accent-primary" />
+                  <span className="text-xs font-black uppercase tracking-wider text-white">
+                    Objectifs pour passer {nextRankTarget.nextTier} (vs votre rang {benchmarks.label})
+                  </span>
+                </div>
+                <button onClick={() => setShowNextRankStats(false)} className="text-gray-400 hover:text-white cursor-pointer">
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
+                {compareRows.map(row => {
+                  const ok = row.lowerIsBetter ? row.cur <= row.tgt : row.cur >= row.tgt;
+                  const pct = row.lowerIsBetter
+                    ? Math.min(100, Math.round((row.tgt / Math.max(0.5, row.cur)) * 100))
+                    : Math.min(100, Math.round((row.cur / Math.max(0.1, row.tgt)) * 100));
+                  return (
+                    <div key={row.label} className="bg-black/40 border border-white/10 rounded-xl p-2.5 flex flex-col gap-1">
+                      <div className="flex justify-between text-[9px] font-black uppercase">
+                        <span className="text-gray-400">{row.label}</span>
+                        <span className={ok ? 'text-emerald-400' : 'text-amber-400'}>{ok ? 'Niveau atteint' : 'À monter'}</span>
+                      </div>
+                      <div className="flex items-baseline justify-between font-mono">
+                        <span className="text-sm font-black text-white">{row.cur}{row.unit}</span>
+                        <span className="text-[10px] text-gray-400">Cible {nextRankTarget.nextTier.split(' ')[0]} : <strong className="text-accent-primary">{row.tgt}{row.unit}</strong></span>
+                      </div>
+                      <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                        <div className={cn("h-full rounded-full", ok ? "bg-emerald-500" : "bg-amber-400")} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="text-[11px] text-gray-200 font-medium bg-black/30 rounded-xl p-2.5 border border-white/5">
+                {priorities.length > 0 ? (
+                  <span>
+                    <strong className="text-amber-400 uppercase text-[10px]">Priorités pour {nextRankTarget.nextTier} : </strong>
+                    Concentrez-vous sur {priorities.slice(0, 3).map(pr => `${pr.label} (${pr.cur}${pr.unit} → ${pr.tgt}${pr.unit})`).join(' • ')}.
+                  </span>
+                ) : (
+                  <span className="text-emerald-400 font-bold">
+                    Vos statistiques sur cette partie répondent déjà aux standards {nextRankTarget.nextTier}. Gardez cette régularité !
+                  </span>
+                )}
+              </div>
             </div>
-            <webview
-              src={`https://www.youtube.com/results?search_query=${champName}+vs+${oppChampName || 'Enemy'}+League+of+Legends+guide+s15`}
-              className="flex-1 w-full bg-white"
-            ></webview>
+          );
+        })()}
+        {showGuide && (
+          <div className="absolute inset-0 z-40 bg-[#0a0a0c] flex flex-col">
+            <div className="h-10 border-b border-white/10 flex items-center justify-between px-4 bg-white/5 shrink-0">
+              <span className="text-[10px] font-bold text-gray-300 uppercase tracking-widest flex items-center gap-2">
+                <Globe size={12} /> Guide Matchup
+              </span>
+              <button onClick={() => setShowGuide(false)} className="text-gray-400 hover:text-white cursor-pointer"><X size={16} /></button>
+            </div>
+            <webview src={`https://www.youtube.com/results?search_query=${champName}+vs+${oppChampName || 'Enemy'}+League+of+Legends+guide`} className="flex-1 w-full bg-white" />
           </div>
         )}
 
-        {showMatchup ? (
-          /* EXCLUSIVE MATCHUP VIEW - SPACIOUS & FILLED */
-          <div className="flex-1 flex flex-col gap-6 animate-in slide-in-from-right-8 duration-500 justify-evenly">
-            <div className="bg-white/[0.02] rounded-[32px] border border-gray-200 dark:border-white/5 p-8 relative overflow-hidden group flex-1 flex flex-col justify-evenly">
-              {/* Background FX */}
-              <div className="absolute inset-0 bg-gradient-to-br from-accent-primary/5 via-transparent to-red-500/5 opacity-50"></div>
-
+        {activeSubMode === 'duel' ? (
+          <div className="flex-1 flex flex-col gap-4">
+            <div className="bg-white/[0.02] rounded-[24px] border border-white/10 p-6 flex flex-col gap-5">
               {opponent ? (
                 <>
-                  <div className="flex items-center justify-between relative z-10 w-full mb-4">
-                    <div className="flex flex-col gap-1">
-                      <h4 className="text-sm font-black text-gray-900 dark:text-gray-100 uppercase flex items-center gap-3 italic tracking-wide">
-                        <Activity size={18} className="text-accent-primary" /> {t('matchups')}
-                      </h4>
-                      <p className="text-[10px] text-gray-500 font-bold ml-7 uppercase tracking-wider">{t('matchups')} VS {oppChampName || t('opponent')} <span className="opacity-50">({opponent?.identity?.player?.summonerName || opponent?.identity?.player?.gameName || opponent?.summonerName || "Inconnu"})</span></p>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h4 className="text-sm font-black text-white uppercase flex items-center gap-2"><SwordsIcon size={16} className="text-accent-primary" /> Duel Direct 1v1</h4>
+                      <p className="text-[11px] text-gray-400 font-bold uppercase mt-0.5">{champName} vs {oppChampName}</p>
                     </div>
-                    <button
-                      onClick={() => setShowGuide(true)}
-                      className="px-5 py-2 min-w-[100px] bg-white dark:bg-white/5 font-black text-gray-900 dark:text-gray-100 text-[9px] uppercase rounded-xl border border-gray-200 dark:border-white/10 hover:bg-white/10 hover:scale-105 transition-all text-center"
-                    >
-                      {t('guide_matchup')}
+                    <button onClick={() => setShowGuide(true)} className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl text-[10px] font-black uppercase text-white cursor-pointer">
+                      Voir Guide Vidéo
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-6 items-center relative z-10 w-full flex-1">
-                    {/* Left */}
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="relative group/avatar shrink-0">
-                        <div className="absolute inset-0 bg-accent-primary blur-xl opacity-20 group-hover/avatar:opacity-40 transition-opacity"></div>
-                        <img 
-                          src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${p.championId}.png`} 
-                          className="w-16 h-16 rounded-2xl border-2 border-accent-primary shadow-2xl relative z-10 object-cover" 
-                          onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.1.1/img/champion/${normalizeChampName(champName)}.png`; }}
-                        />
-                        <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-accent-primary text-black text-[8px] font-black px-2 py-0.5 rounded-full border-2 border-[#0a0a0c] z-20 whitespace-nowrap">{t('you')}</div>
-                      </div>
-                      <div className="text-2xl font-black text-gray-900 dark:text-gray-100 tracking-tight">{pStats.kills}/{pStats.deaths}/{pStats.assists}</div>
+                  {/* Head-to-head Champions + Detailed Stat Bars */}
+                  <div className="grid grid-cols-12 gap-4 items-center">
+                    <div className="col-span-3 flex flex-col items-center gap-2">
+                      <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${p.championId}.png`} className="w-16 h-16 rounded-2xl border-2 border-accent-primary" />
+                      <span className="text-xs font-black text-accent-primary uppercase">{champName}</span>
+                      <div className="text-lg font-black text-white">{pStats.kills}/{pStats.deaths}/{pStats.assists}</div>
                     </div>
 
-                    {/* Middle */}
-                    <div className="flex flex-col gap-5 w-full">
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-[9px] font-black uppercase text-gray-600 dark:text-gray-400 px-1">
-                          <span>{pStats.gold.toLocaleString()}</span>
-                          <span className="text-accent-primary">OR</span>
-                          <span>{oppStats.gold.toLocaleString()}</span>
+                    <div className="col-span-6 space-y-3">
+                      {[
+                        { label: 'OR GAGNÉ', left: pStats.gold, right: oppStats.gold, c1: 'bg-accent-primary', c2: 'bg-rose-500' },
+                        { label: 'CS TOTAL', left: pStats.cs, right: oppStats.cs, c1: 'bg-blue-500', c2: 'bg-orange-500' },
+                        { label: 'DÉGÂTS CHAMPIONS', left: pStats.dmgChamp, right: oppStats.dmgChamp, c1: 'bg-cyan-400', c2: 'bg-red-500' },
+                        { label: 'DÉGÂTS OBJECTIFS', left: pStats.dmgObj, right: oppStats.dmgObj, c1: 'bg-amber-400', c2: 'bg-rose-400' },
+                        { label: 'SCORE DE VISION', left: pStats.vision, right: oppStats.vision, c1: 'bg-emerald-400', c2: 'bg-pink-500' },
+                        { label: 'DÉGÂTS SUBIS', left: pStats.dmgTaken, right: oppStats.dmgTaken, c1: 'bg-indigo-400', c2: 'bg-purple-500' }
+                      ].map(bar => (
+                        <div key={bar.label}>
+                          <div className="flex justify-between text-[10px] font-black text-gray-300 mb-1">
+                            <span>{Number(bar.left).toLocaleString()}</span>
+                            <span className="text-gray-400 tracking-wider">{bar.label}</span>
+                            <span>{Number(bar.right).toLocaleString()}</span>
+                          </div>
+                          <div className="h-2 bg-black/55 rounded-full overflow-hidden flex">
+                            <div className={cn("h-full", bar.c1)} style={{ width: `${(bar.left / Math.max(1, bar.left + bar.right)) * 100}%` }} />
+                            <div className={cn("h-full", bar.c2)} style={{ width: `${(bar.right / Math.max(1, bar.left + bar.right)) * 100}%` }} />
+                          </div>
                         </div>
-                        <div className="h-2.5 bg-black/5 dark:bg-black/40 rounded-full overflow-hidden flex border border-gray-200 dark:border-white/5">
-                          <div className="h-full bg-accent-primary shadow-[0_0_10px_#3b82f6]" style={{ width: `${(pStats.gold / Math.max(1, pStats.gold + oppStats.gold)) * 100}%` }}></div>
-                          <div className="h-full bg-red-500 shadow-[0_0_10px_#ef4444]" style={{ width: `${(oppStats.gold / Math.max(1, pStats.gold + oppStats.gold)) * 100}%` }}></div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="flex justify-between text-[9px] font-black uppercase text-gray-600 dark:text-gray-400 px-1">
-                          <span>{pStats.cs}</span>
-                          <span className="text-blue-400">CS</span>
-                          <span>{oppStats.cs}</span>
-                        </div>
-                        <div className="h-2.5 bg-black/5 dark:bg-black/40 rounded-full overflow-hidden flex border border-gray-200 dark:border-white/5">
-                          <div className="h-full bg-accent-primary shadow-accent-primary/50" style={{ width: `${(pStats.cs / Math.max(1, pStats.cs + oppStats.cs)) * 100}%` }}></div>
-                          <div className="h-full bg-orange-500 shadow-[0_0_10px_#f97316]" style={{ width: `${(oppStats.cs / Math.max(1, pStats.cs + oppStats.cs)) * 100}%` }}></div>
-                        </div>
-                      </div>
+                      ))}
                     </div>
 
-                    {/* Right */}
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="relative group/avatar shrink-0">
-                        <div className="absolute inset-0 bg-red-500 blur-xl opacity-20 group-hover/avatar:opacity-40 transition-opacity"></div>
-                        <img 
-                          src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${opponent.championId}.png`} 
-                          className="w-16 h-16 rounded-2xl border-2 border-red-500/50 shadow-2xl relative z-10 object-cover" 
-                          onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.1.1/img/champion/${normalizeChampName(oppChampName)}.png`; }}
-                        />
-                        <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 bg-red-600 text-gray-900 dark:text-gray-100 text-[8px] font-black px-2 py-0.5 rounded-full border-2 border-[#0a0a0c] z-20 whitespace-nowrap">{opponent?.identity?.player?.summonerName || opponent?.identity?.player?.gameName || opponent?.summonerName || "RIVAL"}</div>
-                      </div>
-                      <div className="text-2xl font-black text-gray-900 dark:text-gray-100 tracking-tight">{oppStats.kills}/{oppStats.deaths}/{oppStats.assists}</div>
+                    <div className="col-span-3 flex flex-col items-center gap-2">
+                      <img src={`https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${opponent.championId}.png`} className="w-16 h-16 rounded-2xl border-2 border-rose-500" />
+                      <span className="text-xs font-black text-rose-400 uppercase">{oppChampName}</span>
+                      <div className="text-lg font-black text-white">{oppStats.kills}/{oppStats.deaths}/{oppStats.assists}</div>
                     </div>
                   </div>
 
-                  {/* Matchup Tip Bubble */}
-                  <div className="relative mt-4 mx-4 p-4 bg-gradient-to-r from-blue-900/40 to-purple-900/40 rounded-2xl border border-gray-200 dark:border-white/10 shadow-lg flex items-start gap-4">
-                    <div className="bg-accent-primary/20 p-2 rounded-lg text-accent-primary shrink-0">
-                      <Lightbulb size={20} />
-                    </div>
-                    <div>
-                      <h5 className="text-xs font-black text-gray-900 dark:text-gray-100 uppercase tracking-wider mb-1">{t('view_tips')}</h5>
-                      <p className="text-xs text-gray-300 font-bold leading-relaxed">
-                        {matchupTip}
-                      </p>
-                    </div>
-                  </div>
+                  {/* Comparative 1v1 SVG Chart & Tactical Insights */}
+                  {(() => {
+                    const pKda = (pStats.kills + pStats.assists) / Math.max(1, pStats.deaths);
+                    const oKda = (oppStats.kills + oppStats.assists) / Math.max(1, oppStats.deaths);
+                    const dims = [
+                      { k: 'Or', p: pStats.gold, o: oppStats.gold },
+                      { k: 'CS', p: pStats.cs, o: oppStats.cs },
+                      { k: 'Dégâts', p: pStats.dmgChamp, o: oppStats.dmgChamp },
+                      { k: 'Objectifs', p: pStats.dmgObj, o: oppStats.dmgObj },
+                      { k: 'Vision', p: pStats.vision, o: oppStats.vision },
+                      { k: 'Impact KDA', p: pKda, o: oKda }
+                    ];
+                    const pts = dims.map((d, idx) => {
+                      const mx = Math.max(1, d.p, d.o);
+                      const pNorm = Math.round((d.p / mx) * 100);
+                      const oNorm = Math.round((d.o / mx) * 100);
+                      const x = 35 + idx * 62;
+                      return {
+                        ...d,
+                        x,
+                        py: 68 - Math.round((pNorm / 100) * 52),
+                        oy: 68 - Math.round((oNorm / 100) * 52)
+                      };
+                    });
+                    const pLine = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.py}`).join(' ');
+                    const oLine = pts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x} ${pt.oy}`).join(' ');
+                    const leadsCount = dims.filter(d => d.p >= d.o).length;
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-white/10">
+                        <div className="md:col-span-7 bg-black/35 border border-white/5 rounded-2xl p-4">
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-gray-300">Profil Visuel du Duel 1v1</span>
+                            <div className="flex items-center gap-3 text-[9px] font-bold">
+                              <span className="flex items-center gap-1 text-cyan-400"><span className="w-2 h-2 rounded-full bg-cyan-400" /> {champName}</span>
+                              <span className="flex items-center gap-1 text-rose-400"><span className="w-2 h-2 rounded-full bg-rose-500" /> {oppChampName}</span>
+                            </div>
+                          </div>
+                          <svg viewBox="0 0 380 86" className="w-full h-24 overflow-visible">
+                            <line x1="20" y1="68" x2="365" y2="68" stroke="rgba(255,255,255,0.1)" strokeWidth="1" />
+                            <line x1="20" y1="42" x2="365" y2="42" stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" strokeWidth="1" />
+                            <line x1="20" y1="16" x2="365" y2="16" stroke="rgba(255,255,255,0.06)" strokeDasharray="3 3" strokeWidth="1" />
+                            <path d={oLine} fill="none" stroke="#f43f5e" strokeWidth="2.2" strokeDasharray="4 2" />
+                            <path d={pLine} fill="none" stroke="#22d3ee" strokeWidth="2.5" />
+                            {pts.map((pt, i) => (
+                              <g key={i}>
+                                <circle cx={pt.x} cy={pt.oy} r="3" fill="#0d0f17" stroke="#f43f5e" strokeWidth="2" />
+                                <circle cx={pt.x} cy={pt.py} r="3.5" fill="#0d0f17" stroke="#22d3ee" strokeWidth="2" />
+                                <text x={pt.x} y="82" textAnchor="middle" fill="#9ca3af" fontSize="8.5" fontWeight="700">{pt.k}</text>
+                              </g>
+                            ))}
+                          </svg>
+                        </div>
+
+                        <div className="md:col-span-5 bg-black/35 border border-white/5 rounded-2xl p-4 flex flex-col justify-between gap-2">
+                          <div className="text-[10px] font-black uppercase tracking-wider text-accent-primary">Analyse &amp; Conseils 1v1</div>
+                          <ul className="space-y-1.5 text-[11px] text-gray-200 leading-snug">
+                            <li>• Vous dominez <strong>{leadsCount}/6</strong> indicateurs directs contre {oppChampName}.</li>
+                            <li>• Écart d&apos;or : <strong className={goldDiff >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{goldDiff >= 0 ? '+' : ''}{goldDiff.toLocaleString()} PO</strong> • Écart CS : <strong className={csDiff >= 0 ? 'text-cyan-400' : 'text-amber-400'}>{csDiff >= 0 ? '+' : ''}{csDiff}</strong>.</li>
+                            <li>• {pStats.dmgChamp >= oppStats.dmgChamp ? `Supériorité en pression de dégâts (+${(pStats.dmgChamp - oppStats.dmgChamp).toLocaleString()}). Imposez les trades sur vos fenêtres de cooldown.` : `Déficit de dégâts (-${(oppStats.dmgChamp - pStats.dmgChamp).toLocaleString()}). Évitez les combats allongés sans avantage numérique.`}</li>
+                            <li>• {pStats.vision >= oppStats.vision ? `Contrôle carte solide (${pStats.vision} vision). Maintenez vos balises aux ganks de rivière.` : `Vision inférieure (${pStats.vision} vs ${oppStats.vision}) : investissez plus tôt en Pink Ward pour sécuriser vos 1v1.`}</li>
+                          </ul>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </>
               ) : (
-                <div className="flex flex-col items-center justify-center opacity-40 gap-4">
-                  <SwordsIcon size={64} className="text-gray-500 animate-pulse" />
-                  <div className="text-center">
-                    <span className="text-lg font-black uppercase italic tracking-widest text-gray-300">{t('searching')}</span>
-                    <p className="text-xs text-gray-500 font-medium mt-2">
-                      {t('sync_data_opp')} <br />
-                      {/* DEBUG INFO */}
-                      <span className="text-[10px] font-mono text-red-500">
-                        Debug: Total={game?.participants?.length} Me={p?.participantId}
-                      </span>
-                    </p>
+                <div className="py-12 text-center text-gray-400 text-xs font-bold uppercase">Aucun adversaire direct détecté</div>
+              )}
+            </div>
+          </div>
+        ) : activeSubMode === 'review' ? (
+          /* FULL GAME REVIEW MODE: PHASE CHECKPOINTS + TURNING POINTS LOG + PLAYER REVIEW NOTES */
+          <div className="flex flex-col gap-5">
+            {/* Phase Checkpoints @5m / @10m / @15m / @20m */}
+            <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-black uppercase tracking-wider text-white flex items-center gap-2">
+                  <Clock size={14} className="text-accent-primary" /> Progression par Phase de Jeu
+                </span>
+                <span className="text-[10px] font-bold text-gray-400">
+                  {fullReview.hasFrames ? 'Timeline officielle Riot chargée' : 'Résumé global (timeline frames indisponibles pour ce match)'}
+                </span>
+              </div>
+              {fullReview.milestones.length > 0 ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {fullReview.milestones.map(ms => (
+                    <div key={ms.min} className="bg-black/40 border border-white/10 rounded-xl p-3 flex flex-col gap-1">
+                      <span className="text-[10px] font-black text-accent-primary uppercase">@ {ms.min} min (Niv.{ms.level})</span>
+                      <div className="text-sm font-black text-white">{ms.cs} CS {ms.csDiff !== null && <span className={ms.csDiff >= 0 ? 'text-emerald-400 text-xs' : 'text-rose-400 text-xs'}>({ms.csDiff >= 0 ? '+' : ''}{ms.csDiff})</span>}</div>
+                      {ms.goldDiff !== null && (
+                        <div className={cn("text-xs font-bold", ms.goldDiff >= 0 ? "text-emerald-400" : "text-rose-400")}>
+                          {ms.goldDiff >= 0 ? '+' : ''}{ms.goldDiff} PO vs lane
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="bg-black/40 border border-white/10 rounded-xl p-3">
+                    <div className="text-[10px] font-black text-gray-400 uppercase">Économie globale</div>
+                    <div className="text-sm font-black text-white mt-0.5">{gpm} PO/min ({goldDiff >= 0 ? '+' : ''}{goldDiff} vs lane)</div>
+                  </div>
+                  <div className="bg-black/40 border border-white/10 rounded-xl p-3">
+                    <div className="text-[10px] font-black text-gray-400 uppercase">Farm / Pression</div>
+                    <div className="text-sm font-black text-white mt-0.5">{csm.toFixed(1)} CS/min • {(stats.damageDealtToTurrets || 0).toLocaleString()} Dmg Tours</div>
+                  </div>
+                  <div className="bg-black/40 border border-white/10 rounded-xl p-3">
+                    <div className="text-[10px] font-black text-gray-400 uppercase">Impact Global</div>
+                    <div className="text-sm font-black text-white mt-0.5">{Math.round(kp * 100)}% KP • {Math.round(dmgShare * 100)}% Dégâts</div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="bg-white/[0.02] border border-gray-200 dark:border-white/5 p-6 rounded-[24px]">
-              <div className="flex items-center gap-3 text-[10px] font-black text-accent-primary uppercase mb-4 tracking-widest px-2">
-                <Sparkles size={14} /> {t('key_tips')}
+            {/* Chronological Match Events Log */}
+            {fullReview.turningPoints.length > 0 && (
+              <div className="bg-white/[0.03] border border-white/10 rounded-2xl p-4">
+                <div className="text-xs font-black uppercase tracking-wider text-white mb-3 flex items-center gap-2">
+                  <Activity size={14} className="text-amber-400" /> Chronologie des Temps Clés
+                </div>
+                <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
+                  {fullReview.turningPoints.map((tp, idx) => (
+                    <div key={idx} className={cn(
+                      "flex items-center gap-3 px-3 py-2 rounded-xl border text-xs",
+                      tp.kind === 'death' || tp.kind === 'obj_enemy' || tp.kind === 'tower_lost'
+                        ? "bg-rose-500/10 border-rose-500/20 text-rose-200"
+                        : "bg-emerald-500/10 border-emerald-500/20 text-emerald-100"
+                    )}>
+                      <span className="font-mono font-black text-[11px] px-2 py-0.5 rounded bg-black/40 text-white shrink-0">{tp.time}</span>
+                      <span className="font-medium">{tp.text}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
-                {advicePoints.slice(0, 2).map((tip, i) => (
-                  <div key={i} className="bg-black/5 dark:bg-black/30 p-4 rounded-2xl border border-gray-200 dark:border-white/5 text-[10px] text-gray-300 font-bold leading-relaxed flex items-start gap-3">
-                    <span className="text-accent-primary text-base leading-none mt-0.5">•</span>
-                    {tip}
-                  </div>
-                ))}
+            )}
+
+            {/* Self-Review Module for the Player */}
+            <div className="bg-[#12141d] border border-accent-primary/25 rounded-2xl p-4 flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-black uppercase tracking-wider text-white">Ma Review Personnelle (Sauvegardée)</span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map(star => (
+                    <button
+                      key={star}
+                      onClick={() => updateUserReview({ rating: star })}
+                      className={cn("p-1 cursor-pointer transition-colors", star <= (userReview.rating || 0) ? "text-amber-400" : "text-white/20")}
+                    >
+                      <Star size={14} fill={star <= (userReview.rating || 0) ? "currentColor" : "none"} />
+                    </button>
+                  ))}
+                </div>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {reviewTagOptions.map(tg => {
+                  const active = (userReview.tags || []).includes(tg);
+                  return (
+                    <button
+                      key={tg}
+                      onClick={() => {
+                        const cur = userReview.tags || [];
+                        updateUserReview({ tags: active ? cur.filter(x => x !== tg) : [...cur, tg] });
+                      }}
+                      className={cn(
+                        "px-2.5 py-1 rounded-lg text-[10px] font-bold border transition-all cursor-pointer",
+                        active ? "bg-accent-primary text-black border-transparent" : "bg-white/5 text-gray-300 border-white/10 hover:border-white/25"
+                      )}
+                    >
+                      {tg}
+                    </button>
+                  );
+                })}
+              </div>
+              <textarea
+                value={userReview.notes || ''}
+                onChange={(e) => updateUserReview({ notes: e.target.value })}
+                placeholder="Notez vos erreurs, timings de flash, décisions macro ou points à revoir dans le replay..."
+                rows={3}
+                className="w-full bg-black/45 border border-white/10 rounded-xl p-3 text-xs text-white placeholder:text-gray-500 outline-none focus:border-accent-primary/50 resize-none"
+              />
             </div>
           </div>
         ) : (
-          /* MAIN COACHING VIEW - TIMELINE & VERDICT */
-          <div className="flex-1 overflow-y-auto px-1 pr-3 custom-scrollbar flex flex-col gap-6">
-
-            {/* 1. La Chronologie */}
-            <section className="space-y-3">
-              <h4 className="flex items-center gap-2 text-sm font-black text-gray-900 dark:text-gray-100 uppercase tracking-wider">
-                <Activity size={16} className="text-accent-primary" /> {t('analysis_timeline')}
-              </h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-green-500/5 border border-green-500/10 rounded-xl p-4">
-                  <div className="text-green-400 text-xs font-bold uppercase mb-2 flex items-center gap-2"><CheckCircle2 size={12} /> {t('analysis_pos')}</div>
-                  <ul className="space-y-2">
-                    {timelineAnalysis.positives.map((point, i) => (
-                      <li key={i} className="text-gray-300 text-[11px] font-medium flex items-start gap-2">
-                        <span className="mt-1.5 w-1 h-1 rounded-full bg-green-500 shrink-0"></span>
-                        {point}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="bg-red-500/5 border border-red-500/10 rounded-xl p-4">
-                  <div className="text-red-400 text-xs font-bold uppercase mb-2 flex items-center gap-2"><XCircle size={12} /> {t('analysis_neg')}</div>
-                  <ul className="space-y-2">
-                    {timelineAnalysis.negatives.map((point, i) => (
-                      <li key={i} className="text-gray-300 text-[11px] font-medium flex items-start gap-2">
-                        <span className="mt-1.5 w-1 h-1 rounded-full bg-red-500 shrink-0"></span>
-                        {point}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </section>
-
-            {/* 2. Verdict Coach */}
-            <section className="space-y-3">
-              <h4 className="flex items-center gap-2 text-sm font-black text-gray-900 dark:text-gray-100 uppercase tracking-wider">
-                <Brain size={16} className="text-accent-primary" /> {t('coach_verdict')}
-              </h4>
-              <div className="bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl p-5 relative overflow-hidden group hover:bg-white/[0.07] transition-colors">
-                <div className="absolute top-0 right-0 p-4 opacity-5">
-                  <Quote size={64} />
-                </div>
-                <p className="text-gray-200 text-sm leading-relaxed italic relative z-10 font-bold">
-                  "{verdictText}"
-                </p>
-              </div>
-            </section>
-
-            {/* 3. Conseils Clés */}
-            <section className="space-y-3 pb-2">
-              <h4 className="flex items-center gap-2 text-sm font-black text-gray-900 dark:text-gray-100 uppercase tracking-wider">
-                <Target size={16} className="text-accent-primary" /> {t('key_tips')}
-              </h4>
-              <div className="space-y-3">
-                {advicePoints.map((advice, i) => (
-                  <div key={i} className="flex gap-4 p-4 rounded-xl bg-[#15171e] border border-gray-200 dark:border-white/5 hover:border-accent-primary/30 transition-colors group">
-                    <div className="w-6 h-6 rounded-lg bg-accent-primary/10 flex items-center justify-center text-accent-primary font-bold shrink-0 group-hover:bg-accent-primary group-hover:text-black transition-colors text-xs">
-                      {i + 1}
-                    </div>
-                    <div>
-                      <p className="text-gray-300 text-xs font-bold leading-relaxed">{advice}</p>
-                    </div>
+          /* COACH ANALYSIS MODE CALIBRATED TO PLAYER RANK & EVOLUTION */
+          <div className="flex flex-col gap-5">
+            {/* Benchmarks vs Rank Grid */}
+            <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+              {deepAnalytics.metrics.map(m => (
+                <div key={m.label} className="bg-black/35 border border-white/10 rounded-2xl p-3.5 flex flex-col gap-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">{m.label}</span>
+                    <span className={cn("text-[9px] font-black px-1.5 py-0.5 rounded", m.status === 'good' ? "bg-emerald-500/20 text-emerald-400" : m.status === 'mid' ? "bg-amber-500/20 text-amber-300" : "bg-rose-500/20 text-rose-400")}>
+                      Cible {m.target}
+                    </span>
                   </div>
-                ))}
+                  <div className="text-lg font-black text-white">{m.val}</div>
+                  {m.note && <div className="text-[10px] text-gray-400 font-medium">{m.note}</div>}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-green-500/5 border border-green-500/15 rounded-2xl p-4">
+                <div className="text-green-400 text-xs font-black uppercase mb-2 flex items-center gap-2"><CheckCircle2 size={13} /> Points Forts</div>
+                <ul className="space-y-2">
+                  {deepAnalytics.positives.map((point, i) => (
+                    <li key={i} className="text-gray-200 text-xs font-medium flex items-start gap-2 leading-relaxed">
+                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-green-400 shrink-0" />
+                      {point}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            </section>
+              <div className="bg-red-500/5 border border-red-500/15 rounded-2xl p-4">
+                <div className="text-red-400 text-xs font-black uppercase mb-2 flex items-center gap-2"><XCircle size={13} /> Axes de Progression</div>
+                <ul className="space-y-2">
+                  {deepAnalytics.negatives.map((point, i) => (
+                    <li key={i} className="text-gray-200 text-xs font-medium flex items-start gap-2 leading-relaxed">
+                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-red-400 shrink-0" />
+                      {point}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <div className="bg-white/[0.04] border border-white/10 rounded-2xl p-4">
+              <div className="text-xs font-black text-accent-primary uppercase tracking-wider mb-1.5 flex items-center gap-2">
+                <Brain size={14} /> Verdict du Coach (Niveau {benchmarks.label})
+              </div>
+              <p className="text-gray-200 text-xs font-semibold leading-relaxed">
+                {verdictText}
+              </p>
+            </div>
+
+            {/* Tactical Matchup Approach inside Coach Analysis */}
+            <div className="bg-indigo-500/5 border border-indigo-500/20 rounded-2xl p-4">
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-xs font-black text-indigo-300 uppercase tracking-wider flex items-center gap-2">
+                  <SwordsIcon size={14} /> Comment aborder le Matchup ({champName} vs {oppChampName || 'Adversaire'})
+                </span>
+                <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                  {roleName || 'Lane'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[11px] text-gray-200 leading-relaxed">
+                <div className="bg-black/30 border border-white/5 rounded-xl p-3">
+                  <div className="text-[9px] font-black uppercase text-emerald-400 mb-1">1. Ouverture &amp; Early Game</div>
+                  {roleName === 'Jungle'
+                    ? `Trackez le départ de ${oppChampName || 'l\'adversaire'} dès 1:30. Priorisez votre full clear avant de contester un carapateur ou contre-gank à 3:30.`
+                    : `Jouez pour la priorité des 3 premières vagues contre ${oppChampName || 'votre vis-à-vis'}. Prenez le niveau 2 en premier pour contrôler l'espace de la vague.`}
+                </div>
+                <div className="bg-black/30 border border-white/5 rounded-xl p-3">
+                  <div className="text-[9px] font-black uppercase text-amber-400 mb-1">2. Échanges &amp; Cooldowns</div>
+                  {goldDiff >= 0
+                    ? `Avec ${Math.abs(goldDiff).toLocaleString()} PO d'avance, forcez les échanges lorsque ${oppChampName || 'l\'ennemi'} consomme son sort principal sur la vague.`
+                    : `Concédez le push si nécessaire (${goldDiff.toLocaleString()} PO). Punissez uniquement les erreurs de placement de ${oppChampName || 'l\'adversaire'} près de votre tourelle.`}
+                </div>
+                <div className="bg-black/30 border border-white/5 rounded-xl p-3">
+                  <div className="text-[9px] font-black uppercase text-cyan-400 mb-1">3. Transitions &amp; Objectifs</div>
+                  Sync vos rappels 40s avant Dragon / Larves ({oppStats.dmgObj > pStats.dmgObj ? 'adversaire très actif sur objectifs' : 'capitalisez sur votre pression objectifs'}) et utilisez vos Pink Wards avant chaque fight.
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
 
-      {isWatchable && !showMatchup && (
+      {isWatchable && (
         <button
           onClick={() => onWatch(game.gameId)}
-          className="px-8 py-4 bg-accent-primary text-black font-black uppercase tracking-widest rounded-2xl shadow-[0_0_20px_rgba(59,130,246,0.5)] hover:bg-white hover:shadow-white/20 transition-all flex items-center gap-3 shrink-0 group mx-8 mb-8"
+          className="px-6 py-3 bg-accent-primary text-black font-black uppercase tracking-widest rounded-2xl hover:brightness-110 transition-all flex items-center justify-center gap-3 shrink-0 mx-5 mb-5 cursor-pointer"
         >
-          <Play size={20} fill="currentColor" />
+          <Play size={18} fill="currentColor" />
           {t('watch_replay')}
         </button>
       )}
@@ -11209,7 +14860,7 @@ function DraftSimView({ t, panelClass }) {
           </div>
           <div className="p-4 border-t border-gray-200 dark:border-white/5">
             <div className="flex items-center gap-4">
-              <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/588.png`} onError={(e) => { e.target.onerror = null; e.target.src = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/588.jpg" }} className="w-10 h-10 rounded-full" />
+              <img src="https://ddragon.leagueoflegends.com/cdn/16.23.1/img/profileicon/588.png" onError={(e) => { e.target.onerror = null; e.target.src = "https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/588.jpg" }} className="w-10 h-10 rounded-full" />
               <div>
                 <div className="font-bold text-sm">LIDER</div>
                 <div className="text-[10px] text-gray-600 dark:text-gray-400">25 days ago</div>
@@ -11224,8 +14875,8 @@ function DraftSimView({ t, panelClass }) {
             <div>
               <h3 className="text-gray-500 text-xs font-bold uppercase mb-3">Summoners <span className="ml-2 bg-blue-500/20 text-blue-400 px-1.5 rounded text-[9px]">Imported</span></h3>
               <div className="flex gap-4">
-                <img src="https://ddragon.leagueoflegends.com/cdn/14.1.1/img/spell/SummonerFlash.png" className="w-12 h-12 rounded border border-gray-200 dark:border-white/20" />
-                <img src="https://ddragon.leagueoflegends.com/cdn/14.1.1/img/spell/SummonerExhaust.png" className="w-12 h-12 rounded border border-gray-200 dark:border-white/20" />
+                <img src="https://ddragon.leagueoflegends.com/cdn/16.23.1/img/spell/SummonerFlash.png" className="w-12 h-12 rounded border border-gray-200 dark:border-white/20" />
+                <img src="https://ddragon.leagueoflegends.com/cdn/16.23.1/img/spell/SummonerExhaust.png" className="w-12 h-12 rounded border border-gray-200 dark:border-white/20" />
                 <button className="text-xs text-gray-600 dark:text-gray-400 flex items-center gap-1 hover:text-gray-900 dark:text-gray-100"><RefreshCw size={12} /> Swap Flash</button>
               </div>
             </div>
@@ -11478,7 +15129,7 @@ function LivePlayerCard({ player, side, isMe, t }) {
         <div className="flex flex-col items-center gap-1 shrink-0">
           <div className="relative">
             <img 
-              src={`https://ddragon.leagueoflegends.com/cdn/15.1.1/img/champion/${normalizeChampName(player.champ)}.png`} 
+              src={`https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/${normalizeChampName(player.champ)}.png`} 
               className="w-10 h-10 rounded-lg border border-gray-200 dark:border-white/20" 
               onError={(e) => { e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/champion-icons/${player.championId || -1}.png`; }}
             />
@@ -11567,23 +15218,7 @@ function StatCard({ title, value, trend, trendUp }) {
 // --- New V2 Components Definitions ---
 
 const ParticleBackground = () => (
-  <div className="absolute inset-0 overflow-hidden pointer-events-none">
-    {[...Array(20)].map((_, i) => (
-      <div
-        key={i}
-        className="particle"
-        style={{
-          width: Math.random() * 4 + 2 + 'px',
-          height: Math.random() * 4 + 2 + 'px',
-          left: Math.random() * 100 + '%',
-          top: Math.random() * 100 + '%',
-          animationDuration: Math.random() * 10 + 10 + 's',
-          animationDelay: Math.random() * 5 + 's',
-          opacity: Math.random() * 0.5
-        }}
-      />
-    ))}
-  </div>
+  <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-40" style={{ background: 'radial-gradient(circle at 20% 25%, rgba(59,130,246,0.08), transparent 45%), radial-gradient(circle at 80% 75%, rgba(239,68,68,0.08), transparent 45%)' }} />
 );
 
 const CAMP_MAP = {
@@ -11597,6 +15232,7 @@ const CAMP_MAP = {
 };
 
 function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
+  const effectiveVersion = ddragonVersion || '16.23.1';
   const [champ1, setChamp1] = useState(null);
   const [champ2, setChamp2] = useState(null);
   const [role, setRole] = useState('TOP');
@@ -11605,8 +15241,34 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
   const [buildStage, setBuildStage] = useState(1); // 1 = Core
   const [loading, setLoading] = useState(false);
   const [showJunglePath, setShowJunglePath] = useState(false);
+  const [runesDict, setRunesDict] = useState({});
+  const [runesReforged, setRunesReforged] = useState([]);
+  const [itemsDict, setItemsDict] = useState({});
+
+  useEffect(() => {
+    Promise.all([
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/runesReforged.json`).then(r => r.json()).catch(() => []),
+      fetch(`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/data/fr_FR/item.json`).then(r => r.json()).catch(() => ({}))
+    ]).then(([runesArr, itemJson]) => {
+      const rMap = {};
+      if (Array.isArray(runesArr)) {
+        setRunesReforged(runesArr);
+        runesArr.forEach(tree => {
+          rMap[String(tree.id)] = { name: tree.name, icon: `https://ddragon.leagueoflegends.com/cdn/img/${tree.icon}`, isTree: true };
+          tree.slots?.forEach(slot => {
+            slot.runes?.forEach(r => {
+              rMap[String(r.id)] = { name: r.name, desc: cleanRiotHtml(r.longDesc || r.shortDesc), icon: `https://ddragon.leagueoflegends.com/cdn/img/${r.icon}` };
+            });
+          });
+        });
+      }
+      setRunesDict(rMap);
+      setItemsDict(itemJson?.data || {});
+    });
+  }, [effectiveVersion]);
 
   const fetchAnalysis = useCallback(async (c1, c2, r) => {
+    if (!c1 || !c2) return;
     setLoading(true);
     setBuildStage(1);
     try {
@@ -11619,28 +15281,23 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
     }
   }, []);
 
-  useEffect(() => {
-    if (champ1 && champ2) fetchAnalysis(champ1, champ2, role);
-  }, [champ1, champ2, role, fetchAnalysis]);
-
   const rawWr = (analysis?.winRate && typeof analysis.winRate === 'string') ? parseFloat(analysis.winRate.replace('%', '')) : 50;
   const wr1 = isNaN(rawWr) ? 50 : rawWr;
   const wr2 = 100 - wr1;
 
-  // Local Full Build Fallback for UI consistency
+  // Build réel sans inventer d'items artificiels
   const displayBuild = useMemo(() => {
     if (analysis?.fullBuild) return analysis.fullBuild;
     if (analysis?.counterItems && analysis.counterItems.length >= 3) {
       return {
-        starting: { items: role === 'JUNGLE' ? [1103, 2003] : [1055, 2003], winRate: "52.4%" },
+        starting: { items: [], winRate: analysis.winRate || "50%" },
+        boots: { items: [], winRate: analysis.winRate || "50%" },
         core: { items: analysis.counterItems.slice(0, 3), winRate: analysis.winRate || "50%" },
-        fourth: analysis.counterItems[3] ? [{ id: analysis.counterItems[3], winRate: "54.1%" }] : [],
-        fifth: analysis.counterItems[4] ? [{ id: analysis.counterItems[4], winRate: "55.8%" }] : [],
-        sixth: analysis.counterItems[5] ? [{ id: analysis.counterItems[5], winRate: "58.2%" }] : []
+        sixth: analysis.counterItems.slice(3, 6).map(id => ({ id }))
       };
     }
     return null;
-  }, [analysis, role]);
+  }, [analysis]);
 
   return (
     <div className="space-y-6 animate-in slide-in-from-bottom-5 pb-10 h-full flex flex-col relative overflow-hidden">
@@ -11655,6 +15312,7 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
           onSelect={(c) => {
             if (selectingStr === 'champ1') setChamp1(c);
             else setChamp2(c);
+            setAnalysis(null);
             setSelectingStr(null);
           }}
           onClose={() => setSelectingStr(null)}
@@ -11663,7 +15321,7 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
       )}
 
       {/* Modern Header */}
-      <div className="flex items-center justify-between shrink-0 bg-white dark:bg-black/60 p-5 rounded-[2rem] border border-gray-200 dark:border-white/10 backdrop-blur-2xl shadow-2xl relative z-10">
+      <div className="flex flex-wrap items-center justify-between gap-4 shrink-0 bg-white dark:bg-black/60 p-5 rounded-[2rem] border border-gray-200 dark:border-white/10 backdrop-blur-2xl shadow-lg relative z-10">
         <div className="flex items-center gap-5">
           <div className="w-14 h-14 bg-accent-primary/10 rounded-2xl flex items-center justify-center border border-accent-primary/20 shadow-inner">
             <Swords className="text-accent-primary" size={32} />
@@ -11671,17 +15329,12 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
           <div>
             <h2 className="text-2xl font-black text-gray-900 dark:text-gray-100 tracking-tighter uppercase italic">
               {t('matchup_analysis_title')}
-              {analysis?.patch && (
-                <span className="ml-3 text-[10px] font-black px-2 py-1 bg-white/5 border border-white/10 rounded-lg text-gray-400 align-middle">
-                  PATCH {analysis.patch}
-                </span>
-              )}
             </h2>
             <p className="text-gray-500 font-medium text-sm">{t('compare_and_win')}</p>
           </div>
         </div>
 
-        <div className="flex gap-8 items-center">
+        <div className="flex flex-wrap gap-4 items-center">
           {/* Pro Role Selector */}
           <div className="flex bg-black/40 p-1.5 rounded-2xl border border-white/5 shadow-inner">
             {['TOP', 'JUNGLE', 'MID', 'ADC', 'SUPPORT'].map(r => (
@@ -11689,93 +15342,134 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
                 key={r}
                 onClick={() => { setRole(r); setAnalysis(null); }}
                 className={cn(
-                  "px-4 py-2 rounded-xl text-[11px] font-black transition-all uppercase tracking-widest",
-                  role === r ? "bg-accent-primary text-black shadow-[0_0_20px_rgba(59,130,246,0.5)]" : "text-gray-500 hover:text-gray-300"
+                  "px-3.5 py-2 rounded-xl text-[11px] font-black transition-all uppercase tracking-widest flex items-center gap-1.5",
+                  role === r ? "bg-accent-primary text-black shadow-[0_0_16px_rgba(59,130,246,0.45)]" : "text-gray-500 hover:text-gray-300"
                 )}
               >
-                {r}
+                <RoleIconImg role={r.toLowerCase()} size={13} />
+                <span>{r}</span>
               </button>
             ))}
           </div>
 
-          <div className="flex gap-5 items-center">
-            <button onClick={() => setSelectingStr('champ1')} className="flex items-center gap-4 pl-2 pr-6 py-2 bg-white/5 hover:bg-white/10 rounded-2xl transition-all border border-white/10 group hover:border-accent-primary/50 shadow-xl">
+          <div className="flex gap-3 items-center">
+            <button onClick={() => setSelectingStr('champ1')} className="flex items-center gap-3 pl-2 pr-5 py-2 bg-white/5 hover:bg-white/10 rounded-2xl transition-all border border-white/10 group hover:border-accent-primary/50 shadow-md">
               {champ1 ? (
                 <>
                   <img 
                     src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ1)}/square`} 
-                    className="w-10 h-10 rounded-xl border border-white/20 group-hover:border-accent-primary shadow-lg object-cover" 
-                    onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.4.1/img/champion/${normalizeChampName(champ1)}.png`; }}
+                    className="w-9 h-9 rounded-xl border border-white/20 group-hover:border-accent-primary object-cover" 
+                    onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${normalizeChampName(champ1)}.png`; }}
                   />
-                  <span className="font-black text-gray-100 uppercase tracking-tighter text-lg">{champ1}</span>
+                  <span className="font-black text-gray-100 uppercase tracking-tighter text-base">{champ1}</span>
                 </>
               ) : (
-                <div className="flex items-center gap-3 text-gray-400 group-hover:text-white">
-                  <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center font-black text-xs">?</div>
+                <div className="flex items-center gap-2.5 text-gray-400 group-hover:text-white">
+                  <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center font-black text-xs">?</div>
                   <span className="font-black text-xs uppercase tracking-widest">{t('select_champion')}</span>
                 </div>
               )}
             </button>
 
-            <div className="w-10 h-10 flex items-center justify-center rounded-full bg-accent-primary/10 text-accent-primary font-black italic text-sm border border-accent-primary/30 shadow-[0_0_15px_rgba(59,130,246,0.2)]">VS</div>
+            <div className="w-9 h-9 flex items-center justify-center rounded-full bg-accent-primary/10 text-accent-primary font-black italic text-xs border border-accent-primary/30">VS</div>
 
-            <button onClick={() => setSelectingStr('champ2')} className="flex items-center gap-4 pr-2 pl-6 py-2 bg-white/5 hover:bg-white/10 rounded-2xl transition-all border border-white/10 group hover:border-red-500/50 shadow-xl">
+            <button onClick={() => setSelectingStr('champ2')} className="flex items-center gap-3 pr-2 pl-5 py-2 bg-white/5 hover:bg-white/10 rounded-2xl transition-all border border-white/10 group hover:border-red-500/50 shadow-md">
               {champ2 ? (
                 <>
-                  <span className="font-black text-gray-100 uppercase tracking-tighter text-lg text-right">{champ2}</span>
+                  <span className="font-black text-gray-100 uppercase tracking-tighter text-base text-right">{champ2}</span>
                   <img 
                     src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ2)}/square`} 
-                    className="w-10 h-10 rounded-xl border border-white/20 group-hover:border-red-500 shadow-lg object-cover" 
-                    onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/15.4.1/img/champion/${normalizeChampName(champ2)}.png`; }}
+                    className="w-9 h-9 rounded-xl border border-white/20 group-hover:border-red-500 object-cover" 
+                    onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${normalizeChampName(champ2)}.png`; }}
                   />
                 </>
               ) : (
-                <div className="flex items-center gap-3 text-gray-400 group-hover:text-white">
+                <div className="flex items-center gap-2.5 text-gray-400 group-hover:text-white">
                   <span className="font-black text-xs uppercase tracking-widest">{t('select_champion')}</span>
-                  <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center font-black text-xs">?</div>
+                  <div className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center font-black text-xs">?</div>
                 </div>
               )}
+            </button>
+
+            <button
+              disabled={!champ1 || !champ2 || loading}
+              onClick={() => fetchAnalysis(champ1, champ2, role)}
+              className={cn(
+                "px-5 py-2.5 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all shadow-lg",
+                champ1 && champ2
+                  ? "bg-accent-primary hover:brightness-110 text-black cursor-pointer shadow-accent-primary/25"
+                  : "bg-white/5 text-gray-500 border border-white/10 cursor-not-allowed"
+              )}
+            >
+              <Search size={14} />
+              <span>Rechercher</span>
             </button>
           </div>
         </div>
       </div>
 
-      {!champ1 || !champ2 ? (
+      {!champ1 || !champ2 || !analysis ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center space-y-8 relative z-10">
-          {/* Hero Graphic */}
-          <div className="relative group cursor-pointer" onClick={() => setSelectingStr('champ1')}>
-            <div className="absolute inset-0 bg-blue-600 blur-[80px] opacity-20 group-hover:opacity-40 transition-opacity duration-700"></div>
-            <div className="absolute inset-0 bg-red-600 blur-[80px] opacity-10 translate-x-10 group-hover:translate-x-12 transition-all duration-700"></div>
-
-            <div className="relative w-40 h-40 bg-gradient-to-br from-gray-900 to-black rounded-[3rem] border border-white/10 flex items-center justify-center shadow-2xl group-hover:scale-105 transition-transform duration-500 overflow-hidden">
-              <div className="absolute inset-0 bg-[url('https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/v1/hextech-images/chest.png')] bg-cover opacity-20"></div>
-              <Swords size={60} className="text-white drop-shadow-[0_0_15px_rgba(255,255,255,0.5)] z-10" strokeWidth={1.5} />
-
-              {/* Orbital Rings */}
-              <div className="absolute inset-2 border border-white/5 rounded-[2.5rem] animate-[spin_10s_linear_infinite]"></div>
-              <div className="absolute inset-6 border border-white/5 rounded-[2rem] animate-[spin_8s_linear_infinite_reverse]"></div>
+          {champ1 && champ2 ? (
+            <div className="rounded-3xl bg-[#0e1017] border border-white/10 p-8 shadow-xl max-w-lg w-full flex flex-col items-center gap-5 animate-in fade-in duration-300">
+              <div className="flex items-center gap-5">
+                <div className="flex flex-col items-center gap-2">
+                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${normalizeChampName(champ1)}.png`} className="w-20 h-20 rounded-2xl border-2 border-accent-primary/60 shadow-lg" />
+                  <span className="font-black text-sm text-white uppercase">{champ1}</span>
+                </div>
+                <div className="flex flex-col items-center gap-1">
+                  <span className="px-3 py-1 rounded-full bg-accent-primary/15 border border-accent-primary/30 text-accent-primary text-[10px] font-black uppercase inline-flex items-center gap-1.5">
+                    <RoleIconImg role={role.toLowerCase()} size={12} /> {role}
+                  </span>
+                  <span className="text-2xl font-black italic text-white/40">VS</span>
+                </div>
+                <div className="flex flex-col items-center gap-2">
+                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/champion/${normalizeChampName(champ2)}.png`} className="w-20 h-20 rounded-2xl border-2 border-rose-500/60 shadow-lg" />
+                  <span className="font-black text-sm text-white uppercase">{champ2}</span>
+                </div>
+              </div>
+              <p className="text-xs text-gray-400">
+                Rôle sélectionné : <strong className="text-white">{role}</strong>. Cliquez sur Rechercher pour analyser les statistiques de combat, 1v1, conseils et builds.
+              </p>
+              <button
+                onClick={() => fetchAnalysis(champ1, champ2, role)}
+                className="px-8 py-3 rounded-2xl bg-accent-primary hover:brightness-110 text-black font-black text-xs uppercase tracking-widest shadow-lg shadow-accent-primary/30 flex items-center gap-2 transition-all cursor-pointer"
+              >
+                <Search size={15} />
+                <span>Rechercher</span>
+              </button>
             </div>
+          ) : (
+            <>
+              {/* Hero Graphic */}
+              <div className="relative group cursor-pointer" onClick={() => setSelectingStr('champ1')}>
+                <div className="relative w-40 h-40 bg-gradient-to-br from-gray-900 to-black rounded-[3rem] border border-white/10 flex items-center justify-center shadow-xl group-hover:scale-105 transition-transform duration-500 overflow-hidden">
+                  <div className="absolute inset-0 bg-[url('https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/assets/v1/hextech-images/chest.png')] bg-cover opacity-20"></div>
+                  <Swords size={60} className="text-white drop-shadow-[0_0_15px_rgba(255,255,255,0.5)] z-10" strokeWidth={1.5} />
+                  <div className="absolute inset-2 border border-white/5 rounded-[2.5rem] animate-[spin_10s_linear_infinite]"></div>
+                  <div className="absolute inset-6 border border-white/5 rounded-[2rem] animate-[spin_8s_linear_infinite_reverse]"></div>
+                </div>
+                <div className="absolute -bottom-4 -right-4 bg-accent-primary text-black px-4 py-1.5 rounded-xl font-black text-xs uppercase tracking-widest shadow-xl rotate-3 group-hover:rotate-6 transition-transform">
+                  Start Now
+                </div>
+              </div>
 
-            {/* Floating Badge */}
-            <div className="absolute -bottom-4 -right-4 bg-accent-primary text-black px-4 py-1.5 rounded-xl font-black text-xs uppercase tracking-widest shadow-xl rotate-3 group-hover:rotate-6 transition-transform">
-              Start Now
-            </div>
-          </div>
-
-          <div className="space-y-3 z-10 max-w-lg">
-            <h3 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-500 uppercase tracking-tighter italic">
-              CHOISIS TON CHAMPION
-            </h3>
-            <p className="text-gray-400 font-medium text-lg leading-relaxed">
-              Sélectionnez votre champion pour accéder aux builds, contres, et stratégies.
-            </p>
-          </div>
+              <div className="space-y-3 z-10 max-w-lg">
+                <h3 className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-b from-white to-gray-500 uppercase tracking-tighter italic">
+                  CHOISIS TON CHAMPION
+                </h3>
+                <p className="text-gray-400 font-medium text-lg leading-relaxed">
+                  Sélectionnez votre champion, son adversaire et le rôle souhaité, puis cliquez sur Rechercher.
+                </p>
+              </div>
+            </>
+          )}
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-12 gap-6 min-h-0 overflow-hidden relative z-10">
+        <div className="flex-1 grid grid-cols-12 gap-5 min-h-0 overflow-hidden relative z-10 px-1">
           {/* Left Hero Card */}
-          <div className="col-span-3 flex flex-col gap-5 h-full overflow-y-auto custom-scrollbar pr-1">
-            <div className="relative shrink-0 h-[380px] rounded-[2.5rem] overflow-hidden border border-white/10 shadow-2xl group neo-glow">
+          <div className="col-span-3 flex flex-col gap-5 h-full overflow-y-auto custom-scrollbar p-2">
+            <div className="relative shrink-0 h-[380px] rounded-[2.5rem] overflow-hidden border border-white/15 shadow-lg group">
               <img 
                 src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ1)}/splash-art/centered`} 
                 className="w-full h-full object-cover object-center opacity-70 group-hover:opacity-100 transition-all duration-1000 group-hover:scale-110" 
@@ -11791,7 +15485,7 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
               </div>
             </div>
 
-            <div className="glass-panel p-6 bg-green-500/5 border-green-500/20 mb-4 scale-in-center">
+            <div className="glass-panel shrink-0 p-6 bg-green-500/5 border-green-500/20 mb-4 scale-in-center">
               <h4 className="flex items-center gap-2 text-green-400 font-black text-[10px] uppercase tracking-widest mb-4">
                 <CheckSquare size={14} /> {t('title_to_do')}
               </h4>
@@ -11807,18 +15501,26 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
           </div>
 
           {/* Center Tactical Intel */}
-          <div className="col-span-6 flex flex-col gap-6 overflow-y-auto custom-scrollbar pr-4">
+          <div className="col-span-6 flex flex-col gap-6 overflow-y-auto custom-scrollbar p-2">
             {/* Strategy Card */}
             <div className="relative group shrink-0">
-              <div className="absolute -inset-0.5 bg-gradient-to-r from-accent-primary to-purple-600 rounded-[2rem] opacity-20 blur group-hover:opacity-40 transition-all duration-500"></div>
-              <div className="relative bg-[#0a0a0c] border border-white/10 rounded-[2rem] p-8 shadow-2xl">
-                <div className="flex items-center gap-4 mb-6">
-                  <div className="w-12 h-12 bg-accent-primary/20 rounded-2xl flex items-center justify-center text-accent-primary shadow-inner">
-                    <Brain size={24} />
-                  </div>
-                  <div>
-                    <h4 className="text-xl font-black text-white uppercase tracking-tighter italic leading-none">{t('gameplay_conseils')}</h4>
-                    <div className="h-1 w-12 bg-accent-primary mt-1 rounded-full"></div>
+              <div className="relative bg-[#0a0c12] border border-white/10 rounded-[2rem] p-8 shadow-lg">
+                <div className="flex items-center justify-between mb-5">
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 bg-accent-primary/20 rounded-2xl flex items-center justify-center text-accent-primary shadow-inner">
+                      <Brain size={24} />
+                    </div>
+                    <div>
+                      <h4 className="text-xl font-black text-white uppercase tracking-tighter italic leading-none">{t('gameplay_conseils')}</h4>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="h-1 w-10 bg-accent-primary rounded-full" />
+                        {analysis?.difficulty && (
+                          <span className={cn("text-[9px] font-black px-2 py-0.5 rounded border uppercase", analysis.difficulty === 'FAVORABLE' ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30" : analysis.difficulty === 'DIFFICILE' ? "bg-rose-500/15 text-rose-300 border-rose-500/30" : "bg-amber-500/15 text-amber-300 border-amber-500/30")}>
+                            {analysis.difficulty}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -11829,36 +15531,265 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
                     <div className="h-4 bg-white/5 rounded-lg w-10/12"></div>
                   </div>
                 ) : (
-                  <p className="text-gray-300 font-medium leading-[1.8] text-lg italic whitespace-pre-wrap">
-                    " {analysis?.tactics || t('matchup_no_data')} "
+                  <p className="text-gray-200 font-medium leading-[1.75] text-sm whitespace-pre-wrap">
+                    {analysis?.tactics || t('matchup_no_data')}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="flex flex-col gap-6">
-              {/* Video Intelligence */}
-              <div className="glass-panel p-0 overflow-hidden relative group cursor-pointer h-48" onClick={() => onOpenUrl?.(analysis?.videoUrl || `https://www.youtube.com/results?search_query=${champ1}+vs+${champ2}+high+elo`)}>
-                <div className="absolute inset-0 z-10 bg-black/60 group-hover:bg-black/40 transition-all flex flex-col items-center justify-center gap-2">
-                  <div className="w-12 h-12 rounded-full bg-accent-primary/80 flex items-center justify-center shadow-[0_0_20px_rgb(var(--accent-primary)/0.5)] group-hover:scale-110 transition-transform">
+            {/* RECOMMENDED COUNTER BUILD & RUNES AGAINST ENEMY */}
+            <div className="bg-[#0d0f17] border border-white/10 rounded-[2rem] p-6 flex flex-col gap-5 shrink-0">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <span className="text-xs font-black uppercase tracking-widest text-white flex items-center gap-2">
+                  <Sparkles size={14} className="text-accent-primary" />
+                  Build & Runes recommandés contre {champ2}
+                </span>
+                {analysis?.sampleGames > 0 && (
+                  <span className="text-[10px] font-mono text-gray-400">{analysis.sampleGames.toLocaleString()} parties analysées</span>
+                )}
+              </div>
+
+              {displayBuild ? (
+                <div className="flex flex-col gap-5">
+                  {/* Counter Items */}
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-3 bg-black/35 p-3.5 rounded-2xl border border-white/5">
+                      {displayBuild.starting?.items?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[8px] font-black uppercase text-gray-400">Départ</span>
+                            <div className="flex gap-1.5">
+                              {displayBuild.starting.items.slice(0, 2).map((id, i) => (
+                                <OracleTooltip key={i} title={itemsDict[id]?.name} description={cleanRiotHtml(itemsDict[id]?.description)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-8 h-8 rounded-lg border border-emerald-500/35 cursor-help" />
+                                </OracleTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={12} className="text-white/20 mt-3" />
+                        </>
+                      )}
+
+                      {displayBuild.boots?.items?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[8px] font-black uppercase text-gray-400">Bottes</span>
+                            <div className="flex gap-1.5">
+                              {displayBuild.boots.items.slice(0, 1).map((id, i) => (
+                                <OracleTooltip key={i} title={itemsDict[id]?.name} description={cleanRiotHtml(itemsDict[id]?.description)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-8 h-8 rounded-lg border border-cyan-400/50 cursor-help" />
+                                </OracleTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={12} className="text-white/20 mt-3" />
+                        </>
+                      )}
+
+                      {displayBuild.core?.items?.length > 0 && (
+                        <>
+                          <div className="flex flex-col gap-1">
+                            <span className="text-[8px] font-black uppercase text-gray-400">Core Build</span>
+                            <div className="flex gap-1.5">
+                              {displayBuild.core.items.slice(0, 3).map((id, i) => (
+                                <OracleTooltip key={i} title={itemsDict[id]?.name} description={cleanRiotHtml(itemsDict[id]?.description)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-9 h-9 rounded-lg border border-amber-400/60 cursor-help hover:scale-110 transition-transform" />
+                                </OracleTooltip>
+                              ))}
+                            </div>
+                          </div>
+                          <ChevronRight size={12} className="text-white/20 mt-3" />
+                        </>
+                      )}
+
+                      {displayBuild.sixth?.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <span className="text-[8px] font-black uppercase text-gray-400">Anti-Matchup</span>
+                          <div className="flex gap-1.5">
+                            {displayBuild.sixth.slice(0, 3).map((it, i) => {
+                              const id = it?.id || it;
+                              return (
+                                <OracleTooltip key={i} title={itemsDict[id]?.name} description={cleanRiotHtml(itemsDict[id]?.description)}>
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/${effectiveVersion}/img/item/${id}.png`} className="w-8 h-8 rounded-lg border border-white/20 cursor-help" />
+                                </OracleTooltip>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {analysis?.counterReasons?.length > 0 && (
+                      <div className="space-y-1">
+                        {analysis.counterReasons.map((reason, idx) => (
+                          <div key={idx} className="text-[11px] font-semibold text-amber-200/85 flex items-start gap-2">
+                            <span className="text-amber-400">•</span>
+                            <span>{reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Full Runes Tree Recommended vs Matchup */}
+                  <div className="bg-black/35 p-4 rounded-2xl border border-white/5 flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-gray-400">Runes Conseillées (Arbre Complet)</span>
+                      {analysis?.runes?.primary && runesDict[String(analysis.runes.primary)] && (
+                        <span className="text-[10px] font-bold text-accent-primary">
+                          {runesDict[String(analysis.runes.primary)]?.name}
+                          {analysis?.runes?.secondary && runesDict[String(analysis.runes.secondary)] ? ` + ${runesDict[String(analysis.runes.secondary)].name}` : ''}
+                        </span>
+                      )}
+                    </div>
+                    {analysis?.runes?.active?.length ? (() => {
+                      const primaryId = parseInt(analysis.runes.primary, 10);
+                      const secondaryId = parseInt(analysis.runes.secondary, 10);
+                      const activeIds = (analysis.runes.active || []).map(id => parseInt(id, 10));
+                      const primaryTree = runesReforged.find(r => r.id === primaryId);
+                      const secondaryTree = runesReforged.find(r => r.id === secondaryId);
+                      const shardsLayout = [[5008, 5005, 5007], [5008, 5010, 5001], [5011, 5013, 5001]];
+                      const shardMeta = {
+                        5008: { name: 'Force Adaptative', icon: 'StatModsAdaptiveForceIcon', desc: '+9 Force Adaptative' },
+                        5005: { name: 'Vitesse d’attaque', icon: 'StatModsAttackSpeedIcon', desc: '+10% Vitesse d’attaque' },
+                        5007: { name: 'Accélération', icon: 'StatModsCDRScalingIcon', desc: '+8 Accélération de compétence' },
+                        5010: { name: 'Vitesse de déplacement', icon: 'StatModsMovementSpeedIcon', desc: '+2% Vitesse de déplacement' },
+                        5011: { name: 'PV Bonus', icon: 'StatModsHealthPlusIcon', desc: '+65 PV fixes' },
+                        5013: { name: 'Ténacité', icon: 'StatModsTenacityIcon', desc: '+10% Ténacité & Résistance aux ralentissements' },
+                        5001: { name: 'PV évolutifs', icon: 'StatModsHealthScalingIcon', desc: '+10–180 PV selon le niveau' }
+                      };
+
+                      const renderRuneRow = (perks, isKeystone, isPrimary) => {
+                        const rowHasActive = perks.some(px => activeIds.includes(px.id));
+                        return (
+                          <div key={perks[0]?.id} className="flex gap-2.5 justify-center">
+                            {perks.map((p, idx) => {
+                              const isActive = activeIds.includes(p.id) || (isPrimary && !rowHasActive && ((isKeystone && idx === 0) || (!isKeystone && idx === 1)));
+                              return (
+                                <OracleTooltip key={p.id} title={p.name} description={cleanRiotHtml(p.longDesc || p.shortDesc)}>
+                                  <div className={cn(
+                                    "rounded-full flex items-center justify-center transition-all cursor-help",
+                                    isKeystone ? "w-10 h-10" : "w-7 h-7",
+                                    isActive
+                                      ? (isKeystone ? "border-2 border-amber-400 bg-amber-500/15 shadow-[0_0_12px_rgba(251,191,36,0.35)]" : "border border-accent-primary bg-accent-primary/15 shadow-[0_0_8px_rgba(59,130,246,0.3)]")
+                                      : "border border-white/5 opacity-25 grayscale scale-90 hover:opacity-80 hover:grayscale-0"
+                                  )}>
+                                    <img src={`https://ddragon.leagueoflegends.com/cdn/img/${p.icon}`} className={cn("rounded-full object-cover", isKeystone ? "w-8 h-8" : "w-5 h-5")} />
+                                  </div>
+                                </OracleTooltip>
+                              );
+                            })}
+                          </div>
+                        );
+                      };
+
+                      if (!primaryTree) {
+                        return (
+                          <div className="flex flex-wrap gap-2 items-center">
+                            {analysis.runes.active.filter(id => !String(id).startsWith('50')).slice(0, 6).map((rId, idx) => {
+                              const info = runesDict[String(rId)];
+                              return (
+                                <OracleTooltip key={idx} title={info?.name || `Rune ${rId}`} description={info?.desc}>
+                                  <div className={cn("rounded-full p-1 border bg-black/60 cursor-help", idx === 0 ? "w-10 h-10 border-amber-400" : "w-8 h-8 border-blue-400/50")}>
+                                    {info?.icon && <img src={info.icon} className="w-full h-full object-contain rounded-full" />}
+                                  </div>
+                                </OracleTooltip>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                          {/* Primary Tree */}
+                          <div className="flex flex-col items-center gap-2 bg-black/25 rounded-xl p-3 border border-white/5">
+                            <div className="flex items-center gap-1.5 mb-1">
+                              <img src={`https://ddragon.leagueoflegends.com/cdn/img/${primaryTree.icon}`} className="w-5 h-5" />
+                              <span className="text-[10px] font-black uppercase text-amber-300 tracking-wider">{primaryTree.name}</span>
+                            </div>
+                            {primaryTree.slots.map((slot, sIdx) => renderRuneRow(slot.runes, sIdx === 0, true))}
+                          </div>
+
+                          {/* Secondary Tree + Stat Shards */}
+                          <div className="flex flex-col items-center justify-between gap-2.5 bg-black/25 rounded-xl p-3 border border-white/5">
+                            {secondaryTree && (
+                              <div className="flex flex-col items-center gap-2 w-full">
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  <img src={`https://ddragon.leagueoflegends.com/cdn/img/${secondaryTree.icon}`} className="w-4 h-4" />
+                                  <span className="text-[10px] font-black uppercase text-sky-300 tracking-wider">{secondaryTree.name}</span>
+                                </div>
+                                {secondaryTree.slots.slice(1).map((slot) => renderRuneRow(slot.runes, false, false))}
+                              </div>
+                            )}
+
+                            <div className="w-full border-t border-white/10 pt-2.5 flex flex-col gap-1.5 items-center">
+                              {shardsLayout.map((row, rIdx) => {
+                                const expectedShardId = activeIds[6 + rIdx] || -1;
+                                return (
+                                  <div key={rIdx} className="flex gap-2.5 justify-center">
+                                    {row.map((sid, cIdx) => {
+                                      const sm = shardMeta[sid] || shardMeta[5008];
+                                      const isActive = sid === expectedShardId || (cIdx === 0 && !row.includes(expectedShardId));
+                                      return (
+                                        <OracleTooltip key={`${rIdx}-${sid}-${cIdx}`} title={sm.name} description={sm.desc}>
+                                          <div className={cn(
+                                            "w-5 h-5 rounded-full flex items-center justify-center border bg-black/60 cursor-help transition-all",
+                                            isActive ? "border-amber-400 opacity-100 ring-1 ring-amber-400/50 scale-110" : "border-white/10 opacity-30 grayscale scale-90"
+                                          )}>
+                                            <img src={`https://ddragon.leagueoflegends.com/cdn/img/perk-images/StatMods/${sm.icon}.png`} className="w-3.5 h-3.5 object-cover" />
+                                          </div>
+                                        </OracleTooltip>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <div className="text-[11px] text-gray-400 italic">Aucune rune spécifique trouvée pour ce rôle.</div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-gray-400 italic">Chargement du build adapté contre {champ2}...</div>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-6 shrink-0">
+              {/* Neutral Symmetric High Elo POV Banner (Both Champions Displayed Equally - Never Right-Only!) */}
+              <div className="glass-panel p-0 overflow-hidden relative group cursor-pointer h-44" onClick={() => onOpenUrl?.(analysis?.videoUrl || `https://www.youtube.com/results?search_query=${champ1}+vs+${champ2}+high+elo`)}>
+                <div className="absolute inset-0 flex">
+                  <div className="w-1/2 h-full relative overflow-hidden">
+                    <img
+                      src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ1)}/splash-art/centered`}
+                      className="w-full h-full object-cover object-center opacity-75 group-hover:scale-105 transition-transform duration-500"
+                      onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(champ1)}_0.jpg`; }}
+                    />
+                  </div>
+                  <div className="w-1/2 h-full relative overflow-hidden border-l border-white/20">
+                    <img
+                      src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ2)}/splash-art/centered`}
+                      className="w-full h-full object-cover object-center opacity-75 group-hover:scale-105 transition-transform duration-500"
+                      onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(champ2)}_0.jpg`; }}
+                    />
+                  </div>
+                </div>
+                <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/45 to-black/70 group-hover:bg-black/45 transition-all z-10 flex flex-col items-center justify-center gap-2">
+                  <div className="w-12 h-12 rounded-full bg-accent-primary/90 flex items-center justify-center shadow-[0_0_20px_rgb(var(--accent-primary)/0.5)] group-hover:scale-110 transition-transform">
                     <Play size={20} className="text-black ml-1" fill="currentColor" />
                   </div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white shadow-xl">{t('high_elo_pov')}</span>
+                  <span className="text-[10px] font-black uppercase tracking-widest text-white shadow-xl">{t('high_elo_pov')} ({champ1} vs {champ2})</span>
                 </div>
-                <img 
-                  src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ2)}/splash-art/centered`} 
-                  className="w-full h-full object-cover object-center" 
-                  onError={(e) => { e.target.src = `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${normalizeChampName(champ2)}_0.jpg`; }}
-                />
               </div>
             </div>
 
             {/* Strategic Risk Matrix */}
             {/* Strategic Risk Matrix & Winrate - Redesigned */}
-            <div className="glass-panel p-6 bg-gradient-to-br from-indigo-500/5 to-transparent border-indigo-500/20 neo-glow flex flex-col justify-center relative">
-              {/* Background Decor */}
-              <div className="absolute top-0 right-0 p-32 bg-indigo-500/10 blur-[100px] rounded-full pointer-events-none"></div>
-
+            <div className="glass-panel shrink-0 p-6 bg-gradient-to-br from-indigo-500/5 to-transparent border-indigo-500/20 shadow-lg flex flex-col justify-center relative overflow-hidden">
               <div className="flex items-center justify-between mb-6 relative z-10 w-full">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 bg-indigo-500/20 rounded-xl flex items-center justify-center text-indigo-400 shadow-[0_0_15px_rgba(99,102,241,0.3)]">
@@ -11929,11 +15860,114 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
                 </div>
               </div>
             </div>
+
+            {/* COMBAT & 1v1 PROBABILITY CHARTS */}
+            {(() => {
+              const cm = analysis?.combatMetrics || {
+                firstFightWr: Number(wr1.toFixed(1)),
+                duel1v1Wr: Number(wr1.toFixed(1)),
+                firstBloodPct: 50.0,
+                goldDiff15: 0,
+                phaseCurve: { early: Number(wr1.toFixed(1)), mid: Number(wr1.toFixed(1)), late: Number(wr1.toFixed(1)) },
+                scalingEdge: 'Équilibré'
+              };
+              const curvePts = [
+                { label: 'Early (0-14m)', v: cm.phaseCurve?.early ?? wr1 },
+                { label: 'Mid (14-25m)', v: cm.phaseCurve?.mid ?? wr1 },
+                { label: 'Late (25m+)', v: cm.phaseCurve?.late ?? wr1 }
+              ];
+              const coords = curvePts.map((pt, i) => ({
+                x: 24 + i * 116,
+                y: Math.max(10, Math.min(70, 40 - (pt.v - 50) * 1.8)),
+                v: pt.v,
+                label: pt.label
+              }));
+              const linePath = `M ${coords[0].x} ${coords[0].y} L ${coords[1].x} ${coords[1].y} L ${coords[2].x} ${coords[2].y}`;
+              const areaPath = `${linePath} L ${coords[2].x} 76 L ${coords[0].x} 76 Z`;
+
+              return (
+                <div className="bg-[#0d0f17] border border-white/10 rounded-[2rem] p-6 flex flex-col gap-5 shadow-lg shrink-0">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <Swords size={16} className="text-accent-primary" />
+                      <span className="text-xs font-black uppercase tracking-widest text-white">Statistiques Combat, Premiers Échanges &amp; 1v1</span>
+                    </div>
+                    <span className="px-2.5 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[10px] font-black text-accent-primary uppercase">
+                      Avantage : {cm.scalingEdge}
+                    </span>
+                  </div>
+
+                  {/* 3 Gauges */}
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="p-3.5 rounded-2xl bg-black/35 border border-white/5 flex flex-col gap-1.5">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Premier Fight (Niv. 1-3)</span>
+                      <div className="flex items-baseline justify-between">
+                        <span className={cn("text-2xl font-black tabular-nums", cm.firstFightWr >= 50 ? "text-emerald-400" : "text-rose-400")}>{cm.firstFightWr}%</span>
+                        <span className="text-[9px] text-gray-500 font-bold">Échange</span>
+                      </div>
+                      <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                        <div className={cn("h-full rounded-full", cm.firstFightWr >= 50 ? "bg-emerald-500" : "bg-rose-500")} style={{ width: `${Math.min(100, cm.firstFightWr)}%` }} />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-black/35 border border-white/5 flex flex-col gap-1.5">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">Duel 1v1 Pur</span>
+                      <div className="flex items-baseline justify-between">
+                        <span className={cn("text-2xl font-black tabular-nums", cm.duel1v1Wr >= 50 ? "text-cyan-400" : "text-amber-400")}>{cm.duel1v1Wr}%</span>
+                        <span className="text-[9px] text-gray-500 font-bold">Winrate</span>
+                      </div>
+                      <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                        <div className={cn("h-full rounded-full", cm.duel1v1Wr >= 50 ? "bg-cyan-500" : "bg-amber-500")} style={{ width: `${Math.min(100, cm.duel1v1Wr)}%` }} />
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-black/35 border border-white/5 flex flex-col gap-1.5">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-gray-400">First Blood / @15m</span>
+                      <div className="flex items-baseline justify-between">
+                        <span className={cn("text-2xl font-black tabular-nums", cm.firstBloodPct >= 50 ? "text-blue-400" : "text-rose-400")}>{cm.firstBloodPct}%</span>
+                        <span className={cn("text-[10px] font-mono font-bold", cm.goldDiff15 >= 0 ? "text-emerald-400" : "text-rose-400")}>
+                          {cm.goldDiff15 >= 0 ? '+' : ''}{cm.goldDiff15}g
+                        </span>
+                      </div>
+                      <div className="h-1.5 bg-white/5 rounded-full overflow-hidden">
+                        <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.min(100, cm.firstBloodPct)}%` }} />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Early / Mid / Late SVG Curve */}
+                  <div className="bg-black/30 rounded-2xl p-4 border border-white/5">
+                    <div className="flex justify-between items-center mb-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">Courbe de Winrate par Phase de Partie ({champ1})</span>
+                      <span className="text-[10px] font-mono text-gray-500">Seuil 50% en pointillé</span>
+                    </div>
+                    <svg viewBox="0 0 280 86" className="w-full h-24 overflow-visible">
+                      <defs>
+                        <linearGradient id="matchupCurveGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.35" />
+                          <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.02" />
+                        </linearGradient>
+                      </defs>
+                      <line x1="16" y1="40" x2="264" y2="40" stroke="rgba(255,255,255,0.14)" strokeDasharray="4 4" strokeWidth="1" />
+                      <path d={areaPath} fill="url(#matchupCurveGrad)" />
+                      <path d={linePath} fill="none" stroke="#60a5fa" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                      {coords.map((pt, idx) => (
+                        <g key={idx}>
+                          <circle cx={pt.x} cy={pt.y} r="4.5" fill="#0d0f17" stroke="#60a5fa" strokeWidth="2.5" />
+                          <text x={pt.x} y={pt.y - 9} textAnchor="middle" fill="#e5e7eb" fontSize="9.5" fontWeight="900">{pt.v}%</text>
+                          <text x={pt.x} y="84" textAnchor="middle" fill="#9ca3af" fontSize="8" fontWeight="700">{pt.label}</text>
+                        </g>
+                      ))}
+                    </svg>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Right Hero Card */}
-          <div className="col-span-3 flex flex-col gap-5 h-full overflow-y-auto custom-scrollbar pr-1" >
-            <div className="relative shrink-0 h-[380px] rounded-[2.5rem] overflow-hidden border border-white/10 shadow-2xl group neo-glow-red">
+          <div className="col-span-3 flex flex-col gap-5 h-full overflow-y-auto custom-scrollbar p-2" >
+            <div className="relative shrink-0 h-[380px] rounded-[2.5rem] overflow-hidden border border-white/15 shadow-lg group">
               <img 
                 src={`https://cdn.communitydragon.org/latest/champion/${normalizeChampName(champ2)}/splash-art/centered`} 
                 className="w-full h-full object-cover object-center opacity-70 group-hover:opacity-100 transition-all duration-1000 group-hover:scale-110" 
@@ -11949,7 +15983,7 @@ function MatchupsView({ t, championList, ddragonVersion, onOpenUrl }) {
               </div>
             </div>
 
-            <div className="glass-panel p-6 bg-red-500/5 border-red-500/20 mb-4 scale-in-center">
+            <div className="glass-panel shrink-0 p-6 bg-red-500/5 border-red-500/20 mb-4 scale-in-center">
               <h4 className="flex items-center justify-end gap-2 text-red-400 font-black text-[10px] uppercase tracking-widest mb-4">
                 {t('title_to_avoid')} <XOctagon size={14} />
               </h4>
@@ -12014,7 +16048,7 @@ function ChampionSelector({ onSelect, onClose, championList, t }) {
   const filtered = champs.filter(c => c.name.toLowerCase().includes(search.toLowerCase()));
 
   // Get latest version from parent if possible, defaulting to recent
-  const version = "15.1.1";
+  const version = "16.23.1";
 
   return (
     <div className="absolute inset-0 z-[100] bg-black/60 dark:bg-black/80 backdrop-blur-2xl p-8 flex flex-col animate-in fade-in duration-300">
@@ -12090,109 +16124,70 @@ function EsportsView({ t, prefetchedData }) {
   const [activeChannel, setActiveChannel] = useState('riotgames');
   const [browserUrl, setBrowserUrl] = useState(null);
   const [upcomingMatches, setUpcomingMatches] = useState(prefetchedData?.esportsSchedule || []);
+  const [leagueFilter, setLeagueFilter] = useState('ALL');
   const [news, setNews] = useState(prefetchedData?.esportsNews || []);
   const [rankings, setRankings] = useState([]);
+  const [intlEvents, setIntlEvents] = useState([]);
+  const [selectedIntlEvent, setSelectedIntlEvent] = useState('worlds');
   const [loadingSchedule, setLoadingSchedule] = useState(!prefetchedData?.esportsSchedule);
   const [loadingNews, setLoadingNews] = useState(!prefetchedData?.esportsNews);
   const [loadingRankings, setLoadingRankings] = useState(true);
 
   useEffect(() => {
     const fetchEsportsData = async (force = false) => {
-      // If we don't have prefetched data or it's old (e.g. > 5 min), fetch fresh
       const isStale = force || !prefetchedData?.timestamp || (Date.now() - prefetchedData.timestamp > 300000);
 
       try {
-        if (!prefetchedData?.esportsSchedule || isStale) {
-          const [schedule, newsData, topLives, rankingsData] = await Promise.all([
-            window.ipcRenderer.invoke('scraper:get-esports-schedule'),
-            window.ipcRenderer.invoke('scraper:get-esports-news'),
-            window.ipcRenderer.invoke('scraper:get-top-live-streams'),
-            window.ipcRenderer.invoke('scraper:get-esports-rankings')
-          ]);
+        const [schedule, newsData, topLives, rankingsData, eventsData] = await Promise.all([
+          window.ipcRenderer.invoke('scraper:get-esports-schedule').catch(() => null),
+          (!prefetchedData?.esportsNews || isStale) ? window.ipcRenderer.invoke('scraper:get-esports-news').catch(() => null) : Promise.resolve(prefetchedData.esportsNews),
+          (!prefetchedData?.topLives || isStale) ? window.ipcRenderer.invoke('scraper:get-top-live-streams').catch(() => null) : Promise.resolve(prefetchedData.topLives),
+          window.ipcRenderer.invoke('scraper:get-esports-rankings').catch(() => null),
+          window.ipcRenderer.invoke('scraper:get-international-events').catch(() => null)
+        ]);
 
-          if (Array.isArray(schedule)) setUpcomingMatches(schedule);
-          if (newsData && newsData.length > 0) setNews(newsData);
+        if (Array.isArray(schedule) && schedule.length > 0) setUpcomingMatches(schedule);
+        if (newsData && newsData.length > 0) setNews(newsData);
+        if (Array.isArray(eventsData) && eventsData.length > 0) setIntlEvents(eventsData);
 
-          if (Array.isArray(rankingsData)) {
-            let flatRanks = [];
-            rankingsData.forEach(r => {
-              if (r.rankings && Array.isArray(r.rankings)) {
-                r.rankings.forEach(team => {
-                  flatRanks.push({
-                    rank: team.rank,
-                    name: team.team,
-                    league: r.league,
-                    wins: parseInt(team.score?.split('-')[0] || 0),
-                    losses: parseInt(team.score?.split('-')[1] || 0),
-                    points: team.winrate
-                  });
+        if (Array.isArray(rankingsData)) {
+          const flatRanks = [];
+          rankingsData.forEach(r => {
+            if (r.rankings && Array.isArray(r.rankings)) {
+              r.rankings.forEach(team => {
+                flatRanks.push({
+                  rank: team.rank,
+                  name: team.team,
+                  league: r.league,
+                  leagueLogo: r.leagueLogo,
+                  wins: parseInt(team.score?.split('-')[0] || 0, 10),
+                  losses: parseInt(team.score?.split('-')[1] || 0, 10),
+                  points: team.winrate
                 });
-              } else if (r.name) {
-                flatRanks.push(r);
-              }
-            });
-            setRankings(flatRanks);
-          }
-
-          // Auto-detect live channel
-          let bestLive = null;
-          if (schedule && schedule.length > 0) {
-            const liveMatch = schedule.find(m => m.time && m.time.toLowerCase().includes('live'));
-            if (liveMatch && liveMatch.league) {
-              const leagueLower = liveMatch.league.toLowerCase();
-              if (['lec', 'lck', 'lpl', 'lcs'].includes(leagueLower)) bestLive = leagueLower;
-              else if (leagueLower.includes('otp')) bestLive = 'otplol_';
+              });
+            } else if (r.name) {
+              flatRanks.push(r);
             }
-          }
+          });
+          setRankings(flatRanks);
+        }
 
-          if (!bestLive && topLives && topLives.length > 0) {
-            const isRiotLive = topLives.find(s => s.id === 'riotgames');
-            bestLive = isRiotLive ? 'riotgames' : topLives[0].id;
-          }
-
-          if (bestLive) setActiveChannel(bestLive);
-        } else {
-          // We have valid prefetched data, but maybe still want to detect bestLive
-          const schedule = prefetchedData.esportsSchedule;
-          const topLives = prefetchedData.topLives;
-          let bestLive = null;
-          const liveMatch = schedule?.find(m => m.time && m.time.toLowerCase().includes('live'));
+        let bestLive = null;
+        const activeSched = Array.isArray(schedule) && schedule.length > 0 ? schedule : prefetchedData?.esportsSchedule;
+        if (activeSched && activeSched.length > 0) {
+          const liveMatch = activeSched.find(m => m.time && m.time.toLowerCase().includes('live'));
           if (liveMatch && liveMatch.league) {
             const leagueLower = liveMatch.league.toLowerCase();
             if (['lec', 'lck', 'lpl', 'lcs'].includes(leagueLower)) bestLive = leagueLower;
             else if (leagueLower.includes('otp')) bestLive = 'otplol_';
           }
-          if (!bestLive && topLives && topLives.length > 0) {
-            const isRiotLive = topLives.find(s => s.id === 'riotgames');
-            bestLive = isRiotLive ? 'riotgames' : topLives[0].id;
-          }
-          if (bestLive) setActiveChannel(bestLive);
         }
 
-        // Since prefetchedData probably didn't include rankings initially, fetch it independently if it's empty
-        if (rankings.length === 0) {
-          const r = await window.ipcRenderer.invoke('scraper:get-esports-rankings');
-          if (Array.isArray(r)) {
-            let flatRanks = [];
-            r.forEach(rv => {
-              if (rv.rankings && Array.isArray(rv.rankings)) {
-                rv.rankings.forEach(team => {
-                  flatRanks.push({
-                    rank: team.rank,
-                    name: team.team,
-                    league: rv.league,
-                    wins: parseInt(team.score?.split('-')[0] || 0),
-                    losses: parseInt(team.score?.split('-')[1] || 0),
-                    points: team.winrate
-                  });
-                });
-              } else if (rv.name) {
-                flatRanks.push(rv);
-              }
-            });
-            setRankings(flatRanks);
-          }
+        if (!bestLive && topLives && topLives.length > 0) {
+          const isRiotLive = topLives.find(s => s.id === 'riotgames');
+          bestLive = isRiotLive ? 'riotgames' : topLives[0].id;
         }
+        if (bestLive) setActiveChannel(bestLive);
       } catch (err) {
         console.error("Failed to fetch esports data:", err);
       } finally {
@@ -12202,14 +16197,8 @@ function EsportsView({ t, prefetchedData }) {
       }
     };
 
-    // Initial fetch
     fetchEsportsData(false);
-
-    // Periodic fetch every 5 minutes while on tab
-    const interval = setInterval(() => {
-      fetchEsportsData(true);
-    }, 300000);
-
+    const interval = setInterval(() => fetchEsportsData(true), 300000);
     return () => clearInterval(interval);
   }, [t, prefetchedData]);
 
@@ -12375,7 +16364,14 @@ function EsportsView({ t, prefetchedData }) {
                               </div>
                             </td>
                             <td className="py-3 px-4 text-center">
-                              {team.league ? <span className="text-[10px] font-bold px-2 py-1 bg-black/5 dark:bg-white/5 rounded text-gray-600 dark:text-gray-300">{team.league}</span> : '-'}
+                              {team.league ? (
+                                <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 bg-black/5 dark:bg-white/5 border border-white/10 rounded-lg text-gray-600 dark:text-gray-200">
+                                  {team.leagueLogo && (
+                                    <img src={team.leagueLogo} alt={team.league} className="w-4 h-4 object-contain shrink-0" onError={(e) => { e.target.style.display = 'none'; }} />
+                                  )}
+                                  <span>{team.league}</span>
+                                </span>
+                              ) : '-'}
                             </td>
                             {hasWL && (
                               <td className="py-3 px-4 text-center font-mono text-sm">
@@ -12389,7 +16385,7 @@ function EsportsView({ t, prefetchedData }) {
                               </td>
                             )}
                             {hasPoints && (
-                              <td className="py-3 px-4 text-right font-mono text-gray-600 dark:text-gray-400 font-medium">{team.points}</td>
+                              <td className="py-3 px-4 text-right font-mono text-gray-600 dark:text-gray-300 font-bold">{team.points}</td>
                             )}
                           </tr>
                         ))}
@@ -12406,6 +16402,77 @@ function EsportsView({ t, prefetchedData }) {
               )}
             </div>
           </div>
+
+          {/* International Events Standings (Worlds, MSI, First Stand) */}
+          {intlEvents.length > 0 && (() => {
+            const activeEv = intlEvents.find(ev => ev.id === selectedIntlEvent) || intlEvents[0];
+            return (
+              <div className="glass-panel p-6 flex flex-col shrink-0 gap-4">
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <h3 className="font-bold text-gray-900 dark:text-gray-100 text-xl flex items-center gap-2">
+                    <Globe size={20} className="text-accent-primary" /> Événements Internationaux
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    {intlEvents.map(ev => (
+                      <button
+                        key={ev.id}
+                        onClick={() => setSelectedIntlEvent(ev.id)}
+                        className={cn(
+                          "flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-black uppercase border transition-all cursor-pointer",
+                          selectedIntlEvent === ev.id
+                            ? "bg-accent-primary text-black border-transparent shadow-sm"
+                            : "bg-white/5 text-gray-400 border-white/10 hover:text-white hover:border-white/25"
+                        )}
+                      >
+                        {ev.logo && <img src={ev.logo} alt={ev.title} className="w-4 h-4 object-contain" onError={(e) => { e.target.style.display = 'none'; }} />}
+                        <span>{ev.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeEv && (
+                  <div className="bg-black/20 rounded-2xl border border-white/10 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-white/[0.02]">
+                      <div className="flex items-center gap-3">
+                        {activeEv.logo && <img src={activeEv.logo} alt={activeEv.title} className="w-7 h-7 object-contain" />}
+                        <div>
+                          <div className="text-sm font-black text-white uppercase">{activeEv.title}</div>
+                          <div className="text-[10px] font-bold text-white/45 uppercase">{activeEv.status}</div>
+                        </div>
+                      </div>
+                    </div>
+                    {activeEv.standings?.length > 0 ? (
+                      <div className="divide-y divide-white/5">
+                        {activeEv.standings.map((row, idx) => (
+                          <div key={idx} className="flex items-center justify-between px-4 py-2.5 hover:bg-white/[0.03] transition-colors">
+                            <div className="flex items-center gap-3">
+                              <span className={cn(
+                                "w-9 text-xs font-black tabular-nums",
+                                String(row.place).includes('1') ? "text-amber-400" : String(row.place).includes('2') ? "text-gray-300" : "text-white/50"
+                              )}>{row.place}</span>
+                              <img
+                                src={row.logo || getTeamLogo((row.team || '').toLowerCase().replace(/\s+/g, '-'), row.team || 'TM')}
+                                className="w-6 h-6 object-contain rounded"
+                                onError={(e) => { e.target.onerror = null; e.target.src = getTeamLogo('none', row.team || 'TM'); }}
+                              />
+                              <span className="text-xs font-bold text-white">{row.team}</span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              {row.result && <span className="text-[11px] font-mono text-white/70">{row.result}</span>}
+                              {row.prize && <span className="text-[11px] font-black text-emerald-400 tabular-nums">{row.prize}</span>}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="py-6 text-center text-xs font-bold text-white/40 uppercase">Classement officiel en attente pour cette édition</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Sidebar News & Schedule */}
@@ -12413,38 +16480,123 @@ function EsportsView({ t, prefetchedData }) {
         <div className="col-span-4 flex flex-col gap-4 h-full overflow-hidden">
 
           {/* Schedule */}
-          <div className="glass-panel p-6 flex flex-col gap-4 max-h-[50%]">
-            <div className="flex justify-between items-center bg-black/5 dark:bg-black/20 p-3 rounded-lg border border-gray-200 dark:border-white/5">
-              <h3 className="font-bold text-gray-900 dark:text-gray-100 text-lg">{t('upcoming_matches')}</h3>
-              <Globe size={16} className="text-gray-500" />
-            </div>
+          {(() => {
+            const MAIN_ESPORTS_LEAGUES = ['Worlds', 'LCK', 'LEC', 'LPL', 'LCP', 'LCS', 'CBLOL'];
+            const confirmedMatches = (upcomingMatches || []).filter(m => {
+              const t1 = String(m.team1 || '').trim().toUpperCase();
+              const t2 = String(m.team2 || '').trim().toUpperCase();
+              return t1 && t2 && t1 !== 'TBD' && t2 !== 'TBD';
+            });
+            const matchesLeagueKey = (m, key) => {
+              if (key === 'ALL') return true;
+              if (m.primaryLeague && m.primaryLeague.toLowerCase() === key.toLowerCase()) return true;
+              return String(m.league || '').toLowerCase() === key.toLowerCase();
+            };
+            const otherLeagues = [...new Set(
+              confirmedMatches
+                .map(m => m.league)
+                .filter(Boolean)
+                .filter(lg => !MAIN_ESPORTS_LEAGUES.some(p => p.toLowerCase() === lg.toLowerCase()))
+            )].sort((a, b) => a.localeCompare(b));
+            const visibleMatches = leagueFilter === 'ALL'
+              ? confirmedMatches
+              : confirmedMatches.filter(m => matchesLeagueKey(m, leagueFilter));
+            return (
+              <div className="glass-panel p-6 flex flex-col gap-3 max-h-[54%]">
+                <div className="flex justify-between items-center gap-2 bg-black/5 dark:bg-black/20 p-3 rounded-lg border border-gray-200 dark:border-white/5">
+                  <h3 className="font-bold text-gray-900 dark:text-gray-100 text-lg truncate">{t('upcoming_matches')}</h3>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <select
+                      value={leagueFilter}
+                      onChange={(e) => setLeagueFilter(e.target.value)}
+                      className="bg-[#0e121b] border border-white/15 hover:border-accent-primary/50 rounded-lg px-2.5 py-1 text-[11px] font-bold text-gray-100 focus:outline-none focus:border-accent-primary max-w-[175px] truncate cursor-pointer"
+                    >
+                      <option value="ALL" className="bg-[#0e121b] text-gray-100">Toutes les ligues ({confirmedMatches.length})</option>
+                      <optgroup label="Compétitions Principales" className="bg-[#0e121b] text-amber-400">
+                        {MAIN_ESPORTS_LEAGUES.map(lg => {
+                          const cnt = confirmedMatches.filter(m => matchesLeagueKey(m, lg)).length;
+                          return (
+                            <option key={lg} value={lg} className="bg-[#0e121b] text-gray-100">
+                              {lg}{cnt > 0 ? ` (${cnt})` : ''}
+                            </option>
+                          );
+                        })}
+                      </optgroup>
+                      {otherLeagues.length > 0 && (
+                        <optgroup label="Autres Ligues" className="bg-[#0e121b] text-gray-400">
+                          {otherLeagues.map(lg => (
+                            <option key={lg} value={lg} className="bg-[#0e121b] text-gray-100">{lg}</option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                    <Globe size={16} className="text-gray-500 shrink-0" />
+                  </div>
+                </div>
 
-            <div className="overflow-y-auto space-y-3 pr-2 custom-scrollbar flex-1 min-h-0">
-              {loadingSchedule ? (
-                <div className="flex flex-col items-center justify-center h-40 gap-3 opacity-50">
-                  <RefreshCw size={24} className="animate-spin text-accent-primary" />
-                  <span className="text-xs font-bold uppercase tracking-widest">{t('sync_data')}</span>
+                {/* Tier-1 Quick Competition Filter Chips */}
+                <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1 shrink-0">
+                  <button
+                    onClick={() => setLeagueFilter('ALL')}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer",
+                      leagueFilter === 'ALL'
+                        ? "bg-accent-primary/20 text-accent-primary border-accent-primary/50"
+                        : "bg-white/5 text-white/55 border-white/10 hover:text-white hover:border-white/20"
+                    )}
+                  >
+                    Toutes
+                  </button>
+                  {MAIN_ESPORTS_LEAGUES.map(lg => {
+                    const cnt = confirmedMatches.filter(m => matchesLeagueKey(m, lg)).length;
+                    const active = leagueFilter === lg;
+                    return (
+                      <button
+                        key={lg}
+                        onClick={() => setLeagueFilter(active ? 'ALL' : lg)}
+                        className={cn(
+                          "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border transition-all shrink-0 cursor-pointer flex items-center gap-1",
+                          active
+                            ? "bg-amber-500/20 text-amber-300 border-amber-400/50"
+                            : "bg-white/5 text-white/60 border-white/10 hover:text-white hover:border-white/20"
+                        )}
+                      >
+                        <span>{lg}</span>
+                        {cnt > 0 && <span className="text-[9px] opacity-60">{cnt}</span>}
+                      </button>
+                    );
+                  })}
                 </div>
-              ) : upcomingMatches.length > 0 ? (
-                upcomingMatches.map((m, idx) => (
-                  <MatchScheduleItem
-                    key={idx}
-                    team1={m.team1 || 'TBD'} logo1={m.logo1 || getTeamLogo((m.team1 || 'TBD').toLowerCase().replace(/\s+/g, '-'), m.team1 || 'TBD')}
-                    team2={m.team2 || 'TBD'} logo2={m.logo2 || getTeamLogo((m.team2 || 'TBD').toLowerCase().replace(/\s+/g, '-'), m.team2 || 'TBD')}
-                    time={m.time} date={m.date} league={m.league}
-                    highlight={idx === 0}
-                    url={m.url}
-                    onOpenUrl={setBrowserUrl}
-                  />
-                ))
-              ) : (
-                <div className="text-center py-10 opacity-40">
-                  <Globe size={32} className="mx-auto mb-2" />
-                  <p className="text-xs font-bold">{t('no_match_found')}</p>
+
+                <div className="overflow-y-auto space-y-3 pr-2 custom-scrollbar flex-1 min-h-0">
+                  {loadingSchedule ? (
+                    <div className="flex flex-col items-center justify-center h-40 gap-3 opacity-50">
+                      <RefreshCw size={24} className="animate-spin text-accent-primary" />
+                      <span className="text-xs font-bold uppercase tracking-widest">{t('sync_data')}</span>
+                    </div>
+                  ) : visibleMatches.length > 0 ? (
+                    visibleMatches.map((m, idx) => (
+                      <MatchScheduleItem
+                        key={idx}
+                        team1={m.team1} logo1={m.logo1 || getTeamLogo(m.team1.toLowerCase().replace(/\s+/g, '-'), m.team1)}
+                        team2={m.team2} logo2={m.logo2 || getTeamLogo(m.team2.toLowerCase().replace(/\s+/g, '-'), m.team2)}
+                        time={m.time} date={m.date} league={m.league} leagueLogo={m.leagueLogo} bestOf={m.bestOf}
+                        completed={m.completed} score={m.score}
+                        highlight={m.time === 'LIVE' || (!m.completed && idx === 0)}
+                        url={m.url}
+                        onOpenUrl={setBrowserUrl}
+                      />
+                    ))
+                  ) : (
+                    <div className="text-center py-10 opacity-40">
+                      <Globe size={32} className="mx-auto mb-2" />
+                      <p className="text-xs font-bold">{t('no_match_found')}</p>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+            );
+          })()}
 
           {/* News */}
           <div className="flex-1 glass-panel p-6 flex flex-col min-h-0">
@@ -12522,34 +16674,58 @@ function BrowserOverlay({ url, onClose }) {
   )
 }
 
-function MatchScheduleItem({ team1, team2, logo1, logo2, time, date, league, highlight, url, onOpenUrl }) {
+function MatchScheduleItem({ team1, team2, logo1, logo2, time, date, league, leagueLogo, bestOf, completed, score, highlight, url, onOpenUrl }) {
+  const isLive = String(time || '').toUpperCase() === 'LIVE';
+  const isDone = Boolean(completed || String(time || '').toUpperCase() === 'TERMINE');
+  const boLabel = bestOf ? (String(bestOf).toUpperCase().startsWith('BO') ? String(bestOf).toUpperCase() : `BO${bestOf}`) : null;
   return (
-    <div onClick={() => onOpenUrl(url)} className={cn("group flex flex-col p-3 rounded-xl border transition-all hover:bg-white dark:bg-white/5 relative overflow-hidden gap-2 cursor-pointer", highlight ? "bg-accent-primary/10 border-accent-primary/30" : "bg-black/5 dark:bg-black/20 border-gray-200 dark:border-white/5")}>
-      {highlight && <div className="absolute left-0 top-0 bottom-0 w-1 bg-accent-primary"></div>}
+    <div onClick={() => onOpenUrl(url)} className={cn("group flex flex-col p-3 rounded-xl border transition-all hover:bg-white/5 relative overflow-hidden gap-2 cursor-pointer", isLive ? "bg-rose-500/10 border-rose-500/30" : highlight ? "bg-accent-primary/10 border-accent-primary/30" : "bg-black/5 dark:bg-black/20 border-gray-200 dark:border-white/5")}>
+      {(highlight || isLive) && <div className={cn("absolute left-0 top-0 bottom-0 w-1 z-20", isLive ? "bg-rose-500 animate-pulse" : "bg-accent-primary")}></div>}
 
-      {/* Time & League Header */}
-      <div className="flex justify-between items-center text-[10px] uppercase font-black text-white/30 border-b border-gray-200 dark:border-white/5 pb-2 mb-1 group-hover:text-accent-primary transition-colors">
-        <div className="flex items-center gap-2">
-          <span className="bg-white/5 px-1.5 py-0.5 rounded text-white/60">{league}</span>
-          <ExternalLink size={10} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+      {/* Top-Left Competition Logo Watermark with Smooth Right-Edge Fade */}
+      {leagueLogo && (
+        <div
+          className="absolute top-0 left-0 w-28 h-14 pointer-events-none overflow-hidden rounded-tl-xl opacity-45 z-0"
+          style={{
+            WebkitMaskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 45%, rgba(0,0,0,0) 100%)',
+            maskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 45%, rgba(0,0,0,0) 100%)'
+          }}
+        >
+          <img
+            src={leagueLogo}
+            alt={league}
+            className="w-20 h-14 object-contain object-left-top p-1.5"
+            onError={(e) => { e.target.style.display = 'none'; }}
+          />
         </div>
-        <span className="font-mono">
-          {date !== "Upcoming" && date !== "TBD" ? date : ""}
-          {date !== "Upcoming" && date !== "TBD" && time && time !== "TBD" ? ` • ` : ""}
-          {time !== "TBD" && time ? time : ""}
+      )}
+
+      {/* Time & Header */}
+      <div className="relative z-10 flex justify-between items-center text-[10px] uppercase font-black text-gray-500 dark:text-white/40 border-b border-gray-200 dark:border-white/5 pb-2 mb-1 group-hover:text-accent-primary transition-colors">
+        <div className="flex items-center gap-1.5 min-w-0 pl-14">
+          {!leagueLogo && <span className="text-gray-300 truncate">{league}</span>}
+          <ExternalLink size={10} className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+        </div>
+        <span className={cn("font-mono flex items-center gap-1.5 shrink-0 ml-2", isLive && "text-rose-500 font-black")}>
+          {isLive && <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />}
+          {!isLive && date !== "Upcoming" && date !== "TBD" ? date : ""}
+          {!isLive && date !== "Upcoming" && date !== "TBD" && time && time !== "TBD" ? ` • ` : ""}
+          {isDone ? "TERMINÉ" : (time !== "TBD" && time ? time : "")}
         </span>
       </div>
 
       {/* Matchup Layout */}
-      <div className="grid grid-cols-7 items-center gap-1">
+      <div className="relative z-10 grid grid-cols-7 items-center gap-1">
         {/* Team 1 */}
         <div className="col-span-3 flex items-center justify-start gap-2 overflow-hidden">
           <img src={logo1} className="w-7 h-7 object-contain shrink-0 drop-shadow-lg rounded-md" onError={(e) => { e.target.onerror = null; const v = team1 ? team1.substring(0, 2).toUpperCase() : 'VS'; e.target.src = `https://ui-avatars.com/api/?name=${v}&background=141726&color=fff&size=64&bold=true&font-size=0.4`; }} />
           <span className="font-bold text-[13px] text-gray-900 dark:text-gray-100 truncate">{team1}</span>
         </div>
 
-        {/* VS */}
-        <div className="col-span-1 text-center text-[10px] font-black text-white/20 bg-black/5 dark:bg-black/20 rounded-lg py-1 border border-white/5">VS</div>
+        {/* VS / Score */}
+        <div className={cn("col-span-1 text-center text-[10px] font-black rounded-lg py-1 border", score ? "text-amber-300 bg-amber-500/10 border-amber-500/20 tabular-nums" : "text-white/30 bg-black/5 dark:bg-black/25 border-white/5")}>
+          {score || 'VS'}
+        </div>
 
         {/* Team 2 */}
         <div className="col-span-3 flex items-center justify-end gap-2 overflow-hidden text-right">
@@ -12833,13 +17009,24 @@ function CollectionsView({ t, panelClass, ddragonVersion, currentUser, championL
         <div className="flex-1 flex items-center justify-center gap-12">
           {activeSubTab === 'skins' && (
             <>
-              <div className="flex flex-col items-center">
-                <div className="flex items-center gap-2">
-                  <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-6 h-6 drop-shadow-md" />
-                  <span className="text-4xl font-black text-gray-900 dark:text-gray-100 tracking-tighter drop-shadow-xl">{totalSkinValue.toLocaleString()}</span>
+              <OracleTooltip
+                title={`${totalSkinValue.toLocaleString()} RP`}
+                subtitle="Estimation de la collection"
+                statsRows={[
+                  `≈ ${(totalSkinValue * 0.00796).toFixed(2)} € (EUR)`,
+                  `≈ $${(totalSkinValue * 0.00796).toFixed(2)} (USD)`
+                ]}
+                description="Équivalent calculé selon le barème standard Riot Games (1 380 RP = 10,99 € / 10,99 $)."
+                widthClass="w-64"
+              >
+                <div className="flex flex-col items-center cursor-help">
+                  <div className="flex items-center gap-2">
+                    <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-6 h-6 drop-shadow-md" />
+                    <span className="text-4xl font-black text-gray-900 dark:text-gray-100 tracking-tighter drop-shadow-xl">{totalSkinValue.toLocaleString()}</span>
+                  </div>
+                  <span className="text-[10px] text-gray-900 dark:text-gray-100/30 font-bold uppercase tracking-widest">Valeur des Skins</span>
                 </div>
-                <span className="text-[10px] text-gray-900 dark:text-gray-100/30 font-bold uppercase tracking-widest">Valeur des Skins</span>
-              </div>
+              </OracleTooltip>
 
               <div className="w-px h-10 bg-white/10"></div>
 
@@ -12971,10 +17158,23 @@ function CollectionsView({ t, panelClass, ddragonVersion, currentUser, championL
                         </div>
 
                         {item.cost > 0 && (
-                          <div className="flex items-center gap-1 bg-black/5 dark:bg-black/60 px-2 py-0.5 rounded-full border border-gray-200 dark:border-white/10 backdrop-blur-md">
-                            <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-3 h-3" />
-                            <span className="text-[10px] font-bold text-gray-200">{item.cost}</span>
-                          </div>
+                          <OracleTooltip
+                            title={`${item.cost} RP`}
+                            subtitle="Valeur en boutique"
+                            statsRows={[
+                              `≈ ${(item.cost * 0.00796).toFixed(2)} € (EUR)`,
+                              `≈ $${(item.cost * 0.00796).toFixed(2)} (USD)`
+                            ]}
+                            widthClass="w-56"
+                          >
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="flex items-center gap-1 bg-black/5 dark:bg-black/60 px-2 py-0.5 rounded-full border border-gray-200 dark:border-white/10 backdrop-blur-md cursor-help hover:border-amber-400/50 transition-colors"
+                            >
+                              <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-3 h-3" />
+                              <span className="text-[10px] font-bold text-gray-200">{item.cost}</span>
+                            </div>
+                          </OracleTooltip>
                         )}
                       </div>
                     </div>
@@ -13031,10 +17231,20 @@ function CollectionsView({ t, panelClass, ddragonVersion, currentUser, championL
                   <div className="flex items-center gap-4">
                     <span className="text-sm font-bold text-gray-900 dark:text-gray-100/60 uppercase tracking-widest">{selectedAsset.champion || t('unknown')}</span>
                     {selectedAsset.cost > 0 && (
-                      <div className="flex items-center gap-2 bg-black/5 dark:bg-black/60 px-3 py-1 rounded-full border border-gray-200 dark:border-white/10 backdrop-blur-md">
-                        <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-4 h-4" />
-                        <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{selectedAsset.cost}</span>
-                      </div>
+                      <OracleTooltip
+                        title={`${selectedAsset.cost} RP`}
+                        subtitle="Équivalence réelle"
+                        statsRows={[
+                          `≈ ${(selectedAsset.cost * 0.00796).toFixed(2)} €`,
+                          `≈ $${(selectedAsset.cost * 0.00796).toFixed(2)}`
+                        ]}
+                        widthClass="w-56"
+                      >
+                        <div className="pointer-events-auto flex items-center gap-2 bg-black/5 dark:bg-black/60 px-3 py-1 rounded-full border border-gray-200 dark:border-white/10 backdrop-blur-md cursor-help">
+                          <img src="https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/icon-rp-72.png" className="w-4 h-4" />
+                          <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{selectedAsset.cost}</span>
+                        </div>
+                      </OracleTooltip>
                     )}
                   </div>
                 </div>
@@ -13058,7 +17268,7 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
   const [loading, setLoading] = useState(true);
   const [region, setRegion] = useState('EUW');
 
-  const regions = ['EUW', 'KR', 'NA', 'EUNE', 'BR', 'TR']; // etc.
+  const regions = ['EUW', 'KR', 'NA', 'EUNE', 'BR', 'TR', 'JP', 'TW', 'LAN', 'LAS', 'OCE', 'RU'];
 
   useEffect(() => {
     let active = true;
@@ -13090,13 +17300,13 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
         </div>
 
         {/* Region Selector */}
-        <div className="flex flex-wrap bg-gray-100 dark:bg-[#1C1C21] rounded-xl p-1 shadow-inner border border-gray-200 dark:border-white/5">
+        <div className="flex flex-wrap gap-0.5 bg-gray-100 dark:bg-[#1C1C21] rounded-xl p-1 shadow-inner border border-gray-200 dark:border-white/5">
           {regions.map(r => (
             <button
               key={r}
               onClick={() => setRegion(r)}
               className={cn(
-                "px-4 py-2 rounded-lg text-sm font-black transition-all duration-300",
+                "px-3 py-1.5 rounded-lg text-xs font-black transition-all duration-300",
                 region === r
                   ? "bg-white dark:bg-white/10 text-accent-primary shadow-[0_4px_12px_rgba(0,0,0,0.1)]"
                   : "text-gray-500 hover:text-gray-900 dark:hover:text-gray-200"
@@ -13109,7 +17319,7 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 pb-4">
+      <div className="flex-1 overflow-y-auto custom-scrollbar pl-3 pr-4 pt-1 pb-6">
         {loading ? (
           <GlobalFullScreenLoader text="CLASSEMENTS" subtext="CHARGEMENT DU LADDER..." />
         ) : !data || data.length === 0 ? (
@@ -13119,12 +17329,12 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
             <div className="text-xs text-gray-500 mt-2">Vérifiez votre connexion ou essayez une autre région.</div>
           </div>
         ) : (
-          <div className="flex flex-col gap-2 relative">
+          <div className="flex flex-col gap-2.5 relative px-1.5 py-1">
             {/* Table Header */}
             <div className="sticky top-0 bg-[#F9FAFB] dark:bg-[#0c0c0e] z-20 flex items-center px-6 py-3 text-[11px] font-black uppercase tracking-widest text-gray-500 rounded-lg mb-2 shadow-sm border border-gray-100 dark:border-white/5">
               <div className="w-16 text-center">Rang</div>
               <div className="flex-1">Invocateur</div>
-              <div className="w-32 text-center">Tiers & LP</div>
+              <div className="w-44 text-center">Tiers & LP</div>
               <div className="w-48 text-right pr-2">Winrate</div>
             </div>
 
@@ -13132,19 +17342,21 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
             {data.map((player, idx) => {
               const totalGames = Math.max(1, player.wins + player.losses);
               const wr = Math.round((player.wins / totalGames) * 100);
-              const isTop3 = idx < 3;
+              const rankPos = player.rank || (idx + 1);
+              const isTop3 = rankPos <= 3;
+              const tierLabel = player.tier ? (player.tier.charAt(0).toUpperCase() + player.tier.slice(1).toLowerCase()) : 'Challenger';
 
               return (
                 <div
                   key={idx}
                   onClick={() => {
-                    setTargetSummoner({ name: player.summonerName, region: region.toLowerCase() });
+                    setTargetSummoner({ name: player.summonerName, region: region.toUpperCase(), skipLcu: true });
                     setActiveTab('profile');
                   }}
                   className={cn(
-                    "flex items-center px-6 py-4 rounded-2xl transition-all cursor-pointer group relative overflow-hidden mb-2 border",
-                    isTop3 ? "bg-white dark:bg-white/[0.04] border-accent-primary/20 hover:border-accent-primary/50 shadow-[0_4px_20px_rgba(6,182,212,0.1)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.2)] hover:scale-[1.01]"
-                      : "bg-white/50 dark:bg-black/20 border-gray-100 dark:border-white/5 hover:bg-white dark:hover:bg-white/10 hover:border-gray-200 dark:hover:border-white/10"
+                    "flex items-center px-6 py-4 rounded-2xl transition-all cursor-pointer group relative origin-center overflow-hidden mb-2 border",
+                    isTop3 ? "bg-white dark:bg-white/[0.04] border-accent-primary/20 hover:border-accent-primary/50 shadow-[0_4px_20px_rgba(6,182,212,0.1)] hover:shadow-[0_4px_20px_rgba(6,182,212,0.2)] hover:scale-[1.01] hover:z-10"
+                      : "bg-white/50 dark:bg-black/20 border-gray-100 dark:border-white/5 hover:bg-white dark:hover:bg-white/10 hover:border-gray-200 dark:hover:border-white/10 hover:scale-[1.01] hover:z-10"
                   )}
                 >
                   {/* Subtle Glow for Top 3 */}
@@ -13153,19 +17365,19 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
                   {/* Rank */}
                   <div className={cn(
                     "w-12 text-center font-black text-2xl relative z-10 transition-transform group-hover:scale-110 pr-2",
-                    idx === 0 ? "text-yellow-500 drop-shadow-[0_0_12px_rgba(234,179,8,0.5)]"
-                      : idx === 1 ? "text-gray-400 drop-shadow-[0_0_8px_rgba(156,163,175,0.5)]"
-                        : idx === 2 ? "text-amber-700 dark:text-amber-600 drop-shadow-[0_0_8px_rgba(180,83,9,0.5)]"
+                    rankPos === 1 ? "text-yellow-500 drop-shadow-[0_0_12px_rgba(234,179,8,0.5)]"
+                      : rankPos === 2 ? "text-gray-400 drop-shadow-[0_0_8px_rgba(156,163,175,0.5)]"
+                        : rankPos === 3 ? "text-amber-700 dark:text-amber-600 drop-shadow-[0_0_8px_rgba(180,83,9,0.5)]"
                           : "text-gray-400 dark:text-gray-600"
                   )}>
-                    {idx + 1}
+                    {rankPos}
                   </div>
 
                   {/* Summoner */}
                   <div className="flex-1 flex items-center gap-4 relative z-10 min-w-0 pr-4">
                     <div className="w-12 h-12 rounded-xl overflow-hidden bg-gray-200 dark:bg-black/50 shrink-0 border border-white/10 relative group-hover:scale-105 transition-transform shadow-md">
-                      <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "14.2.1"}/img/profileicon/${player.iconId || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${player.iconId || 29}.jpg` }} className="w-full h-full object-cover" />
-                      {idx === 0 && <div className="absolute inset-0 ring-2 ring-yellow-500 inset-ring rounded-xl" />}
+                      <img src={`https://ddragon.leagueoflegends.com/cdn/${ddragonVersion || "16.23.1"}/img/profileicon/${player.iconId || 29}.png`} onError={(e) => { e.target.onerror = null; e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/${player.iconId || 29}.jpg` }} className="w-full h-full object-cover" />
+                      {rankPos === 1 && <div className="absolute inset-0 ring-2 ring-yellow-500 inset-ring rounded-xl" />}
                     </div>
                     <div className="min-w-0 flex flex-col justify-center">
                       <div className={cn(
@@ -13174,19 +17386,35 @@ function RankingsView({ panelClass, setTargetSummoner, setActiveTab, ddragonVers
                       )}>
                         {player.summonerName}
                       </div>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-200 dark:bg-white/10 text-gray-500 dark:text-gray-300">
+                      <div className="flex items-center gap-1.5 mt-1">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-200 dark:bg-white/10 text-gray-600 dark:text-gray-300">
+                          <RegionFlagBadge region={region} size={11} />
                           {region}
                         </span>
+                        {player.mostRole && (
+                          <span
+                            title={getRoleLabel(player.mostRole)}
+                            className="inline-flex items-center justify-center p-1 rounded-md bg-cyan-500/15 border border-cyan-500/25 shadow-sm"
+                          >
+                            <RoleIconImg role={player.mostRole} size={14} />
+                          </span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* LP */}
-                  <div className="w-32 flex flex-col items-center justify-center relative z-10 font-mono">
-                    <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">Challenger</div>
-                    <div className="text-[17px] font-black tracking-tight text-accent-primary drop-shadow-[0_0_8px_rgba(6,182,212,0.3)]">
-                      {player.leaguePoints.toLocaleString()} <span className="text-[10px] uppercase text-gray-400">LP</span>
+                  {/* Tier Crest & LP */}
+                  <div className="w-44 flex items-center justify-center gap-2.5 relative z-10 font-mono">
+                    <img
+                      src={getRankCrestSvgUrl(player.tier || 'challenger')}
+                      alt={tierLabel}
+                      className="w-8 h-8 object-contain shrink-0 drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+                    />
+                    <div className="flex flex-col items-start justify-center leading-tight">
+                      <div className="text-[10px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">{tierLabel}</div>
+                      <div className="text-[17px] font-black tracking-tight text-accent-primary drop-shadow-[0_0_8px_rgba(6,182,212,0.3)]">
+                        {Number(player.leaguePoints || 0).toLocaleString()} <span className="text-[10px] uppercase text-gray-400">LP</span>
+                      </div>
                     </div>
                   </div>
 
@@ -13419,29 +17647,8 @@ function LiveOverlay({ t, visualMode, theme, overlaySettings: initialSettings })
       className="fixed inset-0 pointer-events-none select-none z-[9999]"
       style={{ display: 'block' }} /* Ensure it's not hidden by some weird CSS state */
     >
-      {/* Win% Widget (ALT+O) - RESTORED ORIGINAL DESIGN */}
-      {overlaySettings.winProbability !== false && (
-        <div
-          style={{ left: `${pos?.winrate?.x ?? 5}px`, top: `${pos?.winrate?.y ?? 5}%` }}
-          className="absolute bg-[#16171b] rounded-xl flex items-center p-3 pr-10 overflow-hidden shadow-[0_15px_60px_-10px_rgba(0,0,0,0.8)] border border-white/5 pointer-events-auto group touch-none"
-        >
-          {/* Left Purple Border */}
-          <div className="absolute top-0 bottom-0 left-0 w-[5px] bg-[#a855f7]"></div>
-          {/* Bottom Purple Progress */}
-          <div className="absolute bottom-0 left-0 h-[3px] bg-[#a855f7]" style={{ width: '65.2%' }}></div>
-
-          {/* Cyan Icon Box */}
-          <div className="w-[3.25rem] h-[3.25rem] rounded-xl bg-[#06b6d4] flex items-center justify-center shrink-0 ml-1.5 mr-4 shadow-inner">
-            <Activity size={28} className="text-white drop-shadow-md" strokeWidth={2} />
-          </div>
-
-          <div className="flex flex-col z-10">
-            <div className="text-[10px] font-black tracking-[0.2em] text-[#6b7280] uppercase mb-0.5">ORACLE PREDICTION</div>
-            <div className="text-white font-extrabold text-[15px] tracking-tight">Probabilité : 65.2%</div>
-            <div className="text-[11px] text-[#9ca3af] italic mt-0.5 tracking-tight truncate max-w-[200px]">Votre équipe mène la danse ! Mainte...</div>
-          </div>
-        </div>
-      )}      {/* Jungle Clear Helper / Pathing */}
+      {/* Legacy static Win% widget removed: dynamic Win% prediction is triggered explicitly via shortcut inside InGameHelper */}
+      {/* Jungle Clear Helper / Pathing */}
       {(isJungle && (overlaySettings.junglePathing || overlaySettings.jungleTimers)) && (
         <div
           style={{ left: `${pos?.jungle?.x ?? 2}%`, top: `${pos?.jungle?.y ?? 40}%` }}
@@ -13513,291 +17720,860 @@ function LiveOverlay({ t, visualMode, theme, overlaySettings: initialSettings })
   )
 }
 
-function LoadingOverlay({ t, visualMode, theme }) {
+const LoadingOverlayPlayerCard = React.memo(function LoadingOverlayPlayerCard({ p, team, t, onSelectPlayer }) {
+  const [flipped, setFlipped] = useState(false);
+  const isBlue = team === 'order';
+  const splashUrl = p.champAlias ? `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/${p.champAlias}_0.jpg` : `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/Aatrox_0.jpg`;
+  if (p.type === 'empty') {
+    return (
+      <div className="relative w-full aspect-[3.5/4.8] rounded-[2rem] overflow-hidden border border-white/10 bg-[#0d1017]/80 flex flex-col items-center justify-center text-white/25">
+        <UserCircle2 size={32} className="mb-3 opacity-20" />
+        <span className="text-[10px] font-black uppercase tracking-[0.2em]">{t('loading_empty_slot') || 'VIDE'}</span>
+      </div>
+    );
+  }
+  const isWinStreak = p.streakType === 'win';
+  const rankTier = (p.rank?.split(' ')[0] || 'unranked').toLowerCase();
+  const streakLabel = isWinStreak ? 'Série de victoires' : 'Série de défaites';
+  const streakCountLabel = isWinStreak
+    ? `${p.streak || 0} victoire${(p.streak || 0) > 1 ? 's' : ''} d'affilée`
+    : `${p.streak || 0} défaite${(p.streak || 0) > 1 ? 's' : ''} d'affilée`;
+
+  return (
+    <div
+      onClick={() => { if (!p.isBot) setFlipped(f => !f); }}
+      style={{ isolation: 'isolate', transform: 'translateZ(0)' }}
+      className={cn(
+        "relative w-full aspect-[3.5/4.8] rounded-[2rem] overflow-hidden border-2 transition-colors duration-200 group select-none",
+        !p.isBot && "cursor-pointer",
+        isBlue ? "border-blue-500/35 bg-[#0b101d] hover:border-blue-400" : "border-red-500/35 bg-[#170c11] hover:border-red-400"
+      )}
+    >
+      {p.champAlias && (
+        <img
+          src={splashUrl}
+          className={cn(
+            "absolute inset-0 w-full h-full object-cover object-top transition-opacity duration-300 pointer-events-none",
+            flipped ? "opacity-15" : "opacity-100"
+          )}
+        />
+      )}
+      {!flipped && (
+        <>
+          <div className="absolute inset-x-0 top-0 h-2/5 bg-gradient-to-b from-black/80 via-transparent to-transparent pointer-events-none" />
+          <div className="absolute inset-x-0 bottom-0 h-[66%] bg-gradient-to-t from-[#05070e] via-[#070a12]/92 to-transparent pointer-events-none" />
+        </>
+      )}
+
+      {!flipped && !p.isBot && p.streak > 1 && (
+        <div className="absolute top-3.5 left-3.5 z-20" onClick={(e) => e.stopPropagation()}>
+          <OracleTooltip
+            title={streakLabel}
+            badges={[isWinStreak ? 'ON FIRE' : 'COLD']}
+            description={streakCountLabel}
+            preferBelow
+          >
+            <div
+              className={cn(
+                "px-2.5 py-1 rounded-xl flex items-center gap-1.5 text-xs font-black border cursor-help",
+                isWinStreak
+                  ? "bg-emerald-950/90 border-emerald-400/40 text-emerald-300"
+                  : "bg-sky-950/90 border-sky-400/40 text-sky-300"
+              )}
+            >
+              {isWinStreak ? <Flame size={14} fill="currentColor" /> : <Snowflake size={14} />}
+              <span className="tabular-nums">{p.streak}</span>
+            </div>
+          </OracleTooltip>
+        </div>
+      )}
+
+      {flipped && !p.isBot ? (
+        <div className="relative z-20 h-full w-full flex flex-col justify-between p-4 rounded-[calc(2rem-2px)] overflow-hidden bg-[#080b14]/92">
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[9px] font-black uppercase tracking-widest text-white/50">Fiche {p.champName}</span>
+              <span className="text-[9px] font-bold text-accent-primary uppercase">Cliquer pour retour</span>
+            </div>
+            <OracleTooltip
+              title={p.name}
+              subtitle="Profil joueur"
+              description="Cliquez sur le pseudo pour ouvrir la fiche complète dans Oracle."
+              triggerClassName="block w-full"
+              preferBelow
+            >
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const payload = {
+                    name: p.searchName || p.name,
+                    puuid: p.puuid,
+                    region: p.region
+                  };
+                  if (onSelectPlayer) onSelectPlayer(payload);
+                  else window.ipcRenderer?.send('app:navigate-to-profile', payload);
+                }}
+                className="text-left text-base font-black text-white hover:text-yellow-400 transition-colors truncate block w-full underline decoration-white/25 hover:decoration-yellow-400 cursor-pointer"
+              >
+                {p.name}
+              </button>
+            </OracleTooltip>
+            <div className="mt-2.5 p-2.5 rounded-2xl bg-white/[0.06] border border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-white/60 font-bold">WR sur {p.champName}</span>
+                <span className={cn("font-black", (p.champWr ?? 50) >= 52 ? "text-emerald-400" : (p.champWr ?? 50) < 48 ? "text-rose-400" : "text-white")}>
+                  {p.champWr !== null && p.champWr !== undefined ? `${p.champWr}% (${p.champWins}V-${p.champLosses}D)` : 'Pas assez de games'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-white/60 font-bold">KDA moyen</span>
+                <span className="font-black text-amber-300 tabular-nums">{p.champKda || '0.0'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-[9px] font-black uppercase tracking-widest text-white/45">Style &amp; Profil</div>
+            <div className="flex flex-wrap gap-1.5">
+              {p.tags && p.tags.length > 0 ? p.tags.map((tg, idx) => {
+                const label = typeof tg === 'string' ? tg : tg.label;
+                const desc = typeof tg === 'string'
+                  ? `Indicateur calculé sur les dernières parties de ${p.name}.`
+                  : (tg.desc || `Indicateur de style de jeu pour ${p.name}.`);
+                const sub = typeof tg === 'string' ? 'Style de jeu' : (tg.subtitle || 'Tag Profil');
+                const tone = typeof tg === 'object' && tg.tone ? tg.tone : 'bg-white/10 border-white/15 text-white/90';
+                return (
+                  <OracleTooltip key={idx} title={label} subtitle={sub} description={desc} widthClass="w-64">
+                    <span className={cn("px-2 py-0.5 rounded-lg text-[10px] font-bold border cursor-help transition-transform hover:scale-105", tone)}>
+                      {label}
+                    </span>
+                  </OracleTooltip>
+                );
+              }) : (
+                <span className="text-[10px] text-white/50 italic">Profil standard</span>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="absolute inset-0 flex flex-col justify-end p-4 lg:p-5 z-10">
+          <div className="mb-2.5">
+            <div className="flex items-center gap-2 mb-1.5">
+              <img
+                src={p.isBot ? `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-shared-components/global/default/unranked.png` : getRankCrestSvgUrl(rankTier)}
+                className="w-6 h-6 object-contain"
+                onError={(e) => { e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/unranked.png`; }}
+              />
+              <div className="flex flex-col">
+                <span className="text-[10px] font-black uppercase text-white tracking-widest leading-none drop-shadow">{p.rank || 'UNRANKED'}</span>
+              </div>
+            </div>
+
+            {p.isBot ? (
+              <h3 className="text-base font-black text-white/85 uppercase tracking-tight leading-none truncate">{p.name}</h3>
+            ) : (
+              <OracleTooltip
+                title={p.name}
+                subtitle="Profil Oracle"
+                description="Cliquez sur le pseudo pour ouvrir le profil, ou cliquez sur la carte pour voir la fiche et les tags."
+                triggerClassName="block w-full"
+              >
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const payload = {
+                      name: p.searchName || p.name,
+                      puuid: p.puuid,
+                      region: p.region
+                    };
+                    if (onSelectPlayer) onSelectPlayer(payload);
+                    else window.ipcRenderer?.send('app:navigate-to-profile', payload);
+                  }}
+                  className="text-left text-base font-black text-white uppercase tracking-tight leading-none truncate block w-full hover:text-yellow-400 transition-colors cursor-pointer"
+                >
+                  {p.name}
+                </button>
+              </OracleTooltip>
+            )}
+            <div className="flex items-center justify-between mt-1">
+              <p className="text-[9px] font-bold text-white/65 uppercase tracking-[0.2em]">{p.champName}</p>
+              {!p.isBot && <span className="text-[8px] font-bold text-white/35 uppercase opacity-0 group-hover:opacity-100 transition-opacity">Détails</span>}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between pt-2.5 mt-1 border-t border-white/10">
+            {p.isBot ? (
+              <span className="text-[10px] font-bold text-white/45 uppercase tracking-widest">Intelligence Artificielle</span>
+            ) : (
+              <>
+                <OracleTooltip
+                  title={`Winrate Global : ${p.globalWr || 0}%`}
+                  subtitle={`${p.globalWins || 0}V - ${p.globalLosses || 0}D`}
+                  description="Ratio de victoires global sur le compte (Solo/Duo ou 20 dernières parties si non classé)."
+                >
+                  <div className="flex flex-col cursor-help">
+                    <span className="text-[7px] font-black text-white/45 uppercase tracking-[0.15em] mb-0.5">{t('loading_winrate')}</span>
+                    <div className="flex items-baseline gap-1.5">
+                      <span className={cn("text-xs font-black tabular-nums", p.globalWr >= 55 ? "text-emerald-400" : p.globalWr > 0 && p.globalWr < 48 ? "text-rose-400" : "text-sky-300")}>
+                        {p.globalWr || 0}%
+                      </span>
+                      <span className="text-[9px] font-bold text-white/60 tabular-nums">
+                        {p.globalWins || 0}V - {p.globalLosses || 0}D
+                      </span>
+                    </div>
+                  </div>
+                </OracleTooltip>
+                <OracleTooltip
+                  title={streakLabel}
+                  badges={[`${p.streak || 0}`]}
+                  description={streakCountLabel}
+                >
+                  <div className={cn("flex items-center gap-1 font-black italic text-sm cursor-help", isWinStreak ? "text-emerald-400" : "text-sky-300")}>
+                    {isWinStreak ? <Flame size={15} fill="currentColor" /> : <Snowflake size={15} />}
+                    <span className="tabular-nums">{p.streak || 0}</span>
+                  </div>
+                </OracleTooltip>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+
+function LoadingOverlay({ t, visualMode, theme, inApp = false, initialActiveGame = null, initialUser = null, onClose, onSelectPlayer }) {
   const [players, setPlayers] = useState({ order: [], chaos: [] });
-  const [champMap, setChampMap] = useState({});
-  const enrichedSet = useRef(new Set());
-  const [session, setSession] = useState(null);
+  const [gameTimeSec, setGameTimeSec] = useState(() => Math.max(0, Math.floor(initialActiveGame?.liveData?.gameData?.gameTime || 0)));
+  const champMapRef = useRef({});
+  const enrichedCacheRef = useRef(new Map());
+  const sessionRef = useRef(null);
 
   useEffect(() => {
+    if (inApp) return undefined;
+    document.title = 'Oracle Loading Screen';
     const oldBg = document.body.style.backgroundColor;
     document.body.style.backgroundColor = 'transparent';
     return () => { document.body.style.backgroundColor = oldBg; };
+  }, [inApp]);
+
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setGameTimeSec(prev => (prev > 0 ? prev + 1 : prev));
+    }, 1000);
+    return () => clearInterval(iv);
   }, []);
 
   useEffect(() => {
     let interval;
+    let isCancelled = false;
+
+    const didWinGame = (g, puuid, playerName) => {
+      if (!g) return null;
+      if (g.stats && typeof g.stats.win === 'boolean') return g.stats.win;
+      const clean = (s) => String(s || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
+      const targetName = clean(playerName);
+      const ids = g.participantIdentities || [];
+      const parts = g.participants || [];
+      let matchedId = puuid ? ids.find(id => id?.player?.puuid === puuid)?.participantId : null;
+      if (!matchedId && targetName) {
+        matchedId = ids.find(id => clean(id?.player?.gameName || id?.player?.summonerName) === targetName)?.participantId;
+      }
+      const part = parts.find(pt =>
+        (matchedId && pt.participantId === matchedId) ||
+        (puuid && pt.puuid === puuid) ||
+        (targetName && clean(pt.riotIdGameName || pt.gameName || pt.summonerName) === targetName)
+      );
+      if (part) {
+        if (typeof part.win === 'boolean') return part.win;
+        if (part.stats && typeof part.stats.win === 'boolean') return part.stats.win;
+        const teamObj = g.teams?.find(tm => tm.teamId === part.teamId);
+        if (teamObj) return teamObj.win === 'Win' || teamObj.win === true || teamObj.win === 'true';
+      }
+      return null;
+    };
+
+    const getParticipantInGame = (g, puuid, playerName) => {
+      const clean = (s) => String(s || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
+      const targetName = clean(playerName);
+      const ids = g.participantIdentities || [];
+      const parts = g.participants || [];
+      let matchedId = puuid ? ids.find(id => id?.player?.puuid === puuid)?.participantId : null;
+      if (!matchedId && targetName) {
+        matchedId = ids.find(id => clean(id?.player?.gameName || id?.player?.summonerName) === targetName)?.participantId;
+      }
+      return parts.find(pt =>
+        (matchedId && pt.participantId === matchedId) ||
+        (puuid && pt.puuid === puuid) ||
+        (targetName && clean(pt.riotIdGameName || pt.gameName || pt.summonerName) === targetName)
+      ) || parts[0] || null;
+    };
+
     async function loadData() {
       try {
-        let _champMap = champMap;
-        if (Object.keys(_champMap).length === 0) {
-          const sum = await window.ipcRenderer.invoke('lcu:get-current-summoner');
-          if (sum) {
-            const champs = await window.ipcRenderer.invoke('lcu:get-champions', sum.summonerId);
-            if (champs) {
-              const newMap = {};
-              champs.forEach(c => newMap[c.id] = { name: c.name, alias: c.alias });
-              _champMap = newMap;
-              setChampMap(newMap);
-            }
+        let _champMap = champMapRef.current;
+        const selfSum = await window.ipcRenderer.invoke('lcu:get-current-summoner').catch(() => null);
+        if (Object.keys(_champMap).length === 0 && selfSum?.summonerId) {
+          const champs = await window.ipcRenderer.invoke('lcu:get-champions', selfSum.summonerId).catch(() => null);
+          if (champs && Array.isArray(champs)) {
+            const newMap = {};
+            champs.forEach(c => { newMap[c.id] = { name: c.name, alias: c.alias }; });
+            _champMap = newMap;
+            champMapRef.current = newMap;
           }
         }
 
-        let gameSession = await window.ipcRenderer.invoke('lcu:get-gameflow-session');
-        
-        // Fallback to Live Client API if LCU session is empty (InProgress phase)
-        if (!gameSession || !gameSession.gameData || !gameSession.gameData.teamOne) {
-            const livePlayers = await window.ipcRenderer.invoke('live:get-player-list');
-            if (livePlayers && Array.isArray(livePlayers) && livePlayers.length > 0) {
-                console.log("[Loading] LCU session empty, using Live API fallback.");
-                const mappedSession = {
-                    gameData: {
-                        gameId: "LIVE",
-                        teamOne: livePlayers.filter(p => p.team === 'ORDER'),
-                        teamTwo: livePlayers.filter(p => p.team === 'CHAOS')
-                    }
-                };
-                gameSession = mappedSession;
-            }
+        const [gameSessionRaw, livePlayersRaw, liveAllDataRaw] = await Promise.all([
+          window.ipcRenderer.invoke('lcu:get-gameflow-session').catch(() => null),
+          window.ipcRenderer.invoke('live:get-player-list').catch(() => null),
+          window.ipcRenderer.invoke('live:get-all-data').catch(() => null)
+        ]);
+
+        const gameSession = gameSessionRaw?.gameData?.teamOne?.length ? gameSessionRaw : (initialActiveGame?.session || gameSessionRaw);
+        const liveAllData = liveAllDataRaw?.allPlayers?.length ? liveAllDataRaw : (initialActiveGame?.liveData || liveAllDataRaw);
+        if (typeof liveAllData?.gameData?.gameTime === 'number') {
+          const nextSecs = Math.max(0, Math.floor(liveAllData.gameData.gameTime));
+          setGameTimeSec(prev => (Math.abs(nextSecs - prev) >= 3 || prev === 0 ? nextSecs : prev));
         }
 
-        // Clear enrichment cache if it's a new game (different ID)
-        if (gameSession && gameSession.gameData && gameSession.gameData.gameId) {
-            if (!session || session.gameData?.gameId !== gameSession.gameData.gameId) {
-                console.log("[Loading] New game detected, clearing player cache.");
-                enrichedSet.current.clear();
-            }
+        const livePlayers = (Array.isArray(livePlayersRaw) && livePlayersRaw.length > 0)
+          ? livePlayersRaw
+          : (Array.isArray(liveAllData?.allPlayers) ? liveAllData.allPlayers : []);
+
+        let teamOne = Array.isArray(gameSession?.gameData?.teamOne) ? gameSession.gameData.teamOne : [];
+        let teamTwo = Array.isArray(gameSession?.gameData?.teamTwo) ? gameSession.gameData.teamTwo : [];
+        if (teamOne.length === 0 && teamTwo.length === 0 && initialActiveGame?.isFriendPresence && initialUser) {
+          const lol = initialActiveGame.friendData?.lol || {};
+          teamOne = [{
+            puuid: initialUser.puuid,
+            summonerId: initialUser.summonerId,
+            summonerName: initialUser.gameName ? `${initialUser.gameName}#${initialUser.tagLine || ''}` : initialUser.displayName,
+            championId: Number(lol.championId) || 0,
+            championName: lol.skinname || '',
+            selectedPosition: ''
+          }];
         }
-        setSession(gameSession);
+        const liveOrder = livePlayers.filter(p => p.team === 'ORDER');
+        const liveChaos = livePlayers.filter(p => p.team === 'CHAOS');
 
-        if (gameSession && gameSession.gameData) {
-          const roleOrder = { 'TOP': 0, 'JUNGLE': 1, 'MIDDLE': 2, 'BOTTOM': 3, 'UTILITY': 4 };
-
-          const enrichTeam = async (lcuTeam, teamKey) => {
-            const sortedLcuTeam = [...lcuTeam].sort((a, b) => {
-              const rA = roleOrder[a.selectedPosition?.toUpperCase()] ?? 99;
-              const rB = roleOrder[b.selectedPosition?.toUpperCase()] ?? 99;
-              return rA - rB;
+        // Merge LCU players & Live API players seamlessly even when both have 5 entries
+        const mergeTeam = (lcuArr, liveArr) => {
+          const base = liveArr.length > lcuArr.length ? liveArr : lcuArr;
+          return base.map(entry => {
+            const eName = (entry.summonerName || entry.riotIdGameName || entry.gameName || '').split('#')[0].toLowerCase();
+            const matchedLive = liveArr.find(lp => {
+              const lName = (lp.summonerName || lp.riotIdGameName || '').split('#')[0].toLowerCase();
+              return (lName && eName && lName === eName) || (lp.championName && _champMap[entry.championId]?.name === lp.championName);
             });
+            const matchedLcu = lcuArr.find(cp => {
+              const cName = (cp.summonerName || cp.gameName || '').split('#')[0].toLowerCase();
+              return (eName && cName && eName === cName) || (entry.championName && _champMap[cp.championId]?.name === entry.championName);
+            });
+            return { ...(matchedLive || {}), ...(matchedLcu || entry), position: matchedLcu?.selectedPosition || matchedLive?.position || entry.selectedPosition || entry.position || '' };
+          });
+        };
 
-            const results = [];
-            for (let i = 0; i < 5; i++) {
-              const p = sortedLcuTeam[i];
-              if (!p) {
-                results.push({ type: 'empty', name: t('loading_empty_slot') });
-                continue;
-              }
+        teamOne = mergeTeam(teamOne, liveOrder);
+        teamTwo = mergeTeam(teamTwo, liveChaos);
 
-              let name = p.summonerName || p.name || p.displayName || "";
-              let puuid = p.puuid;
-              let championId = p.championId || 0;
-              let isBot = p.bot || p.isBot || (p.summonerId === 0 && championId > 0);
+        const currentGameKey = gameSession?.gameData?.gameId || (livePlayers?.length ? 'LIVE' : null);
+        if (currentGameKey && sessionRef.current !== currentGameKey) {
+          sessionRef.current = currentGameKey;
+          enrichedCacheRef.current.clear();
+        }
 
-              // Live API uses championName instead of ID
-              if (!championId && p.championName) {
-                const found = Object.entries(_champMap).find(([id, c]) => c.name === p.championName || c.alias === p.championName);
-                if (found) championId = parseInt(found[0]);
-              }
+        const userRegion = (selfSum?.region || localStorage.getItem('oracle_user_region') || 'EUW').toUpperCase();
 
-              if (!isBot && (!name || name === "INCONNU" || name.trim() === "" || name.includes("...")) && puuid) {
-                try {
-                  const sum = await window.ipcRenderer.invoke('lcu:get-summoner-by-puuid', puuid);
-                  if (sum) name = sum.displayName || sum.gameName || sum.name;
-                } catch (e) { }
-              }
+        const enrichTeam = async (rawTeam, teamKey) => {
+          const sortedTeam = sortTeamIntoRoleSlots(
+            rawTeam,
+            (pl) => _champMap[pl.championId]?.alias || CHAMP_ID_TO_NAME[pl.championId] || pl.championName || ''
+          );
 
-              // If still no PUUID (Live API), try searching by name
-              if (!puuid && !isBot && name) {
-                try {
-                   const sum = await window.ipcRenderer.invoke('lcu:get-summoner-by-name', name);
-                   if (sum) puuid = sum.puuid;
-                } catch(e){}
-              }
-
-              const champInfo = _champMap[championId] || { name: p.championName || "?", alias: p.championName || "Aatrox" };
-              results.push({
-                ...p,
-                type: isBot ? 'bot' : 'player',
-                name: isBot ? `BOT ${champInfo.name}` : (name || "Chargement..."),
-                puuid,
-                champId: championId,
-                champName: champInfo.name,
-                champAlias: champInfo.alias,
-                statsPopulated: false,
-                rank: "Chargement...",
-                globalWr: 0,
-                streak: 0,
-                streakType: 'win'
-              });
+          const basePlayers = [];
+          for (let i = 0; i < 5; i++) {
+            const p = sortedTeam[i];
+            if (!p) {
+              basePlayers.push({ type: 'empty', name: t('loading_empty_slot') || 'VIDE' });
+              continue;
             }
 
-            await Promise.all(results.map(async (p, i) => {
-              if (p.type !== 'player' || p.name === "Chargement..." || p.name === "INCONNU") return;
-              const ident = p.puuid || p.name;
-              if (enrichedSet.current.has(ident)) return;
-              try {
-                let rankName = "UNRANKED"; let globalWr = 0; let globalGames = 0; let globalWins = 0, globalLosses = 0;
-                let streak = 0; let streakType = 'win';
+            let name = p.riotId || p.summonerName || p.name || p.displayName || '';
+            if (p.riotIdGameName && p.riotIdTagLine && !name.includes('#')) {
+              name = `${p.riotIdGameName}#${p.riotIdTagLine}`;
+            } else if (p.gameName && p.tagLine && !name.includes('#')) {
+              name = `${p.gameName}#${p.tagLine}`;
+            }
 
-                if (p.puuid) {
-                  const ranked = await window.ipcRenderer.invoke('lcu:get-ranked-stats', p.puuid);
-                  if (ranked && ranked.queueMap) {
-                    const solo = ranked.queueMap.RANKED_SOLO_5x5 || ranked.queueMap.RANKED_FLEX_5x5;
-                    if (solo) {
-                        globalWins = solo.wins || 0; globalLosses = solo.losses || 0;
-                        rankName = (solo.tier && solo.tier !== 'NONE') ? `${solo.tier} ${solo.division || ''}`.trim() : "UNRANKED";
-                        globalGames = globalWins + globalLosses;
-                        if (globalGames > 0) globalWr = Math.round((globalWins / globalGames) * 100);
-                    }
-                  }
-                  
-                  // Streak from match history
-                  const history = await window.ipcRenderer.invoke('lcu:get-match-history', p.puuid, 0, 10);
-                  const gamesList = history?.games?.games || history?.games || (Array.isArray(history) ? history : []);
-                  if (gamesList && gamesList.length > 0) {
-                    const firstWin = gamesList[0].stats?.win;
-                    streakType = firstWin ? 'win' : 'loss';
-                    streak = 1;
-                    for (let j = 1; j < gamesList.length; j++) {
-                      if (gamesList[j].stats?.win === firstWin) streak++;
-                      else break;
-                    }
+            let puuid = p.puuid;
+            let championId = p.championId || 0;
+            const rawBotName = String(name || '').trim().toLowerCase();
+            const isBot = Boolean(p.bot || p.isBot || rawBotName.startsWith('bot ') || (p.summonerId === 0 && championId > 0));
+
+            if (!championId && p.championName) {
+              const cleanTarget = p.championName.toLowerCase().replace(/[^a-z0-9]/g, '');
+              const found = Object.entries(_champMap).find(([, c]) =>
+                c.name.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanTarget ||
+                c.alias.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanTarget
+              );
+              if (found) championId = parseInt(found[0], 10);
+              else {
+                const fallbackFound = Object.entries(CHAMP_ID_TO_NAME).find(([, v]) => v.toLowerCase().replace(/[^a-z0-9]/g, '') === cleanTarget);
+                if (fallbackFound) championId = parseInt(fallbackFound[0], 10);
+              }
+            }
+
+            const champNameDirect = _champMap[championId]?.name || CHAMP_ID_TO_NAME[championId] || p.championName || '?';
+            const champAliasDirect = _champMap[championId]?.alias || CHAMP_ID_TO_NAME[championId] || p.championName || 'Aatrox';
+
+            // Attach current summoner PUUID & full Riot ID immediately when matching self
+            if (!isBot && selfSum) {
+              const selfBase = (selfSum.gameName || selfSum.displayName || '').split('#')[0].toLowerCase();
+              const pBase = name.split('#')[0].toLowerCase();
+              if (selfBase && pBase && (selfBase === pBase || (puuid && puuid === selfSum.puuid))) {
+                puuid = selfSum.puuid || puuid;
+                if (selfSum.gameName && selfSum.tagLine) name = `${selfSum.gameName}#${selfSum.tagLine}`;
+                else if (selfSum.displayName) name = selfSum.displayName;
+              }
+            }
+
+            if (isBot) {
+              basePlayers.push({
+                ...p,
+                type: 'bot',
+                isBot: true,
+                name: name || `BOT ${champNameDirect}`,
+                champId: championId,
+                champName: champNameDirect,
+                champAlias: champAliasDirect,
+                rank: 'IA / BOT',
+                globalWr: null,
+                globalWins: 0,
+                globalLosses: 0,
+                streak: 0,
+                streakType: 'win',
+                tags: ['IA'],
+                statsPopulated: true
+              });
+              continue;
+            }
+
+            const cacheKey = `${puuid || name}_${championId}`;
+            const cached = enrichedCacheRef.current.get(cacheKey);
+            if (cached) {
+              basePlayers.push(cached);
+              continue;
+            }
+
+            basePlayers.push({
+              ...p,
+              type: 'player',
+              name: name || 'Joueur',
+              searchName: name,
+              puuid,
+              region: userRegion,
+              champId: championId,
+              champName: champNameDirect,
+              champAlias: champAliasDirect,
+              statsPopulated: false,
+              rank: '...',
+              globalWr: 0,
+              globalWins: 0,
+              globalLosses: 0,
+              streak: 0,
+              streakType: 'win',
+              tags: []
+            });
+          }
+
+          if (!isCancelled) setPlayers(prev => ({ ...prev, [teamKey]: basePlayers }));
+
+          const enriched = await Promise.all(basePlayers.map(async (pl) => {
+            if (pl.type !== 'player' || pl.statsPopulated) return pl;
+            const cacheKey = `${pl.puuid || pl.name}_${pl.champId}`;
+            try {
+              let resolvedPuuid = pl.puuid;
+              let resolvedName = pl.name;
+              let resolvedRegion = pl.region || userRegion;
+
+              if (resolvedPuuid && !String(resolvedPuuid).startsWith('ext~')) {
+                const sPuuid = await window.ipcRenderer.invoke('lcu:get-summoner-by-puuid', resolvedPuuid).catch(() => null);
+                if (sPuuid?.gameName && sPuuid?.tagLine) resolvedName = `${sPuuid.gameName}#${sPuuid.tagLine}`;
+                else if (sPuuid?.displayName) resolvedName = sPuuid.displayName;
+              }
+
+              if (!resolvedPuuid && resolvedName) {
+                const lcuByName = await window.ipcRenderer.invoke('lcu:get-summoner-by-name', resolvedName).catch(() => null);
+                if (lcuByName?.puuid) resolvedPuuid = lcuByName.puuid;
+              }
+
+              let scraperUser = null;
+              if (!resolvedPuuid && resolvedName) {
+                scraperUser = await window.ipcRenderer.invoke('lcu:search-summoner', resolvedName, resolvedRegion, false, null, false).catch(() => null);
+                if (scraperUser?.puuid) resolvedPuuid = scraperUser.puuid;
+              }
+
+              let rankName = 'UNRANKED';
+              let globalWr = 0;
+              let globalWins = 0;
+              let globalLosses = 0;
+              let streak = 0;
+              let streakType = 'win';
+              let champWins = 0;
+              let champLosses = 0;
+              let champKda = '0.0';
+              const tags = [];
+
+              if (resolvedPuuid) {
+                const ranked = await window.ipcRenderer.invoke('lcu:get-ranked-stats', resolvedPuuid).catch(() => null);
+                if (ranked?.queueMap) {
+                  const solo = (ranked.queueMap.RANKED_SOLO_5x5?.tier && ranked.queueMap.RANKED_SOLO_5x5.tier !== 'NONE')
+                    ? ranked.queueMap.RANKED_SOLO_5x5
+                    : ranked.queueMap.RANKED_FLEX_5x5;
+                  if (solo) {
+                    globalWins = solo.wins || 0;
+                    globalLosses = solo.losses || 0;
+                    rankName = (solo.tier && solo.tier !== 'NONE' && solo.tier !== 'UNRANKED')
+                      ? `${solo.tier} ${solo.division || ''}`.trim()
+                      : 'UNRANKED';
+                    const total = globalWins + globalLosses;
+                    if (total > 0) globalWr = Math.round((globalWins / total) * 100);
                   }
                 }
 
-                results[i] = { ...p, rank: rankName, globalWr, globalGames, globalWins, globalLosses, streak, streakType, statsPopulated: true };
-                enrichedSet.current.add(ident);
-              } catch (e) { console.error("Enrichment failed for", p.name, e); }
-            }));
-            setPlayers(prev => ({ ...prev, [teamKey]: results }));
-          };
-          enrichTeam(gameSession.gameData.teamOne || [], 'order');
-          enrichTeam(gameSession.gameData.teamTwo || [], 'chaos');
+                // Fetch full recent history (works for LCU & ext~!)
+                const history = await window.ipcRenderer.invoke('lcu:get-match-history', resolvedPuuid, 0, 20, 'all').catch(() => null);
+                let gamesList = history?.games?.games || history?.games || (Array.isArray(history) ? history : []);
+                if ((!gamesList || gamesList.length === 0) && resolvedName.includes('#')) {
+                  const extHist = await window.ipcRenderer.invoke('scraper:get-match-history', resolvedName, resolvedRegion, 'all').catch(() => null);
+                  gamesList = extHist?.games?.games || extHist?.games || (Array.isArray(extHist) ? extHist : []);
+                }
+
+                if (Array.isArray(gamesList) && gamesList.length > 0) {
+                  // Streak (ignoring unrecorded remakes/nulls)
+                  const outcomes = gamesList.map(g => didWinGame(g, resolvedPuuid, resolvedName)).filter(v => v !== null);
+                  if (outcomes.length > 0) {
+                    const firstWin = outcomes[0];
+                    streakType = firstWin ? 'win' : 'loss';
+                    streak = 1;
+                    for (let j = 1; j < outcomes.length; j++) {
+                      if (outcomes[j] === firstWin) streak++;
+                      else break;
+                    }
+                    // Fallback global W/L/WR from recent 20 games if Unranked
+                    if (globalWins + globalLosses === 0) {
+                      globalWins = outcomes.filter(Boolean).length;
+                      globalLosses = outcomes.length - globalWins;
+                      globalWr = Math.round((globalWins / outcomes.length) * 100);
+                    }
+                  }
+
+                  // Champion-specific WR, KDA & rich Style / Profile tags
+                  let cK = 0, cD = 0, cA = 0, totalK = 0, totalD = 0, totalA = 0, totalCs = 0, totalVis = 0, totalMin = 0, gValid = 0, winsValid = 0, kpSum = 0, kpGames = 0;
+                  const champCounts = {};
+                  const roleCounts = {};
+                  gamesList.forEach(g => {
+                    const pt = getParticipantInGame(g, resolvedPuuid, resolvedName);
+                    if (!pt) return;
+                    const durS = (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 0;
+                    const winFlag = didWinGame(g, resolvedPuuid, resolvedName);
+                    const cId = Number(pt.championId || 0);
+                    const roleKey = normalizeRoleKey(pt.timeline?.lane || pt.lane || pt.role || '');
+                    if (roleKey) roleCounts[roleKey] = (roleCounts[roleKey] || 0) + 1;
+                    if (cId) champCounts[cId] = (champCounts[cId] || 0) + 1;
+                    const st = pt.stats || pt;
+                    totalK += Number(st.kills || 0);
+                    totalD += Number(st.deaths || 0);
+                    totalA += Number(st.assists || 0);
+                    if (!g.isRemake && durS >= 300) {
+                      gValid++;
+                      if (winFlag === true) winsValid++;
+                      totalCs += Number(st.totalMinionsKilled || 0) + Number(st.neutralMinionsKilled || 0);
+                      totalVis += Number(st.visionScore || 0);
+                      totalMin += durS / 60;
+                      if (Array.isArray(g.participants)) {
+                        const tKills = g.participants.filter(x => x.teamId === pt.teamId).reduce((acc, x) => acc + Number(x.stats?.kills || x.kills || 0), 0);
+                        if (tKills > 0) {
+                          kpSum += Math.min(1, (Number(st.kills || 0) + Number(st.assists || 0)) / tKills);
+                          kpGames++;
+                        }
+                      }
+                    }
+                    if (cId && pl.champId && cId === pl.champId) {
+                      if (winFlag === true) champWins++;
+                      else if (winFlag === false) champLosses++;
+                      cK += Number(st.kills || 0);
+                      cD += Number(st.deaths || 0);
+                      cA += Number(st.assists || 0);
+                    }
+                  });
+
+                  if (champWins + champLosses > 0) {
+                    champKda = ((cK + cA) / Math.max(1, cD)).toFixed(1);
+                  } else if (gamesList.length > 0) {
+                    champKda = ((totalK + totalA) / Math.max(1, totalD)).toFixed(1);
+                  }
+
+                  const topRoleEntry = Object.entries(roleCounts).sort((a, b) => b[1] - a[1])[0];
+                  if (topRoleEntry?.[0]) {
+                    tags.push({
+                      label: `Main ${getRoleLabel(topRoleEntry[0])}`,
+                      subtitle: 'Poste Principal',
+                      desc: `Poste le plus fréquent sur ses dernières parties (${topRoleEntry[1]}/${gamesList.length}).`,
+                      tone: 'bg-cyan-500/15 border-cyan-400/35 text-cyan-300'
+                    });
+                  }
+
+                  const topChampEntry = Object.entries(champCounts).sort((a, b) => b[1] - a[1])[0];
+                  if (topChampEntry && (topChampEntry[1] / gamesList.length) >= 0.45) {
+                    const otpName = _champMap[topChampEntry[0]]?.name || CHAMP_ID_TO_NAME[topChampEntry[0]] || 'OTP';
+                    const pct = Math.round((topChampEntry[1] / gamesList.length) * 100);
+                    tags.push({
+                      label: `OTP ${otpName}`,
+                      subtitle: `${pct}% des games`,
+                      desc: `Joue très majoritairement ${otpName} (${topChampEntry[1]} des ${gamesList.length} dernières parties).`,
+                      tone: 'bg-purple-500/20 border-purple-400/40 text-purple-200'
+                    });
+                  }
+                  const champTot = champWins + champLosses;
+                  if (champTot >= 4) {
+                    const cWr = Math.round((champWins / champTot) * 100);
+                    if (cWr >= 58) {
+                      tags.push({
+                        label: `Danger ${pl.champName} (${cWr}%)`,
+                        subtitle: `${champWins}V - ${champLosses}D`,
+                        desc: `Très haut taux de victoire récent avec ${pl.champName}.`,
+                        tone: 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                      });
+                    } else if (cWr <= 42) {
+                      tags.push({
+                        label: `En difficulté (${cWr}%)`,
+                        subtitle: `${champWins}V - ${champLosses}D`,
+                        desc: `Winrate négatif récent sur ${pl.champName}.`,
+                        tone: 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                      });
+                    }
+                  }
+                  const overallKda = (totalK + totalA) / Math.max(1, totalD);
+                  if (overallKda >= 3.1) {
+                    tags.push({
+                      label: `KDA ${overallKda.toFixed(1)}`,
+                      subtitle: 'KDA Élevé',
+                      desc: `Ratio moyen kills+assists/morts de ${overallKda.toFixed(1)} sur les 20 dernières parties.`,
+                      tone: 'bg-yellow-500/15 border-yellow-400/35 text-yellow-300'
+                    });
+                  }
+                  const avgK = gamesList.length > 0 ? totalK / gamesList.length : 0;
+                  const avgD = gValid > 0 ? totalD / gValid : 99;
+                  const avgCs = totalMin > 0 ? totalCs / totalMin : 0;
+                  const avgVis = totalMin > 0 ? totalVis / totalMin : 0;
+                  const avgKp = kpGames > 0 ? Math.round((kpSum / kpGames) * 100) : 0;
+                  const recentWr = gValid > 0 ? Math.round((winsValid / gValid) * 100) : 0;
+
+                  if (avgK >= 6.8) {
+                    tags.push({
+                      label: 'Agressif',
+                      subtitle: `${avgK.toFixed(1)} kills/game`,
+                      desc: 'Cherche fréquemment les duels et prend beaucoup d’éliminations.',
+                      tone: 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                    });
+                  }
+                  if (gValid >= 4 && avgD <= 3.8) {
+                    tags.push({
+                      label: 'Solide',
+                      subtitle: `${avgD.toFixed(1)} morts/game`,
+                      desc: 'Meurt très rarement et donne peu d’or à l’adversaire.',
+                      tone: 'bg-sky-500/15 border-sky-400/35 text-sky-300'
+                    });
+                  } else if (gValid >= 4 && avgD >= 7.5) {
+                    tags.push({
+                      label: 'Souvent puni',
+                      subtitle: `${avgD.toFixed(1)} morts/game`,
+                      desc: 'Tendance à prendre beaucoup de risques ou se faire attraper.',
+                      tone: 'bg-orange-500/15 border-orange-400/35 text-orange-300'
+                    });
+                  }
+                  if (avgKp >= 56) {
+                    tags.push({
+                      label: `Teamplay ${avgKp}%`,
+                      subtitle: 'Présence Teamfight',
+                      desc: `Participe à ${avgKp}% des kills de son équipe.`,
+                      tone: 'bg-indigo-500/15 border-indigo-400/35 text-indigo-300'
+                    });
+                  }
+                  if (avgCs >= 6.8) {
+                    tags.push({
+                      label: `Farm ${avgCs.toFixed(1)}/m`,
+                      subtitle: 'Farm Élite',
+                      desc: `Gros rythme de farm (${avgCs.toFixed(1)} CS par minute).`,
+                      tone: 'bg-lime-500/15 border-lime-400/35 text-lime-300'
+                    });
+                  }
+                  if (avgVis >= 1.15) {
+                    tags.push({
+                      label: 'Œil de Lynx',
+                      subtitle: `${avgVis.toFixed(2)} vis/m`,
+                      desc: 'Score de vision élevé et bon contrôle de la carte.',
+                      tone: 'bg-teal-500/15 border-teal-400/35 text-teal-300'
+                    });
+                  }
+                  if (streak >= 3) {
+                    tags.push({
+                      label: streakType === 'win' ? `Série +${streak}V` : `Tilted ${streak}D`,
+                      subtitle: streakType === 'win' ? 'En confiance' : 'Série de défaites',
+                      desc: streakType === 'win'
+                        ? `Sur une série de ${streak} victoires consécutives.`
+                        : `Reste sur ${streak} défaites d’affilée récemment.`,
+                      tone: streakType === 'win' ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300' : 'bg-sky-500/20 border-sky-400/40 text-sky-200'
+                    });
+                  }
+                  if (gValid >= 5 && recentWr >= 62) {
+                    tags.push({
+                      label: `En Forme ${recentWr}%`,
+                      subtitle: `${winsValid}V / ${gValid}G`,
+                      desc: 'Très fort winrate sur ses parties récentes.',
+                      tone: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                    });
+                  }
+                  const poolSize = Object.keys(champCounts).length;
+                  if (gValid >= 6 && (poolSize >= 7 || poolSize <= 2)) {
+                    tags.push({
+                      label: poolSize >= 7 ? `Polyvalent (${poolSize})` : `Spécialiste (${poolSize})`,
+                      subtitle: 'Pool de champions',
+                      desc: poolSize >= 7
+                        ? `Joue ${poolSize} champions différents récemment.`
+                        : `Concentre ses parties sur ${poolSize} champion(s).`,
+                      tone: 'bg-fuchsia-500/15 border-fuchsia-400/35 text-fuchsia-300'
+                    });
+                  }
+                }
+              }
+
+              const champTotal = champWins + champLosses;
+              const champWr = champTotal > 0 ? Math.round((champWins / champTotal) * 100) : null;
+              const finalObj = {
+                ...pl,
+                name: resolvedName,
+                searchName: resolvedName,
+                puuid: resolvedPuuid,
+                region: resolvedRegion,
+                rank: rankName,
+                globalWr,
+                globalGames: globalWins + globalLosses,
+                globalWins,
+                globalLosses,
+                streak,
+                streakType,
+                champWr,
+                champWins,
+                champLosses,
+                champKda,
+                tags: tags.slice(0, 7),
+                statsPopulated: true
+              };
+              enrichedCacheRef.current.set(cacheKey, finalObj);
+              return finalObj;
+            } catch (e) {
+              return { ...pl, rank: 'UNRANKED', statsPopulated: true };
+            }
+          }));
+
+          if (!isCancelled) {
+            setPlayers(prev => {
+              if (JSON.stringify(prev[teamKey]) === JSON.stringify(enriched)) return prev;
+              return { ...prev, [teamKey]: enriched };
+            });
+          }
+        };
+
+        if (teamOne.length > 0 || teamTwo.length > 0) {
+          enrichTeam(teamOne, 'order');
+          enrichTeam(teamTwo, 'chaos');
         }
       } catch (e) { console.error("Loading overlay error", e); }
     }
+
     loadData();
-    interval = setInterval(loadData, 8000);
-    return () => clearInterval(interval);
-  }, [t, champMap]);
+    interval = setInterval(loadData, 4000);
+    const onRefresh = () => loadData();
+    window.ipcRenderer?.on?.('loading:refresh', onRefresh);
+    return () => {
+      isCancelled = true;
+      clearInterval(interval);
+      window.ipcRenderer?.removeListener?.('loading:refresh', onRefresh);
+    };
+  }, [t]);
 
-  const closeWindow = () => { window.ipcRenderer.invoke('window:hide'); };
-
-  const PlayerCard = ({ p, team }) => {
-    const isBlue = team === 'order';
-    const splashUrl = p.champAlias ? `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/${p.champAlias}_0.jpg` : `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/Aatrox_0.jpg`;
-    if (p.type === 'empty') {
-      return (
-        <div className="relative w-full aspect-[3.5/4.8] rounded-[2rem] overflow-hidden border-2 border-white/5 bg-white/5 backdrop-blur-3xl flex flex-col items-center justify-center text-white/20">
-          <UserCircle2 size={32} className="mb-3 opacity-10" />
-          <span className="text-[10px] font-black uppercase tracking-[0.2em]">{t('loading_empty_slot')}</span>
-        </div>
-      );
-    }
-    return (
-      <div className={cn("relative w-full aspect-[3.5/4.8] rounded-[2rem] overflow-hidden border-2 transition-all duration-500 shadow-2xl group", isBlue ? "border-blue-500/30 bg-blue-500/10 hover:border-blue-400" : "border-red-500/30 bg-red-500/10 hover:border-red-400", "hover:scale-[1.02]")}>
-        {p.champAlias && <img src={splashUrl} className="absolute inset-0 w-full h-full object-cover object-top transition-transform duration-700 group-hover:scale-105" />}
-        <div className="absolute inset-0 bg-gradient-to-b from-black/80 via-black/10 to-transparent h-1/2" />
-        <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
-
-        {p.streak > 1 && (
-          <div className={cn("absolute top-4 left-4 px-2 py-1 rounded-lg flex items-center gap-1.5 text-xs font-black shadow-2xl z-20 backdrop-blur-xl border border-white/10", p.streakType === 'win' ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400")}>
-            {p.streakType === 'win' ? <Flame size={14} fill="currentColor" /> : <Skull size={14} fill="currentColor" />}
-            <span className="tabular-nums">{p.streak}</span>
-          </div>
-        )}
-        <div className="absolute inset-0 flex flex-col justify-end p-4 lg:p-5 z-10">
-          <div className="mb-3">
-            <div className="flex items-center gap-2 mb-1.5">
-              <img 
-                src={`https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-shared-components/global/default/${(p.rank?.split(' ')[0] || 'unranked').toLowerCase()}.png`} 
-                className="w-6 h-6 object-contain" 
-                onError={(e) => { e.target.src = `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/${(p.rank?.split(' ')[0] || 'unranked').toLowerCase()}.png`; }}
-              />
-              <div className="flex flex-col">
-                <span className="text-[10px] font-black uppercase text-white tracking-widest leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">{p.rank || "UNRANKED"}</span>
-                {p.recentLp && (
-                  <span className={cn("text-[8px] font-bold mt-0.5 px-1 py-0.25 rounded bg-white/10 w-fit", p.recentLp.includes('+') ? "text-green-400" : p.recentLp.includes('-') ? "text-red-400" : "text-purple-400")}>
-                    {p.recentLp}
-                  </span>
-                )}
-              </div>
-            </div>
-            <h3 className="text-lg font-black text-white uppercase tracking-tighter leading-none truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] group-hover:text-yellow-400 transition-colors">{p.name}</h3>
-            <p className="text-[9px] font-bold text-white/60 uppercase tracking-[0.2em] mt-1.5 drop-shadow-md">{p.champName}</p>
-          </div>
-
-          <div className="flex items-center justify-between border-t border-white/10 pt-3 mt-auto bg-black/40 -mx-6 -mb-6 px-6 pb-6 backdrop-blur-2xl">
-            <div className="flex flex-col">
-              <span className="text-[7px] font-black text-white/40 uppercase tracking-[0.15em] mb-1">{t('loading_winrate')}</span>
-              <span className={cn("text-xs font-black", p.globalWr >= 55 ? "text-green-400" : p.globalWr < 48 ? "text-red-400" : "text-blue-400")}>
-                {p.globalWr || 0}%
-              </span>
-            </div>
-            <div className="text-right group/streak relative">
-              <div className={cn("flex items-center gap-1.5 font-black italic text-base", p.streakType === 'win' ? "text-green-400" : "text-red-400")}>
-                {p.streakType === 'win' ? <Flame size={16} fill="currentColor" /> : <Skull size={16} fill="currentColor" />}
-                <span className="tabular-nums">{p.streak || 0}</span>
-              </div>
-              <div className="absolute bottom-full right-0 mb-3 opacity-0 group-hover/streak:opacity-100 transition-all pointer-events-none z-[100] translate-y-2 group-hover/streak:translate-y-0 duration-300">
-                <div className="bg-[#1a1a23]/95 border border-white/10 rounded-2xl p-4 shadow-[0_20px_50px_rgba(0,0,0,0.5)] backdrop-blur-xl min-w-[200px]">
-                  <div className="flex items-center gap-3 mb-2">
-                    <div className={cn("p-2 rounded-xl", p.streakType === 'win' ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400")}>
-                      {p.streakType === 'win' ? <Flame size={18} /> : <Skull size={18} />}
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10px] font-black text-white/40 uppercase tracking-widest">{t('streak_label') || "SÉRIE ACTUELLE"}</span>
-                      <span className="text-sm font-black text-white">{p.streak} {p.streakType === 'win' ? t('streak_wins') : t('streak_losses')}</span>
-                    </div>
-                  </div>
-                  <p className="text-[10px] text-white/60 leading-relaxed italic border-t border-white/5 pt-2">
-                    {p.streakType === 'win'
-                      ? "Ce joueur est sur une série de victoires impressionnante !"
-                      : "Ce joueur traverse une période difficile avec plusieurs défaites consécutives."}
-                  </p>
-                </div>
-                <div className="w-3 h-3 bg-[#1a1a23] border-r border-b border-white/10 rotate-45 mx-auto -mt-1.5 mr-6" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+  const closeWindow = () => {
+    if (inApp && onClose) onClose();
+    else window.ipcRenderer.invoke('window:hide');
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-3xl font-inter overflow-hidden border-[1px] border-white/10 rounded-[3rem] shadow-[0_0_100px_rgba(0,0,0,0.8)] select-none pointer-events-auto flex items-center justify-center">
-      <div className="absolute top-0 left-0 w-full h-full opacity-40">
-        <div className="absolute top-0 left-0 w-1/2 h-full bg-blue-600/20 blur-[180px] rounded-full -translate-x-1/2" />
-        <div className="absolute bottom-0 right-0 w-1/2 h-full bg-red-600/20 blur-[180px] rounded-full translate-x-1/2" />
-      </div>
+  const fmtGameClock = (sec) => {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return `${Math.floor(s / 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}`;
+  };
 
-      <div className="relative w-full h-full flex flex-col p-6 overflow-hidden rounded-[3rem]">
-        <div className="flex items-center justify-between mb-4 shrink-0 h-14" style={{ WebkitAppRegion: 'drag' }}>
-          <div className="flex items-center gap-4">
-            <div className="w-10 h-10 relative" style={{ WebkitAppRegion: 'no-drag' }}>
-              <div className="absolute inset-0 bg-yellow-500/30 blur-2xl animate-pulse" />
+  const innerContent = (
+    <div
+      onClick={(e) => e.stopPropagation()}
+      style={{ isolation: 'isolate' }}
+      className={cn(
+        "font-inter overflow-hidden border border-white/15 rounded-[2.5rem] select-none pointer-events-auto flex items-center justify-center",
+        inApp
+          ? "relative w-[min(94vw,1360px)] h-[min(88vh,860px)] bg-[#060911]"
+          : "fixed inset-0 bg-[#060911]/[0.96]"
+      )}
+    >
+      <div className="relative w-full h-full flex flex-col p-6 overflow-hidden rounded-[calc(2.5rem-1px)]">
+        <div
+          className="flex items-center justify-between mb-4 shrink-0 h-12"
+          style={inApp ? undefined : { WebkitAppRegion: 'drag' }}
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 relative" style={{ WebkitAppRegion: 'no-drag' }}>
               <img src={oracleLogo} className="w-full h-full object-contain relative z-10" />
             </div>
             <div>
-              <h1 className="text-xl font-black italic tracking-tighter text-white uppercase leading-none">Oracle Analysis</h1>
-              <p className="text-[9px] font-bold text-white/30 uppercase tracking-[0.4em] mt-1">Intelligence Tactical Interface</p>
+              <h1 className="text-xl font-black italic tracking-tighter text-white uppercase leading-none">Oracle</h1>
             </div>
+            {(gameTimeSec > 0 || inApp) && (
+              <OracleTooltip
+                title="Durée de la partie"
+                description="Chronomètre en direct synchronisé avec l'API du match en cours."
+                preferBelow
+              >
+                <div className="ml-3 px-3 py-1 rounded-xl bg-amber-500/15 border border-amber-400/35 flex items-center gap-2 cursor-help" style={{ WebkitAppRegion: 'no-drag' }}>
+                  <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                  <span className="text-xs font-black text-amber-300 font-mono tracking-wider tabular-nums">
+                    {fmtGameClock(gameTimeSec)}
+                  </span>
+                </div>
+              </OracleTooltip>
+            )}
           </div>
 
           <div className="flex items-center gap-6" style={{ WebkitAppRegion: 'no-drag' }}>
-            <button
-              onClick={closeWindow}
-              className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-white hover:bg-red-500/20 hover:border-red-500/40 transition-all shadow-lg cursor-pointer"
+            <OracleTooltip
+              title="Fermer la vue"
+              description={inApp ? "Ferme l'aperçu plein écran." : "Masque l'overlay de chargement (Alt+B pour rouvrir)."}
+              preferBelow
             >
-              <X size={16} />
-            </button>
+              <button
+                onClick={closeWindow}
+                className="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-white/40 hover:text-white hover:bg-red-500/20 hover:border-red-500/40 transition-all cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </OracleTooltip>
           </div>
         </div>
 
         <div className="flex-1 flex flex-col gap-3 justify-center max-w-7xl mx-auto w-full origin-center min-h-0">
           <div className="grid grid-cols-5 gap-3">
-            {players.order.length > 0 ? players.order.map((p, i) => <PlayerCard key={i} p={p} team="order" />) : Array(5).fill(0).map((_, i) => <PlayerCard key={i} p={{ type: 'empty' }} team="order" />)}
+            {players.order.length > 0 ? players.order.map((p, i) => <LoadingOverlayPlayerCard key={`order-${i}-${p.champId || p.name || 'e'}`} p={p} team="order" t={t} onSelectPlayer={onSelectPlayer} />) : Array(5).fill(0).map((_, i) => <LoadingOverlayPlayerCard key={`order-empty-${i}`} p={{ type: 'empty' }} team="order" t={t} onSelectPlayer={onSelectPlayer} />)}
           </div>
           <div className="flex items-center gap-8 py-0">
             <div className="flex-1 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
@@ -13805,12 +18581,25 @@ function LoadingOverlay({ t, visualMode, theme }) {
             <div className="flex-1 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
           </div>
           <div className="grid grid-cols-5 gap-3">
-            {players.chaos.length > 0 ? players.chaos.map((p, i) => <PlayerCard key={i} p={p} team="chaos" />) : Array(5).fill(0).map((_, i) => <PlayerCard key={i} p={{ type: 'empty' }} team="chaos" />)}
+            {players.chaos.length > 0 ? players.chaos.map((p, i) => <LoadingOverlayPlayerCard key={`chaos-${i}-${p.champId || p.name || 'e'}`} p={p} team="chaos" t={t} onSelectPlayer={onSelectPlayer} />) : Array(5).fill(0).map((_, i) => <LoadingOverlayPlayerCard key={`chaos-empty-${i}`} p={{ type: 'empty' }} team="chaos" t={t} onSelectPlayer={onSelectPlayer} />)}
           </div>
         </div>
       </div>
     </div>
   );
+
+  if (inApp) {
+    return createPortal(
+      <div
+        onClick={closeWindow}
+        className="fixed inset-0 z-[9999] bg-black/85 flex items-center justify-center p-6"
+      >
+        {innerContent}
+      </div>,
+      document.body
+    );
+  }
+  return innerContent;
 }
 
 

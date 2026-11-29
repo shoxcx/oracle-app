@@ -1,0 +1,2326 @@
+{
+  "games": {
+    "games": [
+      {
+        "gameId": "ugg_0_1779711111249",
+        "gameCreation": 1779711111249,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "GL jokaa #BOAT",
+            "puuid": "ext~GL%20jokaa%20%23BOAT"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Xagog #LoL",
+            "puuid": "ext~Xagog%20%23LoL"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Annie IRL #Annie",
+            "puuid": "ext~Annie%20IRL%20%23Annie"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "qweasdzxcsad #2203",
+            "puuid": "ext~qweasdzxcsad%20%232203"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "MadLife Prime #SUP",
+            "puuid": "ext~MadLife%20Prime%20%23SUP"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Aatrox",
+            "stats": {
+              "win": true,
+              "kills": 3,
+              "deaths": 5,
+              "assists": 4,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Space Demented #moon",
+            "puuid": "ext~Space%20Demented%20%23moon"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "YLO #影刀灵",
+            "puuid": "ext~YLO%20%23%E5%BD%B1%E5%88%80%E7%81%B5"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "AMNESIA1V9 #EUW88",
+            "puuid": "ext~AMNESIA1V9%20%23EUW88"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "TF AON #TOTO",
+            "puuid": "ext~TF%20AON%20%23TOTO"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~GL%20jokaa%20%23BOAT",
+              "summonerName": "GL jokaa #BOAT"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Xagog%20%23LoL",
+              "summonerName": "Xagog #LoL"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Annie%20IRL%20%23Annie",
+              "summonerName": "Annie IRL #Annie"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~qweasdzxcsad%20%232203",
+              "summonerName": "qweasdzxcsad #2203"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~MadLife%20Prime%20%23SUP",
+              "summonerName": "MadLife Prime #SUP"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "ext~Space%20Demented%20%23moon",
+              "summonerName": "Space Demented #moon"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~YLO%20%23%E5%BD%B1%E5%88%80%E7%81%B5",
+              "summonerName": "YLO #影刀灵"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~AMNESIA1V9%20%23EUW88",
+              "summonerName": "AMNESIA1V9 #EUW88"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~TF%20AON%20%23TOTO",
+              "summonerName": "TF AON #TOTO"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_1_1779711111249",
+        "gameCreation": 1779707511249,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-28 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "UCLTOP #05090",
+            "puuid": "ext~UCLTOP%20%2305090"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "TwTv Burgi41 #HECA7",
+            "puuid": "ext~TwTv%20Burgi41%20%23HECA7"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Gonzo #2843",
+            "puuid": "ext~Gonzo%20%232843"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yuukiyuukster #yuuki",
+            "puuid": "ext~yuukiyuukster%20%23yuuki"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Annie IRL #Annie",
+            "puuid": "ext~Annie%20IRL%20%23Annie"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Jack Sparrley #EUW",
+            "puuid": "ext~Jack%20Sparrley%20%23EUW"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Jayce",
+            "stats": {
+              "win": true,
+              "kills": 12,
+              "deaths": 5,
+              "assists": 15,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "duller #dull",
+            "puuid": "ext~duller%20%23dull"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Tea #2299",
+            "puuid": "ext~Tea%20%232299"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Cribob #EUW0",
+            "puuid": "ext~Cribob%20%23EUW0"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~UCLTOP%20%2305090",
+              "summonerName": "UCLTOP #05090"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~TwTv%20Burgi41%20%23HECA7",
+              "summonerName": "TwTv Burgi41 #HECA7"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Gonzo%20%232843",
+              "summonerName": "Gonzo #2843"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~yuukiyuukster%20%23yuuki",
+              "summonerName": "yuukiyuukster #yuuki"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~Annie%20IRL%20%23Annie",
+              "summonerName": "Annie IRL #Annie"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~Jack%20Sparrley%20%23EUW",
+              "summonerName": "Jack Sparrley #EUW"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~duller%20%23dull",
+              "summonerName": "duller #dull"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~Tea%20%232299",
+              "summonerName": "Tea #2299"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~Cribob%20%23EUW0",
+              "summonerName": "Cribob #EUW0"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_2_1779711111250",
+        "gameCreation": 1779703911250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-32 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Jack Sparrley #EUW",
+            "puuid": "ext~Jack%20Sparrley%20%23EUW"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Naafiri",
+            "stats": {
+              "win": false,
+              "kills": 3,
+              "deaths": 4,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "duller #dull",
+            "puuid": "ext~duller%20%23dull"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Avaa #6767",
+            "puuid": "ext~Avaa%20%236767"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Cribob #EUW0",
+            "puuid": "ext~Cribob%20%23EUW0"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "UCLTOP #05090",
+            "puuid": "ext~UCLTOP%20%2305090"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Theocacs #EUW",
+            "puuid": "ext~Theocacs%20%23EUW"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Annie IRL #Annie",
+            "puuid": "ext~Annie%20IRL%20%23Annie"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "PCSA Gwen #plant",
+            "puuid": "ext~PCSA%20Gwen%20%23plant"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yuukiyuukster #yuuki",
+            "puuid": "ext~yuukiyuukster%20%23yuuki"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~Jack%20Sparrley%20%23EUW",
+              "summonerName": "Jack Sparrley #EUW"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~duller%20%23dull",
+              "summonerName": "duller #dull"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~Avaa%20%236767",
+              "summonerName": "Avaa #6767"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~Cribob%20%23EUW0",
+              "summonerName": "Cribob #EUW0"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~UCLTOP%20%2305090",
+              "summonerName": "UCLTOP #05090"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "ext~Theocacs%20%23EUW",
+              "summonerName": "Theocacs #EUW"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~Annie%20IRL%20%23Annie",
+              "summonerName": "Annie IRL #Annie"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~PCSA%20Gwen%20%23plant",
+              "summonerName": "PCSA Gwen #plant"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~yuukiyuukster%20%23yuuki",
+              "summonerName": "yuukiyuukster #yuuki"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_3_1779711111250",
+        "gameCreation": 1779700311250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-28 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Goldmen #TOP",
+            "puuid": "ext~Goldmen%20%23TOP"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Theocacs #EUW",
+            "puuid": "ext~Theocacs%20%23EUW"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Creepano #gfghs",
+            "puuid": "ext~Creepano%20%23gfghs"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "PCSA Gwen #plant",
+            "puuid": "ext~PCSA%20Gwen%20%23plant"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yuukiyuukster #yuuki",
+            "puuid": "ext~yuukiyuukster%20%23yuuki"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "blueskies777 #EUW",
+            "puuid": "ext~blueskies777%20%23EUW"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Jayce",
+            "stats": {
+              "win": true,
+              "kills": 14,
+              "deaths": 1,
+              "assists": 13,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Kokoro #1206",
+            "puuid": "ext~Kokoro%20%231206"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Divine #real7",
+            "puuid": "ext~Divine%20%23real7"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "whitearmor #0001",
+            "puuid": "ext~whitearmor%20%230001"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~Goldmen%20%23TOP",
+              "summonerName": "Goldmen #TOP"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Theocacs%20%23EUW",
+              "summonerName": "Theocacs #EUW"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Creepano%20%23gfghs",
+              "summonerName": "Creepano #gfghs"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~PCSA%20Gwen%20%23plant",
+              "summonerName": "PCSA Gwen #plant"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~yuukiyuukster%20%23yuuki",
+              "summonerName": "yuukiyuukster #yuuki"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~blueskies777%20%23EUW",
+              "summonerName": "blueskies777 #EUW"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~Kokoro%20%231206",
+              "summonerName": "Kokoro #1206"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~Divine%20%23real7",
+              "summonerName": "Divine #real7"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~whitearmor%20%230001",
+              "summonerName": "whitearmor #0001"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_4_1779711111250",
+        "gameCreation": 1779696711250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-28 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Xaro #1337",
+            "puuid": "ext~Xaro%20%231337"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "reksai kitten #enjoy",
+            "puuid": "ext~reksai%20kitten%20%23enjoy"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "requiem #ΕUW",
+            "puuid": "ext~requiem%20%23%CE%95UW"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "bot #mune",
+            "puuid": "ext~bot%20%23mune"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "lustiglaufen #SUPP",
+            "puuid": "ext~lustiglaufen%20%23SUPP"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Наблюдаю #123",
+            "puuid": "ext~%D0%9D%D0%B0%D0%B1%D0%BB%D1%8E%D0%B4%D0%B0%D1%8E%20%23123"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Jayce",
+            "stats": {
+              "win": true,
+              "kills": 7,
+              "deaths": 5,
+              "assists": 12,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Odysseus #131",
+            "puuid": "ext~Odysseus%20%23131"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "pipey #lel",
+            "puuid": "ext~pipey%20%23lel"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "MadLife Prime #SUP",
+            "puuid": "ext~MadLife%20Prime%20%23SUP"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~Xaro%20%231337",
+              "summonerName": "Xaro #1337"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~reksai%20kitten%20%23enjoy",
+              "summonerName": "reksai kitten #enjoy"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~requiem%20%23%CE%95UW",
+              "summonerName": "requiem #ΕUW"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~bot%20%23mune",
+              "summonerName": "bot #mune"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~lustiglaufen%20%23SUPP",
+              "summonerName": "lustiglaufen #SUPP"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~%D0%9D%D0%B0%D0%B1%D0%BB%D1%8E%D0%B4%D0%B0%D1%8E%20%23123",
+              "summonerName": "Наблюдаю #123"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~Odysseus%20%23131",
+              "summonerName": "Odysseus #131"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~pipey%20%23lel",
+              "summonerName": "pipey #lel"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~MadLife%20Prime%20%23SUP",
+              "summonerName": "MadLife Prime #SUP"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_5_1779711111250",
+        "gameCreation": 1779693111250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-28 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "SuperSaiyan #nunu",
+            "puuid": "ext~SuperSaiyan%20%23nunu"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Odysseus #131",
+            "puuid": "ext~Odysseus%20%23131"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Annie IRL #Annie",
+            "puuid": "ext~Annie%20IRL%20%23Annie"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "JayJay #xyz",
+            "puuid": "ext~JayJay%20%23xyz"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "milkcheesebread #EUW",
+            "puuid": "ext~milkcheesebread%20%23EUW"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Hawkella #YSK",
+            "puuid": "ext~Hawkella%20%23YSK"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Graves",
+            "stats": {
+              "win": true,
+              "kills": 7,
+              "deaths": 6,
+              "assists": 6,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "NEYMAR #67JR",
+            "puuid": "ext~NEYMAR%20%2367JR"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Yokah #AKALI",
+            "puuid": "ext~Yokah%20%23AKALI"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yuukiyuukster #yuuki",
+            "puuid": "ext~yuukiyuukster%20%23yuuki"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~SuperSaiyan%20%23nunu",
+              "summonerName": "SuperSaiyan #nunu"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Odysseus%20%23131",
+              "summonerName": "Odysseus #131"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Annie%20IRL%20%23Annie",
+              "summonerName": "Annie IRL #Annie"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~JayJay%20%23xyz",
+              "summonerName": "JayJay #xyz"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~milkcheesebread%20%23EUW",
+              "summonerName": "milkcheesebread #EUW"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~Hawkella%20%23YSK",
+              "summonerName": "Hawkella #YSK"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~NEYMAR%20%2367JR",
+              "summonerName": "NEYMAR #67JR"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~Yokah%20%23AKALI",
+              "summonerName": "Yokah #AKALI"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~yuukiyuukster%20%23yuuki",
+              "summonerName": "yuukiyuukster #yuuki"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_6_1779711111250",
+        "gameCreation": 1779689511250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-28 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Gluttony #Wrath",
+            "puuid": "ext~Gluttony%20%23Wrath"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Agurin #DND",
+            "puuid": "ext~Agurin%20%23DND"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Annie IRL #Annie",
+            "puuid": "ext~Annie%20IRL%20%23Annie"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "p o y λ o d #zzz",
+            "puuid": "ext~p%20o%20y%20%CE%BB%20o%20d%20%23zzz"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yuukiyuukster #yuuki",
+            "puuid": "ext~yuukiyuukster%20%23yuuki"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Dzu #00000",
+            "puuid": "ext~Dzu%20%2300000"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Kha'Zix",
+            "stats": {
+              "win": true,
+              "kills": 5,
+              "deaths": 3,
+              "assists": 2,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "SuperSaiyan #nunu",
+            "puuid": "ext~SuperSaiyan%20%23nunu"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "xiaolongxia #3223",
+            "puuid": "ext~xiaolongxia%20%233223"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "milkcheesebread #EUW",
+            "puuid": "ext~milkcheesebread%20%23EUW"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~Gluttony%20%23Wrath",
+              "summonerName": "Gluttony #Wrath"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Agurin%20%23DND",
+              "summonerName": "Agurin #DND"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Annie%20IRL%20%23Annie",
+              "summonerName": "Annie IRL #Annie"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~p%20o%20y%20%CE%BB%20o%20d%20%23zzz",
+              "summonerName": "p o y λ o d #zzz"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~yuukiyuukster%20%23yuuki",
+              "summonerName": "yuukiyuukster #yuuki"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~Dzu%20%2300000",
+              "summonerName": "Dzu #00000"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~SuperSaiyan%20%23nunu",
+              "summonerName": "SuperSaiyan #nunu"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~xiaolongxia%20%233223",
+              "summonerName": "xiaolongxia #3223"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~milkcheesebread%20%23EUW",
+              "summonerName": "milkcheesebread #EUW"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_7_1779711111250",
+        "gameCreation": 1779685911250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-32 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "yiğit sütöz #sryr",
+            "puuid": "ext~yi%C4%9Fit%20s%C3%BCt%C3%B6z%20%23sryr"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Lee Sin",
+            "stats": {
+              "win": false,
+              "kills": 4,
+              "deaths": 6,
+              "assists": 4,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "pew #shot",
+            "puuid": "ext~pew%20%23shot"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Serenity #2551",
+            "puuid": "ext~Serenity%20%232551"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "türk #lider",
+            "puuid": "ext~t%C3%BCrk%20%23lider"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Jack Sparrley #EUW",
+            "puuid": "ext~Jack%20Sparrley%20%23EUW"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Agurin #DND",
+            "puuid": "ext~Agurin%20%23DND"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "inner battles #945",
+            "puuid": "ext~inner%20battles%20%23945"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Cachorrow #SRRW",
+            "puuid": "ext~Cachorrow%20%23SRRW"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "lightcat #ROU",
+            "puuid": "ext~lightcat%20%23ROU"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~yi%C4%9Fit%20s%C3%BCt%C3%B6z%20%23sryr",
+              "summonerName": "yiğit sütöz #sryr"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~pew%20%23shot",
+              "summonerName": "pew #shot"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~Serenity%20%232551",
+              "summonerName": "Serenity #2551"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~t%C3%BCrk%20%23lider",
+              "summonerName": "türk #lider"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~Jack%20Sparrley%20%23EUW",
+              "summonerName": "Jack Sparrley #EUW"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "ext~Agurin%20%23DND",
+              "summonerName": "Agurin #DND"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~inner%20battles%20%23945",
+              "summonerName": "inner battles #945"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~Cachorrow%20%23SRRW",
+              "summonerName": "Cachorrow #SRRW"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~lightcat%20%23ROU",
+              "summonerName": "lightcat #ROU"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_8_1779711111250",
+        "gameCreation": 1779682311250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": "-32 LP",
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "anteno #PT1",
+            "puuid": "ext~anteno%20%23PT1"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Rhilech #15105",
+            "puuid": "ext~Rhilech%20%2315105"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "SuperSaiyan #nunu",
+            "puuid": "ext~SuperSaiyan%20%23nunu"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Hawkella #YSK",
+            "puuid": "ext~Hawkella%20%23YSK"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "LAMINE YAMAL #BET",
+            "puuid": "ext~LAMINE%20YAMAL%20%23BET"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "joeli #doss",
+            "puuid": "ext~joeli%20%23doss"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "whirlwind #1500",
+            "puuid": "ext~whirlwind%20%231500"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Arthur Fils #ARCHE",
+            "puuid": "ext~Arthur%20Fils%20%23ARCHE"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Draven",
+            "stats": {
+              "win": true,
+              "kills": 7,
+              "deaths": 13,
+              "assists": 9,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Blossom Emii #EUW",
+            "puuid": "ext~Blossom%20Emii%20%23EUW"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "ext~anteno%20%23PT1",
+              "summonerName": "anteno #PT1"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Rhilech%20%2315105",
+              "summonerName": "Rhilech #15105"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~SuperSaiyan%20%23nunu",
+              "summonerName": "SuperSaiyan #nunu"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~Hawkella%20%23YSK",
+              "summonerName": "Hawkella #YSK"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~LAMINE%20YAMAL%20%23BET",
+              "summonerName": "LAMINE YAMAL #BET"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~joeli%20%23doss",
+              "summonerName": "joeli #doss"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "ext~whirlwind%20%231500",
+              "summonerName": "whirlwind #1500"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~Arthur%20Fils%20%23ARCHE",
+              "summonerName": "Arthur Fils #ARCHE"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~Blossom%20Emii%20%23EUW",
+              "summonerName": "Blossom Emii #EUW"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_9_1779711111250",
+        "gameCreation": 1779678711250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [
+          {
+            "participantId": 1,
+            "teamId": 100,
+            "championName": "Jayce",
+            "stats": {
+              "win": false,
+              "kills": 8,
+              "deaths": 10,
+              "assists": 5,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Sheiden #1234",
+            "puuid": "CURRENT_USER"
+          },
+          {
+            "participantId": 2,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Opscurra #2025",
+            "puuid": "ext~Opscurra%20%232025"
+          },
+          {
+            "participantId": 3,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Hawkella #YSK",
+            "puuid": "ext~Hawkella%20%23YSK"
+          },
+          {
+            "participantId": 4,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Dezton #00000",
+            "puuid": "ext~Dezton%20%2300000"
+          },
+          {
+            "participantId": 5,
+            "teamId": 100,
+            "championName": "Unknown",
+            "stats": {
+              "win": false,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Manouer #2103",
+            "puuid": "ext~Manouer%20%232103"
+          },
+          {
+            "participantId": 6,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "indoor fish #EUW",
+            "puuid": "ext~indoor%20fish%20%23EUW"
+          },
+          {
+            "participantId": 7,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "noobjgl #noob",
+            "puuid": "ext~noobjgl%20%23noob"
+          },
+          {
+            "participantId": 8,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Xaro #1337",
+            "puuid": "ext~Xaro%20%231337"
+          },
+          {
+            "participantId": 9,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Premade of God #EUW",
+            "puuid": "ext~Premade%20of%20God%20%23EUW"
+          },
+          {
+            "participantId": 10,
+            "teamId": 200,
+            "championName": "Unknown",
+            "stats": {
+              "win": true,
+              "kills": 0,
+              "deaths": 0,
+              "assists": 0,
+              "totalMinionsKilled": 0
+            },
+            "summonerName": "Blossom Emii #EUW",
+            "puuid": "ext~Blossom%20Emii%20%23EUW"
+          }
+        ],
+        "participantIdentities": [
+          {
+            "participantId": 1,
+            "player": {
+              "puuid": "CURRENT_USER",
+              "summonerName": "Sheiden #1234"
+            }
+          },
+          {
+            "participantId": 2,
+            "player": {
+              "puuid": "ext~Opscurra%20%232025",
+              "summonerName": "Opscurra #2025"
+            }
+          },
+          {
+            "participantId": 3,
+            "player": {
+              "puuid": "ext~Hawkella%20%23YSK",
+              "summonerName": "Hawkella #YSK"
+            }
+          },
+          {
+            "participantId": 4,
+            "player": {
+              "puuid": "ext~Dezton%20%2300000",
+              "summonerName": "Dezton #00000"
+            }
+          },
+          {
+            "participantId": 5,
+            "player": {
+              "puuid": "ext~Manouer%20%232103",
+              "summonerName": "Manouer #2103"
+            }
+          },
+          {
+            "participantId": 6,
+            "player": {
+              "puuid": "ext~indoor%20fish%20%23EUW",
+              "summonerName": "indoor fish #EUW"
+            }
+          },
+          {
+            "participantId": 7,
+            "player": {
+              "puuid": "ext~noobjgl%20%23noob",
+              "summonerName": "noobjgl #noob"
+            }
+          },
+          {
+            "participantId": 8,
+            "player": {
+              "puuid": "ext~Xaro%20%231337",
+              "summonerName": "Xaro #1337"
+            }
+          },
+          {
+            "participantId": 9,
+            "player": {
+              "puuid": "ext~Premade%20of%20God%20%23EUW",
+              "summonerName": "Premade of God #EUW"
+            }
+          },
+          {
+            "participantId": 10,
+            "player": {
+              "puuid": "ext~Blossom%20Emii%20%23EUW",
+              "summonerName": "Blossom Emii #EUW"
+            }
+          }
+        ]
+      },
+      {
+        "gameId": "ugg_10_1779711111250",
+        "gameCreation": 1779675111250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_11_1779711111250",
+        "gameCreation": 1779671511250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_12_1779711111250",
+        "gameCreation": 1779667911250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_13_1779711111250",
+        "gameCreation": 1779664311250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_14_1779711111250",
+        "gameCreation": 1779660711250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_15_1779711111250",
+        "gameCreation": 1779657111250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_16_1779711111250",
+        "gameCreation": 1779653511250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_17_1779711111250",
+        "gameCreation": 1779649911250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_18_1779711111250",
+        "gameCreation": 1779646311250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      },
+      {
+        "gameId": "ugg_19_1779711111250",
+        "gameCreation": 1779642711250,
+        "gameDuration": 1200,
+        "queueId": 420,
+        "isExternal": true,
+        "lpChange": null,
+        "participants": [],
+        "participantIdentities": []
+      }
+    ]
+  }
+}

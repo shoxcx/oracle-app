@@ -3,6 +3,15 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 
+// Ensure transparent overlay windows never flash opaque dark body background before React mounts
+try {
+  const modeParam = new URLSearchParams(window.location.search).get('mode');
+  if (['music', 'toast', 'live', 'loading', 'skills', 'ingame', 'voice'].includes(modeParam)) {
+    document.documentElement.classList.add('overlay-mode');
+    document.documentElement.style.backgroundColor = 'transparent';
+  }
+} catch (e) {}
+
 import React from 'react';
 
 class ErrorBoundary extends React.Component {

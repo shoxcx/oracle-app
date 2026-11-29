@@ -1,0 +1,4 @@
+{
+  "error": "Error: Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.",
+  "stack": "Error: Script failed to execute, this normally means an error was thrown. Check the renderer console for the error.\n    at node:electron/js2c/sandbox_bundle:2:58441\n    at IpcRendererInternal.<anonymous> (node:electron/js2c/sandbox_bundle:2:52634)\n    at IpcRendererInternal.emit (node:electron/js2c/sandbox_bundle:2:34768)\n    at Object.onMessage (node:electron/js2c/sandbox_bundle:2:50712)"
+}

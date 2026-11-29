@@ -1,0 +1,123 @@
+{
+  "ladderCount": 99,
+  "ladderSample": [
+    {
+      "summonerName": "Sheiden#1234",
+      "summonerId": "Sheiden#1234",
+      "leaguePoints": 3028,
+      "wins": 290,
+      "losses": 199,
+      "iconId": 6251,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "J1HUIV#000",
+      "summonerId": "J1HUIV#000",
+      "leaguePoints": 2811,
+      "wins": 631,
+      "losses": 502,
+      "iconId": 29,
+      "region": "EUW"
+    },
+    {
+      "summonerName": "Phanta#107",
+      "summonerId": "Phanta#107",
+      "leaguePoints": 2745,
+      "wins": 351,
+      "losses": 222,
+      "iconId": 29,
+      "region": "EUW"
+    }
+  ]
+}\nTesting getRecentLPGains...\nGains result: [
+  {
+    "lpStr": "-30 LP",
+    "kda": "7 / 4 / 3",
+    "champion": "Rek'Sai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+30 LP",
+    "kda": "5 / 1 / 5",
+    "champion": "Trundle",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-30 LP",
+    "kda": "6 / 4 / 6",
+    "champion": "Maokai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-30 LP",
+    "kda": "4 / 3 / 2",
+    "champion": "Rek'Sai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "10 / 1 / 8",
+    "champion": "Vi",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-29 LP",
+    "kda": "10 / 6 / 4",
+    "champion": "Xin Zhao",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-29 LP",
+    "kda": "20 / 5 / 6",
+    "champion": "Lee Sin",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "11 / 4 / 14",
+    "champion": "Rek'Sai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-29 LP",
+    "kda": "7 / 6 / 7",
+    "champion": "Rek'Sai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "14 / 4 / 10",
+    "champion": "Pantheon",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-30 LP",
+    "kda": "4 / 8 / 5",
+    "champion": "Vi",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "5 / 1 / 9",
+    "champion": "Nasus",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "5 / 2 / 5",
+    "champion": "Rek'Sai",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "+31 LP",
+    "kda": "6 / 2 / 14",
+    "champion": "Nasus",
+    "mode": "ranked_solo_5x5"
+  },
+  {
+    "lpStr": "-29 LP",
+    "kda": "7 / 7 / 12",
+    "champion": "Shen",
+    "mode": "ranked_solo_5x5"
+  }
+]

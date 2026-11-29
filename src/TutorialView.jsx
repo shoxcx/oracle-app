@@ -126,12 +126,12 @@ const TUTORIAL_CONTENT = {
       type: "icon",
       icon: <Hammer className="text-indigo-400" size={36}/>,
       background: "from-indigo-900/50 to-violet-900/30",
-      desc: "Bête redoutable du début de partie. On le ramasse après l'avoir tué pour l'invoquer en tant que machine de siège.",
-      tags: ["Siège", "20 Min"],
+      desc: "Bête redoutable de mi-partie (15:00). On le ramasse après l'avoir tué pour l'invoquer en tant que machine de siège.",
+      tags: ["Siège", "15 Min"],
       details: [
-        { type: "p", text: "Une fois invoqué sur une voie, le Héraut s'apprête à charger tête baissée contre la tourelle la plus proche, lui retirant environ 2500 à 3000 PV d'un coup. Idéal pour récupérer les 'Plaques' (Plates) de tour avant 14:00." },
-        { type: "p", text: "Depuis la nouvelle saison, vous pouvez 'monter' sur le Héraut juste avant sa charge en cliquant sur lui et le diriger ! Frapper la tour ou les ennemis tout en le contrôlant double la distance du crash." },
-        { type: "tip", text: "Son point faible est l'œil géant situé dans son dos. Frappez-le lorsqu'il s'ouvre pour le tuer à vitesse grand V." }
+        { type: "p", text: "Une fois invoqué sur une voie, le Héraut charge tête baissée contre la tourelle la plus proche pour lui infliger d'énormes dégâts directs et accélérer la prise de T1/T2." },
+        { type: "p", text: "Vous pouvez 'monter' sur le Héraut juste avant sa charge en cliquant sur lui et le piloter ! Percuter une tourelle ou des ennemis tout en le contrôlant maximise l'impact du crash." },
+        { type: "tip", text: "Son point faible est l'œil géant situé dans son dos. Frappez-le lorsqu'il s'ouvre pour infliger des dégâts bruts massifs." }
       ]
     },
     {
@@ -140,12 +140,12 @@ const TUTORIAL_CONTENT = {
       type: "icon",
       icon: <Bug className="text-purple-300" size={36}/>,
       background: "from-purple-900/50 to-fuchsia-900/30",
-      desc: "Apparaissent dans la fosse haute très tôt dans le jeu. Tuer les 6 larves donne une capacité ravageuse contre les structures.",
-      tags: ["Early Game", "Structures"],
+      desc: "Apparaissent une seule fois dans la fosse haute à 8:00 (3 Larves). Offrent un énorme bonus de dégâts contre les structures.",
+      tags: ["8 Min", "Structures"],
       details: [
-        { type: "p", text: "Les Larves apparaissent au début, avant le Héraut. Tuer des larves donne à l'équipe un buff permanent empilable de dégâts d'usure sur toutes les tours ennemies." },
-        { type: "p", text: "Si votre équipe parvient à sécuriser 5 ou 6 Larves, frapper une tour continuera non seulement de la brûler, mais invoquera de petits sbires du néant pour gratter la tour ! Un Split pusher avec les 6 larves détruit une tour en quelques misérables secondes." },
-        { type: "tip", text: "Le Jungler doit absolument chercher à voler au minimum 2 Larves au camp adverse afin d'empêcher l'équipe d'arriver au chiffre catastrophique des 5 Larves." }
+        { type: "p", text: "En Saison 16, les 3 Larves du Néant apparaissent en une seule vague à 8:00 (avant le Héraut de 15:00). Chaque larve donne à l'équipe un buff permanent empilable de dégâts d'usure sur les tourelles." },
+        { type: "p", text: "Si votre équipe sécurise les 3 Larves, vos attaques sur une tour invoquent également des Mites du Néant pour accélérer sa destruction !" },
+        { type: "tip", text: "Le Jungler doit contester ce camp dès 8:00 ou échanger contre le Dragon côté bot : même voler 1 Larve prive l'adversaire de l'invocation complète des Mites." }
       ]
     },
     {
@@ -375,7 +375,7 @@ const TUTORIAL_CONTENT = {
       details: [
         { type: "p", text: "Dès votre premier retour (Recall), si vous jouez contre un champion qui vampirise et régénère sans arrêt comme un monstre, achetez instantanément l'Orbe de l'Oubli (Mages) ou la Marque du Bourreau (AD) à seulement 800 Or." },
         { type: "p", text: "Ces petits composants appliquent l'Hémorragie, réduisant TOUS les soins subséquents de la cible de 40%. C'est mathématiquement le meilleur investissement et l'item incontournable du jeu face à eux." },
-        { type: "tip", text: "Ne finissez PAS le gros objet Anti-Heal en cours de duel (comme Construire complétement le Morellonomicon ou la Cotte Épineuse). Achetez juste le petit composant à 800 Or requis le plus tôt possible, et reprenez la création de votre premier Objet Mythique Core." }
+        { type: "tip", text: "Ne finissez PAS le gros objet Anti-Heal en cours de duel (comme construire complétement le Morellonomicon ou la Cotte Épineuse). Achetez juste le petit composant à 800 Or requis le plus tôt possible, et reprenez la création de votre premier Objet Core." }
       ]
     },
     {
@@ -389,7 +389,7 @@ const TUTORIAL_CONTENT = {
       details: [
         { type: "p", text: "Certaines classes de champions orientent tout leur but en Solo-Q pour détruire les structures (Splitpush). Tryndamere, Yorick, Trundle ou Jax détruisent des immenses tours en quelques millisecondes s'ils sont laissés isolés." },
         { type: "p", text: "Des items comme le 'Brise-coques' (Hullbreaker) ou la célèbre 'Brillance' (Force de la Trinité) ajoutent des multiplicateurs de fracas bonus qui s'abattent lourdement sur la barre de PV des Tours Ennemies de façon exclusive." },
-        { type: "tip", text: "La Rune mineure 'Démolition' dans l'arbre Volonté exige que vous approchiez du socle d'une tour ennemie. Combinée à la présence du buff des 5 Larves du Néant, vous effondrerez une Tour Tier 2 qui était à 100% de sa vie en frappant une seule misérable fois le mur." }
+        { type: "tip", text: "La Rune mineure 'Démolition' dans l'arbre Volonté exige que vous approchiez du socle d'une tour ennemie. Combinée au buff des 3 Larves du Néant, vous ferez fondre une tourelle affaiblie en quelques secondes." }
       ]
     }
   ]

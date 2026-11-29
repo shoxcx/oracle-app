@@ -7,7 +7,7 @@ function cn(...inputs) {
     return twMerge(clsx(inputs));
 }
 
-export function LiveGameRow({ activeGame, panelClass, puuid, summonerId, gameId, platformId, t = (s) => s }) {
+export function LiveGameRow({ activeGame, panelClass, puuid, summonerId, gameId, platformId, onClick, t = (s) => s }) {
     if (!activeGame) return null;
 
     const session = activeGame.session;
@@ -97,7 +97,13 @@ export function LiveGameRow({ activeGame, panelClass, puuid, summonerId, gameId,
 
 
     return (
-        <div className="relative flex items-center gap-4 p-4 rounded-xl transition-all border border-yellow-500/30 bg-[#2b2a1a] group cursor-default overflow-hidden min-h-[5.5rem] animate-pulse-border">
+        <div
+            onClick={onClick}
+            className={cn(
+                "relative flex items-center gap-4 p-4 rounded-xl transition-all border border-yellow-500/35 bg-[#2b2a1a] group overflow-hidden min-h-[5.5rem] animate-pulse-border",
+                onClick ? "cursor-pointer hover:border-yellow-400 hover:bg-[#35331e]" : "cursor-default"
+            )}
+        >
             {/* Background Tint */}
             <div className="absolute inset-0 opacity-10 pointer-events-none bg-gradient-to-r from-yellow-500 to-transparent"></div>
 
@@ -133,10 +139,15 @@ export function LiveGameRow({ activeGame, panelClass, puuid, summonerId, gameId,
             </div>
 
             {/* Timer */}
-            <div className="text-right z-10 flex flex-col items-end justify-center h-full gap-2">
+            <div className="text-right z-10 flex flex-col items-end justify-center h-full gap-1">
                 <div className="text-xl font-bold text-gray-200 font-mono tracking-widest">
                     {minutes.toString().padStart(2, '0')}:{seconds.toString().padStart(2, '0')}
                 </div>
+                {onClick && (
+                    <span className="text-[9px] font-black uppercase tracking-widest text-yellow-300/80 group-hover:text-yellow-300 transition-colors">
+                        Voir cartes ▶
+                    </span>
+                )}
             </div>
         </div>
     );

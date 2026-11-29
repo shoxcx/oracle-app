@@ -30,6 +30,8 @@ if (process.stderr && process.stderr.on) {
 // Set AppUserModelId to ensure correct taskbar icon in Windows (even in dev)
 app.setAppUserModelId("com.oracle.app");
 
+// Allow automatic audio capture / playback without needing focus click on transparent overlays
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Allow self-signed certs for LCU
 app.commandLine.appendSwitch('ignore-certificate-errors');
 // Prevent Chromium from throttling the React LCU loop when the window is behind the full-screen game or on another monitor
@@ -42,6 +44,7 @@ const lcu = require('./lcu.cjs');
 const liveApi = require('./live_api.cjs');
 const scraper = require('./scraper.cjs');
 const riotApi = require('./riot_api.cjs');
+const { askLolAssistant, synthesizeFrenchSpeechWav } = require('./voice_qa.cjs');
 
 let tray = null;
 let isAppQuitting = false;
@@ -55,6 +58,55 @@ let voiceWindow; // New Voice Assistant Window
 let musicWindow; // Music Overlay
 let ingameWindow; // InGame Helper Overlay
 const media = require('./media.cjs');
+const net = require('net');
+
+function isDevServerUp(port = 5174, timeoutMs = 250) {
+    if (app.isPackaged) return Promise.resolve(false);
+    const probeHost = (host) => new Promise((resolve) => {
+        const socket = new net.Socket();
+        let settled = false;
+        const done = (ok) => {
+            if (!settled) {
+                settled = true;
+                try { socket.destroy(); } catch (e) { }
+                resolve(ok);
+            }
+        };
+        socket.setTimeout(timeoutMs);
+        socket.once('connect', () => done(true));
+        socket.once('timeout', () => done(false));
+        socket.once('error', () => done(false));
+        socket.connect(port, host);
+    });
+    return Promise.all([probeHost('127.0.0.1'), probeHost('::1')]).then(res => res.some(Boolean));
+}
+
+async function loadAppWindow(win, mode = '') {
+    if (!win || win.isDestroyed()) return;
+    const distPath = path.join(__dirname, '../dist/index.html');
+    const search = mode ? `?mode=${encodeURIComponent(mode)}` : '';
+    const loadDist = () => {
+        if (!win || win.isDestroyed()) return;
+        win.loadFile(distPath, mode ? { search } : {}).catch(err => console.error('[Main] loadFile failed:', err));
+    };
+
+    const devAlive = await isDevServerUp(5174, 150);
+    if (devAlive) {
+        let fellBack = false;
+        win.webContents.once('did-fail-load', (_, code, desc) => {
+            if (!fellBack && fs.existsSync(distPath)) {
+                fellBack = true;
+                console.warn(`[Main] Dev URL failed (${code}: ${desc}), falling back to dist/index.html`);
+                loadDist();
+            }
+        });
+        win.loadURL(`http://localhost:5174${search}`).catch(() => loadDist());
+    } else if (fs.existsSync(distPath)) {
+        loadDist();
+    } else {
+        win.loadURL(`http://localhost:5174${search}`).catch(() => { });
+    }
+}
 
 async function fadeOutAndHide(win) {
     if (!win || win.isDestroyed()) return;
@@ -93,7 +145,7 @@ function createMainWindow() {
             contextIsolation: false,
             webSecurity: false,
             webviewTag: true,
-            backgroundThrottling: false
+            backgroundThrottling: true
         },
         title: 'Oracle',
         icon: path.join(__dirname, 'icon.png'),
@@ -104,26 +156,24 @@ function createMainWindow() {
         resizable: false
     });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev ? 'http://localhost:5174' : `file://${path.join(__dirname, '../dist/index.html')}`;
-
-    mainWindow.loadURL(url);
+    loadAppWindow(mainWindow);
     mainWindow.once('ready-to-show', () => {
         mainWindow.setAlwaysOnTop(true);
         mainWindow.show();
         mainWindow.focus();
-        setTimeout(() => { 
-            mainWindow.setAlwaysOnTop(false); 
+        setTimeout(() => {
+            mainWindow.setAlwaysOnTop(false);
             // Workaround for Windows UIPI/Focus bug ignoring shortcuts for background processes
+            const startupSettings = getSettings();
             currentRegisteredShortcut = null;
-            registerGlobalShortcuts('Alt+O');
+            registerGlobalShortcuts(startupSettings.winrateShortcut || 'Alt+O');
         }, 300);
     });
 
     mainWindow.on('close', (event) => {
         if (!isAppQuitting) {
             event.preventDefault();
-            
+
             let settings = {};
             let SETTINGS_PATH = '';
             try {
@@ -131,7 +181,7 @@ function createMainWindow() {
                 const fs = require('fs');
                 SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
                 if (fs.existsSync(SETTINGS_PATH)) settings = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf-8'));
-            } catch(e) {}
+            } catch (e) { }
 
             const behavior = settings.closeBehavior || 'ask';
 
@@ -144,6 +194,13 @@ function createMainWindow() {
                 mainWindow.webContents.send('show-quit-modal');
             }
         }
+    });
+
+    mainWindow.on('closed', () => {
+        [voiceWindow, musicWindow, loadingWindow, ingameWindow, toastWindow].forEach(w => {
+            try { if (w && !w.isDestroyed()) w.destroy(); } catch { }
+        });
+        mainWindow = null;
     });
 }
 
@@ -176,16 +233,11 @@ function createToastWindow() {
         type: 'toolbar' // Helps desktop placement
     });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=toast'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=toast`;
-
-    toastWindow.loadURL(url);
+    loadAppWindow(toastWindow, 'toast');
     toastWindow.setIgnoreMouseEvents(true, { forward: true });
 
     // Debug logging
-    console.log(`[Main] Toast window loading: ${url}`);
+    console.log('[Main] Toast window loading: mode=toast');
     toastWindow.webContents.on('did-fail-load', (e, errorCode, errorDescription) => {
         console.error(`[Main] Toast window failed to load: ${errorDescription} (${errorCode})`);
     });
@@ -221,15 +273,11 @@ function createLiveWindow() {
         transparent: true,
         alwaysOnTop: true,
         skipTaskbar: true,
-        resizable: false
+        resizable: false,
+        hasShadow: false
     });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=live'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=live`;
-
-    liveWindow.loadURL(url);
+    loadAppWindow(liveWindow, 'live');
 }
 
 function createLoadingWindow() {
@@ -257,16 +305,12 @@ function createLoadingWindow() {
     });
 
     // loadingWindow.setIgnoreMouseEvents(true, { forward: true });
-    
+
     loadingWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    loadingWindow.on('page-title-updated', (e) => e.preventDefault());
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=loading'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=loading`;
-
-    loadingWindow.loadURL(url);
+    loadAppWindow(loadingWindow, 'loading');
 }
 
 function createDraftWindow() {
@@ -288,22 +332,29 @@ function createDraftWindow() {
         resizable: false
     });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=draft'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=draft`;
-
-    draftWindow.loadURL(url);
+    loadAppWindow(draftWindow, 'draft');
 }
 
 function createVoiceWindow() {
-    if (voiceWindow) return;
+    if (voiceWindow && !voiceWindow.isDestroyed()) return;
+    const settings = getSettings();
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const { width, height } = primaryDisplay.workAreaSize;
+    const winW = 370;
+    const winH = 260;
+
+    let defaultX = Math.max(10, width - winW - 14);
+    let defaultY = 12;
+    if (settings.voiceWindowPos) {
+        defaultX = Math.max(0, Math.min(width - winW, Number(settings.voiceWindowPos.x) ?? defaultX));
+        defaultY = Math.max(0, Math.min(height - winH, Number(settings.voiceWindowPos.y) ?? defaultY));
+    }
 
     voiceWindow = new BrowserWindow({
-        width: 400,
-        height: 250,
-        x: 20,
-        y: 20,
+        width: winW,
+        height: winH,
+        x: defaultX,
+        y: defaultY,
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
@@ -311,23 +362,70 @@ function createVoiceWindow() {
         },
         title: 'Oracle Voice',
         backgroundColor: '#00000000',
-        show: true, // Should be visible but small/transparent initially
+        show: false,
         frame: false,
         transparent: true,
         alwaysOnTop: true,
         skipTaskbar: true,
-        resizable: true,
+        resizable: false,
         focusable: false,
+        hasShadow: false,
         type: 'toolbar'
     });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=voice'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=voice`;
+    voiceWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    voiceWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+    voiceWindow.once('ready-to-show', () => {
+        if (voiceWindow && !voiceWindow.isDestroyed()) {
+            voiceWindow.showInactive();
+            voiceWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        }
+    });
+    voiceWindow.on('closed', () => { voiceWindow = null; });
 
-    voiceWindow.loadURL(url);
+    loadAppWindow(voiceWindow, 'voice');
     voiceWindow.setIgnoreMouseEvents(true, { forward: true });
+}
+
+ipcMain.handle('window:toggle-voice', (_e, enable) => {
+    try {
+        const s = getSettings() || {};
+        s.voiceAssistantEnabled = Boolean(enable);
+        fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+        currentSettings = { ...currentSettings, voiceAssistantEnabled: Boolean(enable) };
+    } catch (err) { }
+
+    if (enable) {
+        if (!voiceWindow || voiceWindow.isDestroyed()) createVoiceWindow();
+        else {
+            voiceWindow.showInactive();
+            voiceWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        }
+    } else if (voiceWindow && !voiceWindow.isDestroyed()) {
+        voiceWindow.destroy();
+        voiceWindow = null;
+    }
+    return true;
+});
+
+ipcMain.handle('voice:ask-lol', async (_e, question) => {
+    return await askLolAssistant({ question, scraper, liveApi, settings: getSettings() });
+});
+
+ipcMain.handle('voice:synthesize-tts', async (_e, text) => {
+    return await synthesizeFrenchSpeechWav(text);
+});
+
+function broadcastVoiceSettings(s) {
+    if (voiceWindow && !voiceWindow.isDestroyed()) {
+        try {
+            voiceWindow.webContents.send('voice:settings-updated', {
+                voiceInputDeviceId: s?.voiceInputDeviceId || '',
+                voiceOutputDeviceId: s?.voiceOutputDeviceId || '',
+                voiceSensitivity: s?.voiceSensitivity
+            });
+        } catch (e) { }
+    }
 }
 
 let toastWindowReady = false;
@@ -410,10 +508,10 @@ function createMusicWindow() {
     const { width, height } = primaryDisplay.workAreaSize;
 
     let defaultX = 20;
-    let defaultY = height - 190;
+    let defaultY = Math.max(20, height - 190);
     if (settings.musicWindowPos) {
-        defaultX = settings.musicWindowPos.x;
-        defaultY = settings.musicWindowPos.y;
+        defaultX = Math.max(0, Math.min(width - 360, Number(settings.musicWindowPos.x) || 20));
+        defaultY = Math.max(0, Math.min(height - 170, Number(settings.musicWindowPos.y) || defaultY));
     }
 
     musicWindow = new BrowserWindow({
@@ -424,31 +522,28 @@ function createMusicWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Music',
         backgroundColor: '#00000000',
+        thickFrame: false,
         show: false,
         frame: false,
         transparent: true,
         alwaysOnTop: true,
         skipTaskbar: true,
-        resizable: true,
-        focusable: true, // Needs focus occasionally? No, keep it non-focusable if possible.
+        resizable: false,
+        focusable: false,
         hasShadow: false,
         type: 'toolbar'
     });
 
     // By default, the music window is click-through (so it doesn't swallow clicks in game)
     // The React app will turn it to false ONLY when hovering!
-    musicWindow.setIgnoreMouseEvents(true, { forward: true }); 
+    musicWindow.setIgnoreMouseEvents(true, { forward: true });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev
-        ? 'http://localhost:5174?mode=music'
-        : `file://${path.join(__dirname, '../dist/index.html')}?mode=music`;
-
-    musicWindow.loadURL(url);
+    loadAppWindow(musicWindow, 'music');
     musicWindow.setAlwaysOnTop(true, 'screen-saver');
 
     musicWindow.on('moved', () => {
@@ -478,6 +573,40 @@ ipcMain.handle('window:toggle-music', (e, enable) => {
             });
         }
     }
+});
+
+ipcMain.handle('window:reset-overlay-positions', () => {
+    try {
+        const s = getSettings() || {};
+        delete s.musicWindowPos;
+        delete s.voiceWindowPos;
+        fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+        currentSettings = { ...currentSettings };
+        delete currentSettings.musicWindowPos;
+        delete currentSettings.voiceWindowPos;
+    } catch (e) { }
+
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const { width, height } = primaryDisplay.workAreaSize;
+    if (musicWindow && !musicWindow.isDestroyed()) {
+        musicWindow.setPosition(20, Math.max(20, height - 190));
+    }
+    if (voiceWindow && !voiceWindow.isDestroyed()) {
+        voiceWindow.setPosition(Math.max(10, width - 370 - 14), 12);
+    }
+    if (loadingWindow && !loadingWindow.isDestroyed()) {
+        const lb = loadingWindow.getBounds();
+        loadingWindow.setBounds({
+            x: Math.round(primaryDisplay.bounds.x + (primaryDisplay.bounds.width - lb.width) / 2),
+            y: Math.round(primaryDisplay.bounds.y + (primaryDisplay.bounds.height - lb.height) / 2),
+            width: lb.width,
+            height: lb.height
+        });
+    }
+    BrowserWindow.getAllWindows().forEach(w => {
+        if (!w.isDestroyed()) w.webContents.send('overlay:reset-positions');
+    });
+    return true;
 });
 
 function createInGameWindow() {
@@ -510,10 +639,7 @@ function createInGameWindow() {
 
     ingameWindow.setIgnoreMouseEvents(true, { forward: true });
 
-    const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const url = isDev ? 'http://localhost:5174?mode=ingame' : `file://${path.join(__dirname, '../dist/index.html')}?mode=ingame`;
-
-    ingameWindow.loadURL(url);
+    loadAppWindow(ingameWindow, 'ingame');
     ingameWindow.setAlwaysOnTop(true, 'screen-saver');
 
     ingameWindow.on('closed', () => {
@@ -535,14 +661,221 @@ ipcMain.handle('window:toggle-ingame', (e, enable, data) => {
 
 // lazy handlers moved to the bottom of the file
 
+const dragLockedWinIds = new Set();
+const overlayHitRects = new Map();
+const lastIgnoreStateByWinId = new Map();
+let activeWindowDrag = null; // { win, saveKey, interval }
+let activeWidgetDrag = null; // { win, id, interval }
+
+function applyWindowIgnoreMouse(win, ignore, options) {
+    if (!win || win.isDestroyed()) return;
+    if (ignore && dragLockedWinIds.has(win.id)) return;
+    const nextState = Boolean(ignore);
+    lastIgnoreStateByWinId.set(win.id, nextState);
+    if (nextState) {
+        win.setIgnoreMouseEvents(true, options || { forward: true });
+    } else {
+        win.setIgnoreMouseEvents(false);
+    }
+}
+
+function stopActiveWindowDrag(savePos = true) {
+    if (!activeWindowDrag) return;
+    const { win, saveKey, interval } = activeWindowDrag;
+    activeWindowDrag = null;
+    if (interval) clearInterval(interval);
+    if (win && !win.isDestroyed()) {
+        dragLockedWinIds.delete(win.id);
+        if (savePos && saveKey) {
+            try {
+                const [x, y] = win.getPosition();
+                const s = getSettings() || {};
+                s[saveKey] = { x, y };
+                fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+                currentSettings = s;
+            } catch (e) { }
+        }
+        try { win.webContents.send('overlay:force-end-drag'); } catch (e) {}
+    }
+}
+
+function startWindowDrag(win, saveKey = null) {
+    if (!win || win.isDestroyed()) return;
+    stopActiveWindowDrag(false);
+    dragLockedWinIds.add(win.id);
+    applyWindowIgnoreMouse(win, false);
+    const startCursor = screen.getCursorScreenPoint();
+    const bounds = win.getBounds();
+    const startX = bounds.x;
+    const startY = bounds.y;
+    const interval = setInterval(() => {
+        if (!win || win.isDestroyed()) {
+            stopActiveWindowDrag(false);
+            return;
+        }
+        const cur = screen.getCursorScreenPoint();
+        const disp = screen.getDisplayNearestPoint(cur);
+        const area = disp?.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+        const nextX = Math.max(area.x, Math.min(area.x + area.width - bounds.width, Math.round(startX + (cur.x - startCursor.x))));
+        const nextY = Math.max(area.y, Math.min(area.y + area.height - bounds.height, Math.round(startY + (cur.y - startCursor.y))));
+        win.setPosition(nextX, nextY);
+    }, 16);
+    activeWindowDrag = { win, saveKey, interval };
+}
+
+function stopMusicMainDrag(savePos = true) {
+    stopActiveWindowDrag(savePos);
+}
+
+function stopWidgetMainDrag() {
+    if (!activeWidgetDrag) return;
+    const { win, interval } = activeWidgetDrag;
+    activeWidgetDrag = null;
+    if (interval) clearInterval(interval);
+    if (win && !win.isDestroyed()) {
+        dragLockedWinIds.delete(win.id);
+        try { win.webContents.send('overlay:force-end-drag'); } catch (e) {}
+    }
+}
+
+ipcMain.on('overlay:set-hit-rects', (event, rects) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    const clean = Array.isArray(rects)
+        ? rects
+            .filter(r => r && Number.isFinite(r.left) && Number.isFinite(r.top) && Number.isFinite(r.right) && Number.isFinite(r.bottom))
+            .map(r => ({ left: r.left, top: r.top, right: r.right, bottom: r.bottom }))
+        : [];
+    overlayHitRects.set(win.id, clean);
+});
+
+ipcMain.on('overlay:widget-drag-start', (event, payload) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || !payload || !payload.id) return;
+    stopWidgetMainDrag();
+    dragLockedWinIds.add(win.id);
+    applyWindowIgnoreMouse(win, false);
+    const startCursor = screen.getCursorScreenPoint();
+    const startX = Number(payload.startX) || 0;
+    const startY = Number(payload.startY) || 0;
+    const bounds = win.getBounds();
+    const interval = setInterval(() => {
+        if (!win || win.isDestroyed()) {
+            stopWidgetMainDrag();
+            return;
+        }
+        const cur = screen.getCursorScreenPoint();
+        const nextX = Math.max(0, Math.min(Math.max(0, bounds.width - 60), Math.round(startX + (cur.x - startCursor.x))));
+        const nextY = Math.max(0, Math.min(Math.max(0, bounds.height - 40), Math.round(startY + (cur.y - startCursor.y))));
+        try {
+            win.webContents.send('overlay:widget-drag-pos', { id: payload.id, x: nextX, y: nextY });
+        } catch (e) {}
+    }, 16);
+    activeWidgetDrag = { win, id: payload.id, interval };
+});
+
+ipcMain.on('overlay:widget-drag-end', () => {
+    if (activeWidgetDrag?.interval) {
+        clearInterval(activeWidgetDrag.interval);
+    }
+    if (activeWidgetDrag?.win && !activeWidgetDrag.win.isDestroyed()) {
+        dragLockedWinIds.delete(activeWidgetDrag.win.id);
+    }
+    activeWidgetDrag = null;
+});
+
+ipcMain.on('overlay:drag-lock', (event, locked) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return;
+    if (locked) {
+        dragLockedWinIds.add(win.id);
+        applyWindowIgnoreMouse(win, false);
+    } else {
+        dragLockedWinIds.delete(win.id);
+    }
+});
+
+ipcMain.on('music:drag-start', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    startWindowDrag(win, 'musicWindowPos');
+});
+
+ipcMain.on('music:drag-end', () => {
+    stopActiveWindowDrag(true);
+});
+
+ipcMain.on('voice:drag-start', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    startWindowDrag(win, 'voiceWindowPos');
+});
+
+ipcMain.on('voice:drag-end', () => {
+    stopActiveWindowDrag(true);
+});
+
+let overlayHitTestInterval = null;
+function startOverlayHitTestLoop() {
+    if (overlayHitTestInterval) return;
+    overlayHitTestInterval = setInterval(() => {
+        const pt = screen.getCursorScreenPoint();
+        const candidates = [
+            { win: musicWindow, pad: 4, useWholeBounds: true },
+            { win: voiceWindow, pad: 8, useWholeBounds: false },
+            { win: ingameWindow, pad: 8, useWholeBounds: false }
+        ];
+        for (const { win, pad, useWholeBounds } of candidates) {
+            if (!win || win.isDestroyed() || !win.isVisible()) continue;
+            if (dragLockedWinIds.has(win.id)) {
+                if (lastIgnoreStateByWinId.get(win.id) !== false) applyWindowIgnoreMouse(win, false);
+                continue;
+            }
+            const b = win.getBounds();
+            const lx = pt.x - b.x;
+            const ly = pt.y - b.y;
+            const inWindow = lx >= 0 && ly >= 0 && lx <= b.width && ly <= b.height;
+            let isOverInteractive = false;
+            if (inWindow) {
+                if (useWholeBounds) {
+                    isOverInteractive = lx >= pad && ly >= pad && lx <= (b.width - pad) && ly <= (b.height - pad);
+                } else {
+                    const rects = overlayHitRects.get(win.id) || [];
+                    isOverInteractive = rects.some(r =>
+                        lx >= (r.left - pad) && lx <= (r.right + pad) &&
+                        ly >= (r.top - pad) && ly <= (r.bottom + pad)
+                    );
+                }
+            }
+            const nextIgnore = !isOverInteractive;
+            if (lastIgnoreStateByWinId.get(win.id) !== nextIgnore) {
+                applyWindowIgnoreMouse(win, nextIgnore, { forward: true });
+            }
+        }
+    }, 35);
+}
+
 ipcMain.handle('window:set-ignore-mouse-events', (event, ignore, options) => {
     const win = BrowserWindow.fromWebContents(event.sender);
-    if (win) {
-        if (ignore) {
-            win.setIgnoreMouseEvents(true, options || { forward: true });
-        } else {
-            win.setIgnoreMouseEvents(false);
-        }
+    if (win && !win.isDestroyed()) {
+        applyWindowIgnoreMouse(win, ignore, options);
+    }
+});
+
+ipcMain.on('window:set-ignore-mouse-events-sync', (event, ignore, options) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) {
+        applyWindowIgnoreMouse(win, ignore, options);
+    }
+});
+
+ipcMain.on('window:move-to', (event, coords) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed() && coords && typeof coords.x === 'number' && typeof coords.y === 'number') {
+        const display = screen.getPrimaryDisplay();
+        const { width, height } = display.workAreaSize;
+        const bounds = win.getBounds();
+        const clampedX = Math.max(0, Math.min(width - bounds.width, Math.round(coords.x)));
+        const clampedY = Math.max(0, Math.min(height - bounds.height, Math.round(coords.y)));
+        win.setPosition(clampedX, clampedY);
     }
 });
 
@@ -552,64 +885,86 @@ ipcMain.handle('lcu:get-summoner-by-puuid', async (_, puuid) => lcu.getSummonerB
 
 ipcMain.handle('scraper:log', (_, msg) => console.log(msg));
 
-// Extremely fast profile icon fetcher that bypasses Puppeteer and just reads LCU or U.GG HTML
+// Fast profile icon fetcher using LCU first, then DeepLoL/OP.GG HTTP
 ipcMain.handle('scraper:fast-icon-fetch', async (_, name, region) => {
     console.log(`[FastIcon] Request received for: ${name} (Region: ${region})`);
     try {
-        let user = await lcu.getSummonerByName(name).catch(()=>null);
-        if (user && user.profileIconId) {
-            console.log(`[FastIcon] Found ${name} in LCU: ${user.profileIconId}`);
-            return user.profileIconId;
+        const lcuUser = await lcu.getSummonerByName(name).catch(() => null);
+        if (lcuUser && lcuUser.profileIconId) {
+            return lcuUser.profileIconId;
         }
-
-        const REGION_MAP = {
-            'EUW': 'euw1', 'NA': 'na1', 'KR': 'kr', 'EUNE': 'eun1', 'BR': 'br1',
-            'TR': 'tr1', 'LAS': 'la2', 'LAN': 'la1', 'OCE': 'oc1', 'RU': 'ru',
-            'JP': 'jp1', 'PH': 'ph2', 'SG': 'sg2', 'TH': 'th2', 'TW': 'tw2', 'VN': 'vn2'
-        };
-        const regionKey = REGION_MAP[(region || 'EUW').toUpperCase()] || (region || 'euw').toLowerCase() + '1';
-        
-        let searchSlug = (name || "").replace(/\s/g, '');
-        if (!searchSlug.includes('#')) {
-            searchSlug = `${searchSlug}#${(region || 'EUW').toUpperCase()}`;
+        const resolved = await scraper.resolveDeepSummoner(name, region || 'EUW').catch(() => null);
+        if (resolved && resolved.iconId) {
+            return resolved.iconId;
         }
-        let slug = searchSlug.replace('#', '-').toLowerCase();
-        
-        let fetchFn = typeof fetch !== 'undefined' ? fetch : require('node-fetch');
-        const res = await fetchFn(`https://u.gg/lol/profile/${regionKey}/${encodeURIComponent(slug)}/overview`, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-            timeout: 5000
-        });
-        const text = await res.text();
-        const match = text.match(/profileIconId":(\d+)/i) || text.match(/profileicon\/(\d+)\./i);
-        if (match) {
-            console.log(`[FastIcon] Extracted ${match[1]} from U.GG for ${slug}`);
-            return parseInt(match[1]);
-        }
-    } catch(e) { console.error("[FastIcon] Failed:", e); }
+    } catch (e) {
+        console.error('[FastIcon] Failed:', e.message);
+    }
     return 29;
 });
 
-ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, skipScraper) => {
-    console.log(`[IPC] search-summoner: name=${name}, region=${region}, skip=${skipLcu}, puuid=${puuid}, skipScraper=${skipScraper}`);
-    if (!skipLcu) {
-        if (puuid) {
-            let user = await lcu.getSummonerByPuuid(puuid);
-            if (user && user.puuid) return user;
+ipcMain.handle('scraper:autocomplete-summoners', async (_, query, region) => {
+    try {
+        const list = await scraper.autocompleteSummoners(query, region || 'EUW');
+        if (Array.isArray(list) && list.length > 0) return list;
+        const q = String(query || '').trim();
+        if (q.includes('#')) {
+            const lcuUser = await lcu.getSummonerByName(q).catch(() => null);
+            if (lcuUser && (lcuUser.gameName || lcuUser.displayName)) {
+                const gName = lcuUser.gameName || lcuUser.displayName;
+                const tLine = lcuUser.tagLine || (region || 'EUW');
+                return [{
+                    name: gName,
+                    tag: tLine,
+                    fullName: `${gName}#${tLine}`,
+                    region: String(region || 'EUW').toUpperCase(),
+                    iconId: lcuUser.profileIconId || 29,
+                    tier: 'UNRANKED',
+                    division: '',
+                    level: lcuUser.summonerLevel || 0
+                }];
+            }
         }
-        let user = await lcu.getSummonerByName(name);
-        if (user && user.puuid) {
-            console.log(`[IPC] Found via LCU: ${user.displayName}`);
-            return user;
+        return [];
+    } catch (e) {
+        return [];
+    }
+});
+
+ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, skipScraper) => {
+    let effectiveRegion = region;
+    if (puuid && String(puuid).startsWith('ext~')) {
+        const extReg = String(puuid).split('~')[2];
+        if (extReg) effectiveRegion = extReg;
+    }
+    console.log(`[IPC] search-summoner: name=${name}, region=${effectiveRegion}, skip=${skipLcu}, puuid=${puuid}, skipScraper=${skipScraper}`);
+    if (!skipLcu) {
+        if (puuid && !String(puuid).startsWith('ext~')) {
+            let user = await lcu.getSummonerByPuuid(puuid);
+            if (user && user.puuid) return { ...user, region: effectiveRegion || 'EUW' };
+        }
+        if (name) {
+            let user = await Promise.race([
+                lcu.getSummonerByName(name).catch(() => null),
+                new Promise(r => setTimeout(() => r(null), 700))
+            ]);
+            if (user && user.puuid) {
+                if (!user.summonerLevel && user.puuid) {
+                    const full = await lcu.getSummonerByPuuid(user.puuid).catch(() => null);
+                    if (full && full.puuid) user = { ...user, ...full };
+                }
+                console.log(`[IPC] Found via LCU: ${user.displayName}`);
+                return { ...user, region: effectiveRegion || 'EUW' };
+            }
         }
     }
 
     // RIOT API PRIORITY if key exists
-    if (riotApi.apiKey && name.includes('#')) {
+    if (riotApi.apiKey && name && name.includes('#')) {
         const [gameName, tagLine] = name.split('#');
-        const account = await riotApi.getAccountByRiotId(gameName, tagLine, region);
+        const account = await riotApi.getAccountByRiotId(gameName, tagLine, effectiveRegion);
         if (account && account.puuid) {
-            const summoner = await riotApi.getSummonerByPuuid(account.puuid, region);
+            const summoner = await riotApi.getSummonerByPuuid(account.puuid, effectiveRegion);
             if (summoner) {
                 return {
                     ...summoner,
@@ -617,7 +972,7 @@ ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, sk
                     gameName: account.gameName,
                     tagLine: account.tagLine,
                     displayName: `${account.gameName}#${account.tagLine}`,
-                    region: region
+                    region: effectiveRegion
                 };
             }
         }
@@ -626,7 +981,7 @@ ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, sk
     if (!name) return null;
     if (name.startsWith('Bot ') || name.toLowerCase().includes('bot ')) {
         console.log(`[IPC] Skipping Scraper for Bot: ${name}`);
-        return { displayName: name, isBot: true, profileIconId: 29, summonerLevel: 1, region: region };
+        return { displayName: name, isBot: true, profileIconId: 29, summonerLevel: 1, region: effectiveRegion };
     }
 
     if (skipScraper) {
@@ -634,8 +989,8 @@ ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, sk
         return null;
     }
 
-    console.log(`[IPC] Falling back to Scraper for ${name} [${region}]`);
-    return scraper.searchSummoner(name, region);
+    console.log(`[IPC] Falling back to Scraper for ${name} [${effectiveRegion}]`);
+    return scraper.searchSummoner(puuid && String(puuid).startsWith('ext~') ? puuid : name, effectiveRegion);
 });
 
 let manualUser = null;
@@ -668,23 +1023,110 @@ ipcMain.handle('lcu:get-current-summoner', async () => {
 });
 
 ipcMain.handle('scraper:get-meta', async (_, role) => scraper.getChampionMeta(role));
+ipcMain.handle('scraper:get-tierlist', async (_, role, region, tier) => scraper.getTierlist(role, region, tier));
+ipcMain.handle('scraper:get-clear-times', async () => scraper.getJungleClearTimes());
+ipcMain.handle('scraper:get-latest-patch', async () => scraper.getLatestPatch());
 ipcMain.handle('scraper:get-global-ladder', async (_, region) => scraper.getGlobalLadder(region));
-ipcMain.handle('scraper:get-champion-build', async (_, name, role) => scraper.getChampionBuild(name, role));
+ipcMain.handle('scraper:get-champion-build', async (_, name, role, region, tier) => scraper.getChampionBuild(name, role, region, tier));
 ipcMain.handle('scraper:get-patch-notes', async () => scraper.getPatchNotes());
 ipcMain.handle('scraper:get-esports-schedule', async () => scraper.getEsportsSchedule());
 ipcMain.handle('scraper:get-esports-news', async () => scraper.getEsportsNews());
 ipcMain.handle('scraper:get-esports-rankings', async () => scraper.getEsportsRankings());
+ipcMain.handle('scraper:get-international-events', async () => scraper.getInternationalEvents());
 ipcMain.handle('scraper:get-top-live-streams', async () => scraper.getTopLiveStreams());
 ipcMain.handle('scraper:get-matchup', async (_, champ1, champ2, role) => scraper.getMatchupAnalysis(champ1, champ2, role));
 ipcMain.handle('scraper:get-rank-history', async (_, puuid, region, queueType) => scraper.getRankHistory(puuid, region, queueType));
 ipcMain.handle('scraper:get-lp-history', async (_, name, region, queueType) => scraper.getRankedLPHistory(name, region, queueType));
-ipcMain.handle('scraper:get-recent-lp', async (_, name, region, queueType) => scraper.getRecentLPGains(name, region, queueType));
+const LP_TRACKER_PATH = path.join(app.getPath('userData'), 'lp_tracker_v1.json');
+let lpTrackerCache = null;
+
+function loadLpTracker() {
+    if (lpTrackerCache) return lpTrackerCache;
+    try {
+        if (fs.existsSync(LP_TRACKER_PATH)) {
+            lpTrackerCache = JSON.parse(fs.readFileSync(LP_TRACKER_PATH, 'utf8'));
+            return lpTrackerCache;
+        }
+    } catch { }
+    lpTrackerCache = { snapshots: {}, entries: [] };
+    return lpTrackerCache;
+}
+
+function saveLpTracker() {
+    if (!lpTrackerCache) return;
+    fs.promises.writeFile(LP_TRACKER_PATH, JSON.stringify(lpTrackerCache)).catch(() => { });
+}
+
+async function trackRankedLpChange(puuid, stats) {
+    if (!puuid || !stats?.queueMap) return;
+    const db = loadLpTracker();
+    if (!db.snapshots[puuid]) db.snapshots[puuid] = {};
+    const snap = db.snapshots[puuid];
+
+    for (const [qKey, qId, modeName] of [
+        ['RANKED_SOLO_5x5', 420, 'ranked_solo_5x5'],
+        ['RANKED_FLEX_SR', 440, 'ranked_flex_sr']
+    ]) {
+        const q = stats.queueMap[qKey];
+        if (!q || !q.tier || q.tier === 'UNRANKED') continue;
+        const currAbs = scraper.tierToAbsLp(q.tier, q.division || q.rank || '', q.leaguePoints || 0);
+        const currTotal = (q.wins || 0) + (q.losses || 0);
+        if (currAbs === null) continue;
+
+        const prev = snap[qKey];
+        if (prev && currTotal === prev.total + 1 && prev.absLp !== null) {
+            const delta = currAbs - prev.absLp;
+            if (delta >= -65 && delta <= 65) {
+                try {
+                    const recent = await lcu.getMatchHistory(puuid, 0, 5).catch(() => null);
+                    const gList = recent?.games?.games || (Array.isArray(recent) ? recent : []);
+                    const latestQ = gList.find(g => g.queueId === qId && (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) >= 300);
+                    if (latestQ?.gameId && !db.entries.some(e => String(e.gameId) === String(latestQ.gameId))) {
+                        const selfPart = latestQ.participants?.[0];
+                        db.entries.unshift({
+                            puuid,
+                            gameId: latestQ.gameId,
+                            gameCreation: latestQ.gameCreation || Date.now(),
+                            lpDelta: delta,
+                            lpStr: `${delta >= 0 ? '+' : ''}${delta} LP`,
+                            champion: selfPart?.championName || '',
+                            mode: modeName,
+                            verified: true,
+                            exact: true
+                        });
+                        if (db.entries.length > 250) db.entries.length = 250;
+                    }
+                } catch { }
+            }
+        }
+        snap[qKey] = { absLp: currAbs, total: currTotal, ts: Date.now() };
+    }
+    saveLpTracker();
+}
+
+ipcMain.handle('scraper:get-recent-lp', async (_, name, region, queueType, liveRanks, puuid) => {
+    const db = loadLpTracker();
+    const [scraped] = await Promise.all([
+        scraper.getRecentLPGains(name, region, queueType, liveRanks).catch(() => [])
+    ]);
+    const trackedList = (db.entries || []).filter(e => !puuid || e.puuid === puuid);
+    if (trackedList.length === 0) return scraped;
+
+    // Exact LCU-tracked per-game LP overrides estimates for matching gameIds
+    const byId = new Map();
+    (scraped || []).forEach(g => byId.set(String(g.gameId), g));
+    trackedList.forEach(t => byId.set(String(t.gameId), { ...byId.get(String(t.gameId)), ...t }));
+    return [...byId.values()].sort((a, b) => (b.gameCreation || 0) - (a.gameCreation || 0));
+});
+ipcMain.handle('scraper:batch-ranks', async (_, entries, region) => scraper.getBatchSummonerRanks(entries, region));
+ipcMain.handle('scraper:get-external-mastery', async (_, puuidOrName, region) => scraper.getExternalMastery(puuidOrName, region));
 ipcMain.handle('scraper:clear-cache', async () => {
     try {
         if (scraper.fs.existsSync(scraper.cacheFile)) scraper.fs.unlinkSync(scraper.cacheFile);
         if (scraper.fs.existsSync(scraper.globalDataCacheFile)) scraper.fs.unlinkSync(scraper.globalDataCacheFile);
         scraper.statsCache.clear();
         scraper.dataCache.clear();
+        scraper.memCache?.clear?.();
         return true;
     } catch (e) {
         console.error("Failed to clear scraper cache", e);
@@ -694,12 +1136,16 @@ ipcMain.handle('scraper:clear-cache', async () => {
 
 ipcMain.handle('lcu:get-ranked-stats', async (_, puuid) => {
     if (puuid && puuid.startsWith('ext~')) return scraper.getRankedStats(puuid);
-    return lcu.getRankedStats(puuid);
+    const stats = await lcu.getRankedStats(puuid);
+    if (stats?.queueMap) trackRankedLpChange(puuid, stats).catch(() => { });
+    return stats;
 });
 
 ipcMain.handle('lcu:get-challenger-league', async (_, queue) => lcu.getChallengerLeague(queue));
 ipcMain.handle('lcu:accept-match', async () => lcu.acceptMatch());
 ipcMain.handle('lcu:update-summoner-spells', async (_, s1, s2) => lcu.setSummonerSpells(s1, s2));
+
+let manualRuneImportLock = { champId: 0, locked: false };
 
 ipcMain.handle('lcu:import-runes-manual', async (_, buildRunes, champName, targetRole) => {
     try {
@@ -708,49 +1154,61 @@ ipcMain.handle('lcu:import-runes-manual', async (_, buildRunes, champName, targe
         const selectedPerkIds = buildRunes.active.map(id => parseInt(id)).filter(id => !isNaN(id));
 
         if (primaryStyleId && selectedPerkIds.length >= 4) {
-             const pages = await lcu.getRunePages();
-             if (!pages || !pages.find) return false;
-             const oraclePage = pages.find(p => p.name.startsWith('Oracle'));
-             const capRole = targetRole ? targetRole.charAt(0).toUpperCase() + targetRole.slice(1).toLowerCase() : 'Meta';
-             
-             const pageData = {
-                 name: `Oracle ${champName || 'Manual'} ${capRole}`,
-                 primaryStyleId: primaryStyleId,
-                 subStyleId: parseInt(buildRunes.secondary) || 8200,
-                 selectedPerkIds: selectedPerkIds.slice(0, 9),
-                 current: true
-             };
+            const pages = await lcu.getRunePages();
+            if (!pages || !pages.find) return false;
+            const oraclePage = pages.find(p => p.name.startsWith('Oracle'));
+            const capRole = targetRole ? targetRole.charAt(0).toUpperCase() + targetRole.slice(1).toLowerCase() : 'Meta';
 
-             if (oraclePage) await lcu.deleteRunePage(oraclePage.id);
-             let postRes = await lcu.postRunePage(pageData);
-             
-             if (!postRes || postRes.errorCode) {
-                  const editablePages = pages.filter(p => p.isEditable && !p.name.startsWith('Oracle'));
-                  if (editablePages.length > 0) {
-                      await lcu.deleteRunePage(editablePages[0].id);
-                      postRes = await lcu.postRunePage(pageData);
-                  }
-             }
+            const pageData = {
+                name: `Oracle ${champName || 'Manual'} ${capRole}`,
+                primaryStyleId: primaryStyleId,
+                subStyleId: parseInt(buildRunes.secondary) || 8200,
+                selectedPerkIds: selectedPerkIds.slice(0, 9),
+                current: true
+            };
 
-             if (postRes && postRes.id) {
-                 await lcu.setCurrentRunePage(postRes.id);
-             }
-             return true;
+            if (oraclePage) await lcu.deleteRunePage(oraclePage.id);
+            let postRes = await lcu.postRunePage(pageData);
+
+            if (!postRes || postRes.errorCode) {
+                const editablePages = pages.filter(p => p.isEditable && !p.name.startsWith('Oracle'));
+                if (editablePages.length > 0) {
+                    await lcu.deleteRunePage(editablePages[0].id);
+                    postRes = await lcu.postRunePage(pageData);
+                }
+            }
+
+            if (postRes && postRes.id) {
+                await lcu.setCurrentRunePage(postRes.id);
+            }
+            // Prevent auto-import from overwriting user's manually selected rune page
+            manualRuneImportLock = { champId: lastLockedChampId || 0, locked: true };
+            return true;
         }
-    } catch(err) {
+    } catch (err) {
         console.error("[Manual Import] Failed:", err.message);
     }
     return false;
 });
 
-ipcMain.handle('lcu:get-match-history', async (_, puuid, beg, end, queueType) => {
-    if (puuid && puuid.startsWith('ext~')) return scraper.getMatchHistory(puuid, 'euw', queueType);
+ipcMain.handle('lcu:get-match-history', async (_, puuid, beg = 0, end = 60, queueType) => {
+    if (puuid && puuid.startsWith('ext~')) {
+        const parts = puuid.split('~');
+        return scraper.getMatchHistory(puuid, parts[2] || 'EUW', queueType || 'all');
+    }
     return lcu.getMatchHistory(puuid, beg, end);
 });
 
+ipcMain.handle('lcu:get-tft-match-history', async (_, puuid, beg = 0, end = 30) => {
+    if (!puuid || String(puuid).startsWith('ext~')) return [];
+    return lcu.getTftMatchHistory(puuid, beg, end);
+});
+
 ipcMain.handle('lcu:get-champion-mastery', async (_, puuid) => {
-    if (puuid && puuid.startsWith('ext~')) return [];
-    return lcu.getChampionMastery(puuid);
+    if (puuid && puuid.startsWith('ext~')) return scraper.getExternalMastery(puuid);
+    const lcuList = await lcu.getChampionMastery(puuid).catch(() => null);
+    if (Array.isArray(lcuList) && lcuList.length > 0) return lcuList;
+    return [];
 });
 
 ipcMain.handle('lcu:get-game', async (_, gameId) => lcu.getGame(gameId));
@@ -774,7 +1232,7 @@ ipcMain.handle('lcu:get-owned-icons', async (_, summonerId) => lcu.getOwnedIcons
 ipcMain.handle('lcu:get-champions', async (_, summonerId) => {
     try {
         return await lcu._request('GET', `/lol-champions/v1/inventories/${summonerId}/champions-minimal`);
-    } catch(e) { return null; }
+    } catch (e) { return null; }
 });
 
 ipcMain.handle('live:get-all-data', async () => liveApi.getAllGameData());
@@ -785,7 +1243,8 @@ ipcMain.handle('live:get-player-list', async () => liveApi.getPlayerList());
 ipcMain.handle('riot:get-match-history', async (_, { puuid, region, count }) => riotApi.getMatchHistory(puuid, region, count));
 ipcMain.handle('riot:get-match-details', async (_, { matchId, region }) => riotApi.getMatchDetails(matchId, region));
 ipcMain.handle('riot:get-league-entries', async (_, { summonerId, region }) => riotApi.getLeagueEntries(summonerId, region));
-ipcMain.handle('scraper:get-match-history', async (_, puuid, region, queueType) => scraper.getMatchHistory(puuid, region, queueType));
+ipcMain.handle('scraper:get-match-history', async (_, puuid, region, queueType, maxPages, startPage = 0, includeTimeline = false) => scraper.getMatchHistory(puuid, region, queueType, maxPages, startPage, includeTimeline));
+ipcMain.handle('scraper:get-match-timeline', async (_, matchId) => scraper.getExternalMatchTimeline(matchId));
 ipcMain.handle('scraper:get-match-details', async (_, matchUrl) => scraper.getExternalMatchDetails(matchUrl));
 
 // lazy handler moved to the bottom of the file
@@ -797,8 +1256,8 @@ ipcMain.handle('app:set-auto-launch', (_, open) => {
         console.log("[Main] Skipping auto-launch set in dev mode");
         return false;
     }
-    app.setLoginItemSettings({ 
-        openAtLogin: open, 
+    app.setLoginItemSettings({
+        openAtLogin: open,
         path: process.execPath,
         args: ['--hidden']
     });
@@ -812,6 +1271,7 @@ ipcMain.handle('app:update-settings', (_, newSettings) => {
     } catch (err) {
         console.error("Failed to save settings:", err);
     }
+    broadcastVoiceSettings(currentSettings);
     return currentSettings;
 });
 
@@ -854,90 +1314,117 @@ ipcMain.on('app:navigate-to-profile', (_, name) => {
 });
 
 let currentRegisteredShortcut = null;
+let cachedHasLolProc = false;
+let lastAltBAt = 0;
+let lastAltOAt = 0;
+
+function shortcutToWin32VKey(shortcutStr = 'Alt+O') {
+    const token = String(shortcutStr || 'Alt+O').split('+').pop().trim().toUpperCase();
+    if (token.length === 1 && token >= 'A' && token <= 'Z') return token.charCodeAt(0);
+    if (token.length === 1 && token >= '0' && token <= '9') return token.charCodeAt(0);
+    if (token.startsWith('F') && /^F\d{1,2}$/.test(token)) {
+        const num = parseInt(token.slice(1), 10);
+        if (num >= 1 && num <= 12) return 0x6F + num;
+    }
+    return 79; // 'O'
+}
+
+async function handleToggleLoadingOverlay() {
+    const now = Date.now();
+    if (now - lastAltBAt < 450) return;
+    lastAltBAt = now;
+
+    const liveCheck = await liveApi.getAllGameData().catch(() => null);
+    const inActiveGame = lastPhase === 'GameStart' || lastPhase === 'InProgress' || lastPhase === 'Reconnect' || cachedHasLolProc || Boolean(liveCheck?.allPlayers?.length);
+    const settings = getSettings();
+    if (!inActiveGame && !settings.testMode) {
+        return; // Only allow toggling during an active game or test mode
+    }
+    if (settings.loadingScreenEnabled !== false) {
+        if (loadingWindow && !loadingWindow.isDestroyed()) {
+            if (loadingWindow.isVisible()) {
+                loadingWindow.hide();
+                loadingWindow.userHidden = true;
+                loadingWindow.manualOpen = false;
+            } else {
+                const display = screen.getPrimaryDisplay();
+                const winBounds = loadingWindow.getBounds();
+                loadingWindow.setBounds({
+                    x: Math.round(display.bounds.x + (display.bounds.width - winBounds.width) / 2),
+                    y: Math.round(display.bounds.y + (display.bounds.height - winBounds.height) / 2),
+                    width: winBounds.width,
+                    height: winBounds.height
+                });
+                loadingWindow.userHidden = false;
+                loadingWindow.manualOpen = true;
+                loadingWindow.showInactive();
+                loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+                loadingWindow.setIgnoreMouseEvents(false);
+                loadingWindow.webContents.send('loading:refresh');
+            }
+        } else {
+            createLoadingWindow();
+            loadingWindow.userHidden = false;
+            loadingWindow.manualOpen = true;
+            loadingWindow.webContents.once('did-finish-load', () => {
+                const display = screen.getPrimaryDisplay();
+                const winBounds = loadingWindow.getBounds();
+                loadingWindow.setBounds({
+                    x: Math.round(display.bounds.x + (display.bounds.width - winBounds.width) / 2),
+                    y: Math.round(display.bounds.y + (display.bounds.height - winBounds.height) / 2),
+                    width: winBounds.width,
+                    height: winBounds.height
+                });
+                loadingWindow.showInactive();
+                loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+                loadingWindow.setIgnoreMouseEvents(false);
+                loadingWindow.webContents.send('loading:refresh');
+            });
+        }
+    }
+}
+
+async function handleTriggerWinrateShortcut() {
+    const now = Date.now();
+    if (now - lastAltOAt < 450) return;
+    lastAltOAt = now;
+
+    console.log('[Shortcut] Winrate prediction triggered!');
+    const liveCheck = await liveApi.getAllGameData().catch(() => null);
+    const settings = getSettings();
+    const inActiveGame = lastPhase === 'InProgress' || lastPhase === 'GameStart' || lastPhase === 'Reconnect' || cachedHasLolProc || Boolean(liveCheck?.allPlayers?.length);
+    if (!inActiveGame && !settings.testMode) {
+        console.log(`[Shortcut] Ignored: Not in game (phase: ${lastPhase})`);
+        return;
+    }
+    if (!ingameWindow || ingameWindow.isDestroyed()) {
+        createInGameWindow();
+        ingameWindow.webContents.once('did-finish-load', () => {
+            const display = screen.getPrimaryDisplay();
+            ingameWindow.setBounds(display.bounds);
+            if (!ingameWindow.isVisible()) ingameWindow.showInactive();
+            ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+            ingameWindow.webContents.send('shortcut:force-winrate');
+        });
+    } else {
+        const display = screen.getPrimaryDisplay();
+        ingameWindow.setBounds(display.bounds);
+        if (!ingameWindow.isVisible()) {
+            ingameWindow.showInactive();
+        }
+        ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        ingameWindow.webContents.send('shortcut:force-winrate');
+    }
+}
 
 function registerGlobalShortcuts(winrateShortcut = 'Alt+O') {
-    if (winrateShortcut === currentRegisteredShortcut) return true;
-    
-    currentRegisteredShortcut = winrateShortcut;
+    const requested = String(winrateShortcut || 'Alt+O').trim() || 'Alt+O';
+    currentRegisteredShortcut = requested;
     console.log(`[Main] registering global shortcuts with new key: ${currentRegisteredShortcut}`);
     try {
         globalShortcut.unregisterAll();
-
-        globalShortcut.register('Alt+B', () => {
-            if (lastPhase !== 'GameStart' && lastPhase !== 'InProgress') {
-                return; // Only allow toggling during the game phase
-            }
-            const settings = getSettings();
-            if (settings.loadingScreenEnabled !== false) {
-                if (loadingWindow && !loadingWindow.isDestroyed()) {
-                    if (loadingWindow.isVisible()) {
-                        loadingWindow.hide();
-                        loadingWindow.userHidden = true;
-                    } else { 
-                        const display = screen.getPrimaryDisplay();
-                        const winBounds = loadingWindow.getBounds();
-                        loadingWindow.setBounds({
-                            x: Math.round(display.bounds.x + (display.bounds.width - winBounds.width) / 2),
-                            y: Math.round(display.bounds.y + (display.bounds.height - winBounds.height) / 2),
-                            width: winBounds.width,
-                            height: winBounds.height
-                        });
-                        loadingWindow.show(); 
-                        loadingWindow.userHidden = false;
-                        loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                        loadingWindow.setIgnoreMouseEvents(false); 
-                    }
-                } else {
-                    createLoadingWindow();
-                    loadingWindow.webContents.once('did-finish-load', () => {
-                        const display = screen.getPrimaryDisplay();
-                        const winBounds = loadingWindow.getBounds();
-                        loadingWindow.setBounds({
-                            x: Math.round(display.bounds.x + (display.bounds.width - winBounds.width) / 2),
-                            y: Math.round(display.bounds.y + (display.bounds.height - winBounds.height) / 2),
-                            width: winBounds.width,
-                            height: winBounds.height
-                        });
-                        loadingWindow.showInactive();
-                        loadingWindow.userHidden = false;
-                        loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                        loadingWindow.setIgnoreMouseEvents(false);
-                    });
-                }
-            }
-        });
-
-        const action = () => {
-            console.log(`Shortcut pressed!`);
-            if (lastPhase !== 'InProgress') {
-                console.log(`[Shortcut] Ignored: Not in game (phase: ${lastPhase})`);
-                return;
-            }
-            if (!ingameWindow || ingameWindow.isDestroyed()) {
-                createInGameWindow();
-                ingameWindow.webContents.once('did-finish-load', () => {
-                    const display = screen.getPrimaryDisplay();
-                    ingameWindow.setBounds(display.bounds);
-                    if (!ingameWindow.isVisible()) ingameWindow.showInactive();
-                    ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                    ingameWindow.webContents.send('shortcut:force-winrate');
-                });
-            } else {
-                const display = screen.getPrimaryDisplay();
-                ingameWindow.setBounds(display.bounds);
-                if (!ingameWindow.isVisible()) {
-                    ingameWindow.showInactive();
-                }
-                ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                ingameWindow.webContents.send('shortcut:force-winrate');
-            }
-        };
-
-        globalShortcut.register(currentRegisteredShortcut, action);
-        // Force a secondary fallback since Control+X is often eaten by Windows or League
-        if (currentRegisteredShortcut === 'CommandOrControl+X' || currentRegisteredShortcut === 'Alt+O') {
-            globalShortcut.register('Alt+X', action);
-        }
+        globalShortcut.register('Alt+B', handleToggleLoadingOverlay);
+        try { globalShortcut.register(currentRegisteredShortcut, handleTriggerWinrateShortcut); } catch (e) { }
         return true;
     } catch (e) {
         console.error("Shortcut registration failed", e);
@@ -946,7 +1433,15 @@ function registerGlobalShortcuts(winrateShortcut = 'Alt+O') {
 }
 
 ipcMain.handle('app:register-shortcut', (_, winrateShortcut) => registerGlobalShortcuts(winrateShortcut));
-ipcMain.handle('app:update-winrate-shortcut', (_, winrateShortcut) => registerGlobalShortcuts(winrateShortcut));
+ipcMain.handle('app:update-winrate-shortcut', (_, winrateShortcut) => {
+    try {
+        const s = getSettings() || {};
+        s.winrateShortcut = winrateShortcut;
+        fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+        currentSettings = { ...currentSettings, winrateShortcut };
+    } catch (e) { }
+    return registerGlobalShortcuts(winrateShortcut);
+});
 
 const SETTINGS_PATH = path.join(path.join(app.getPath('userData'), 'settings.json'));
 
@@ -966,6 +1461,7 @@ ipcMain.handle('app:set-settings', (_, settings) => {
         fs.writeFileSync(SETTINGS_PATH, JSON.stringify(settings, null, 2));
         if (settings.riotApiKey) riotApi.setKey(settings.riotApiKey);
         currentSettings = { ...currentSettings, ...settings }; // Update currentSettings
+        broadcastVoiceSettings(currentSettings);
         return true;
     } catch (e) { console.error(e); return false; }
 });
@@ -1008,7 +1504,7 @@ const adminServer = http.createServer((req, res) => {
 
                 // Forward to GLOBAL DB for all online and offline users
                 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-                const targetApi = isDev ? 'http://localhost:3000/api' : 'https://tekao.fr/api';
+                const targetApi = isDev ? 'http://localhost:3000/api' : 'https://flores-studio.tekao.fr/api';
                 fetch(`${targetApi}/broadcast`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
@@ -1055,7 +1551,7 @@ async function updateChampMap() {
         if (champs && Array.isArray(champs)) {
             champs.forEach(c => {
                 // Use alias (English/Internal) for scraper, fallback to name
-                champMap[c.id] = c.alias || c.name; 
+                champMap[c.id] = c.alias || c.name;
             });
         }
     } catch (e) { console.error("[Monitor] Failed to update champ map", e); }
@@ -1082,9 +1578,9 @@ async function monitorGameLoop() {
                 if (settings.autoAccept) {
                     console.log("[Monitor] Auto-accepting match...");
                     // Try multiple times for robustness
-                    lcu.acceptMatch().catch(() => {});
-                    setTimeout(() => lcu.acceptMatch().catch(() => {}), 500);
-                    setTimeout(() => lcu.acceptMatch().catch(() => {}), 1000);
+                    lcu.acceptMatch().catch(() => { });
+                    setTimeout(() => lcu.acceptMatch().catch(() => { }), 500);
+                    setTimeout(() => lcu.acceptMatch().catch(() => { }), 1000);
                 }
             }
 
@@ -1098,7 +1594,8 @@ async function monitorGameLoop() {
 
             if (phase === 'InProgress') {
                 if (!ingameWindow) createInGameWindow();
-                ingameWindow.showInactive();
+                if (isLeagueForeground) ingameWindow.showInactive();
+                else if (ingameWindow.isVisible()) ingameWindow.hide();
 
                 if (lastLockedChampId) {
                     const champName = champMap[lastLockedChampId];
@@ -1118,21 +1615,25 @@ async function monitorGameLoop() {
             if (phase === 'GameStart') {
                 if (settings.loadingScreenEnabled !== false) {
                     if (!loadingWindow) createLoadingWindow();
-                    if (!loadingWindow.userHidden) {
+                    if (!loadingWindow.userHidden && isLeagueForeground) {
                         loadingWindow.showInactive();
                         loadingWindow.setIgnoreMouseEvents(false);
                     }
                 }
             } else {
-                if (loadingWindow && !loadingWindow.isDestroyed() && loadingWindow.isVisible()) {
+                if (loadingWindow && !loadingWindow.isDestroyed() && loadingWindow.isVisible() && !loadingWindow.manualOpen) {
                     fadeOutAndHide(loadingWindow);
                 }
-                if (loadingWindow) loadingWindow.userHidden = false; // Reset for next game
+                if (loadingWindow && !['GameStart', 'InProgress', 'Reconnect'].includes(phase)) {
+                    loadingWindow.userHidden = false; // Reset for next game
+                    loadingWindow.manualOpen = false;
+                }
             }
 
             if (!['ChampSelect', 'GameStart', 'InProgress', 'Reconnect', 'WaitingForStats'].includes(phase)) {
                 lastLockedChampId = 0; // Reset
                 lastLockedSpells = { spell1Id: 0, spell2Id: 0 };
+                manualRuneImportLock = { champId: 0, locked: false };
             }
         }
 
@@ -1146,14 +1647,11 @@ async function monitorGameLoop() {
                 return;
             }
 
-            // AUTO ACCEPT
-            if (session.timer.phase === 'PLANNING' && !me.championId) {
-                // Potential auto-accept logic if not in session? 
-                // The acceptMatch is usually handled by frontend but we can reinforce it.
-            }
-
             if (me.championId > 0 && me.championId !== lastLockedChampId) {
                 console.log(`[Monitor] Champion Change Detected: ${me.championId} (${champMap[me.championId] || 'Unknown'})`);
+                if (manualRuneImportLock.champId && manualRuneImportLock.champId !== me.championId) {
+                    manualRuneImportLock = { champId: 0, locked: false };
+                }
                 lastLockedChampId = me.championId;
                 lastLockedSpells = { spell1Id: me.spell1Id, spell2Id: me.spell2Id };
 
@@ -1166,40 +1664,42 @@ async function monitorGameLoop() {
                     return;
                 }
 
-                // 1. FLASH POSITIONING
-                if (settings.flashPosition) {
+                // 1. FLASH POSITIONING (Gauche = slot 1 / 'LEFT' or 'D', Droite = slot 2 / 'RIGHT' or 'F')
+                const flashSide = (settings.flashPosition === 'D' || settings.flashPosition === 'LEFT')
+                    ? 'LEFT'
+                    : ((settings.flashPosition === 'F' || settings.flashPosition === 'RIGHT') ? 'RIGHT' : null);
+
+                if (flashSide) {
                     const FLASH_ID = 4;
                     try {
-                        if (settings.flashPosition === 'D' && me.spell1Id !== FLASH_ID) {
-                            console.log("[Monitor] Moving Flash to D...");
+                        if (flashSide === 'LEFT' && me.spell1Id !== FLASH_ID) {
                             await lcu.setSummonerSpells(FLASH_ID, me.spell2Id === FLASH_ID ? 21 : me.spell2Id);
-                        } else if (settings.flashPosition === 'F' && me.spell2Id !== FLASH_ID) {
-                            console.log("[Monitor] Moving Flash to F...");
+                        } else if (flashSide === 'RIGHT' && me.spell2Id !== FLASH_ID) {
                             await lcu.setSummonerSpells(me.spell1Id === FLASH_ID ? 21 : me.spell1Id, FLASH_ID);
                         }
                     } catch (err) { console.error("[Monitor] Flash Swap Failed:", err.message); }
                 }
 
-                // 2. AUTO RUNES
-                if (settings.autoImportRunes) {
+                // 2. AUTO RUNES (respect manual override lock)
+                if (settings.autoImportRunes && !(manualRuneImportLock.locked && manualRuneImportLock.champId === me.championId)) {
                     console.log(`[Monitor] Importing runes & spells for ${champName}...`);
                     try {
                         const targetRoleRaw = me.assignedPosition ? me.assignedPosition.toLowerCase() : null;
                         const roleMapping = { 'utility': 'support', 'bottom': 'adc', 'middle': 'mid', 'jungle': 'jungle', 'top': 'top' };
-                        const targetRole = targetRoleRaw ? (roleMapping[targetRoleRaw] || targetRoleRaw) : null;
+                        const mappedRole = targetRoleRaw ? roleMapping[targetRoleRaw] : null;
+                        const validRole = ['top', 'jungle', 'mid', 'adc', 'support'].includes(mappedRole) ? mappedRole : null;
 
-                        const build = await scraper.getChampionBuild(champName, targetRole);
-                        
-                        if (build) {
+                        const build = await scraper.getChampionBuild(champName, validRole);
+
+                        if (build && !build.error) {
                             // Summs update logic
                             if (build.spells && build.spells.length >= 2) {
                                 let s1 = parseInt(build.spells[0]);
                                 let s2 = parseInt(build.spells[1]);
-                                
-                                // Apply Flash Positioning on the fetched spells natively
-                                if (settings.flashPosition === 'D' && s2 === 4) {
+
+                                if (flashSide === 'LEFT' && s2 === 4) {
                                     s2 = s1; s1 = 4;
-                                } else if (settings.flashPosition === 'F' && s1 === 4) {
+                                } else if (flashSide === 'RIGHT' && s1 === 4) {
                                     s1 = s2; s2 = 4;
                                 }
 
@@ -1212,15 +1712,21 @@ async function monitorGameLoop() {
                             }
                         }
 
-                        if (build && build.runes && build.runes.primary && build.runes.active) {
+                        // Only auto-import when valid build runes exist (never invent fallback runes)
+                        if (build && !build.error && build.runes && build.runes.primary && Array.isArray(build.runes.active) && build.runes.active.length >= 6) {
+                            if (manualRuneImportLock.locked && manualRuneImportLock.champId === me.championId) {
+                                console.log(`[Monitor] Skipping auto-runes due to manual import lock for ${champName}.`);
+                                return;
+                            }
                             const primaryStyleId = parseInt(build.runes.primary);
                             const selectedPerkIds = build.runes.active.map(id => parseInt(id)).filter(id => !isNaN(id));
 
-                            if (primaryStyleId && selectedPerkIds.length >= 4) {
+                            if (primaryStyleId && selectedPerkIds.length >= 6) {
                                 const pages = await lcu.getRunePages();
                                 const oraclePage = pages.find(p => p.name.startsWith('Oracle'));
 
-                                const capRole = targetRole ? targetRole.charAt(0).toUpperCase() + targetRole.slice(1).toLowerCase() : 'Meta';
+                                const effRole = build.role || validRole || 'Meta';
+                                const capRole = effRole.charAt(0).toUpperCase() + effRole.slice(1).toLowerCase();
                                 const pageData = {
                                     name: `Oracle ${champName} ${capRole}`,
                                     primaryStyleId: primaryStyleId,
@@ -1230,31 +1736,27 @@ async function monitorGameLoop() {
                                 };
 
                                 if (oraclePage) {
-                                    console.log(`[Monitor] Deleting existing Oracle page (${oraclePage.id}) to force clean update...`);
                                     await lcu.deleteRunePage(oraclePage.id);
                                 }
-                                
-                                console.log(`[Monitor] Creating fresh Oracle page for ${champName}... payload:`, JSON.stringify(pageData));
+
                                 let postRes = await lcu.postRunePage(pageData);
-                                
+
                                 if (!postRes || postRes.errorCode) {
-                                     console.log(`[Monitor] Rune creation failed (${postRes?.errorCode}). Deleting oldest editable page.`);
-                                     const editablePages = pages.filter(p => p.isEditable && p.name !== 'Oracle');
-                                     if (editablePages.length > 0) {
-                                         await lcu.deleteRunePage(editablePages[0].id);
-                                         postRes = await lcu.postRunePage(pageData);
-                                     }
+                                    const editablePages = pages.filter(p => p.isEditable && !p.name.startsWith('Oracle'));
+                                    if (editablePages.length > 0) {
+                                        await lcu.deleteRunePage(editablePages[0].id);
+                                        postRes = await lcu.postRunePage(pageData);
+                                    }
                                 }
-                                
+
                                 if (postRes && postRes.id) {
-                                    console.log(`[Monitor] Activating freshly created Oracle page (${postRes.id})`);
                                     await lcu.setCurrentRunePage(postRes.id);
                                 }
-                                
-                                console.log(`[Monitor] Runes successfully imported and selected for ${champName}`);
-                            } else {
-                                console.log("[Monitor] Could not find sufficient perk IDs for import.");
+
+                                console.log(`[Monitor] Runes successfully imported and selected for ${champName} (${capRole})`);
                             }
+                        } else {
+                            console.log(`[Monitor] Valid build/runes not found for ${champName}, refusing fallback rune import.`);
                         }
                     } catch (err) { console.error("[Monitor] Rune Import Failed:", err.message); }
                 }
@@ -1266,7 +1768,7 @@ async function monitorGameLoop() {
 }
 
 // Start loops
-setInterval(monitorGameLoop, 1500); // Increased polling rate for auto-accept
+setInterval(monitorGameLoop, 2000); // Optimized polling rate (auto-accept + phase tracking)
 
 let prevFriendsMap = {};
 async function monitorSocialLoop() {
@@ -1379,84 +1881,142 @@ async function monitorSocialLoop() {
 }
 
 let activeWindowTrackerProcess = null;
+let isLeagueForeground = false;
 
 function startActiveWindowTracker() {
     const { spawn } = require('child_process');
     const path = require('path');
-    const psScriptPath = path.join(__dirname, 'active_tracker.ps1');
+    const psScriptPath = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'active_tracker.ps1');
+    const initSettings = getSettings() || {};
+    const vkey = shortcutToWin32VKey(initSettings.winrateShortcut || 'Alt+O');
 
     try {
         activeWindowTrackerProcess = spawn('powershell.exe', [
             '-NoProfile',
             '-ExecutionPolicy', 'Bypass',
             '-File', psScriptPath,
-            '-ParentPid', process.pid.toString()
+            '-ParentPid', process.pid.toString(),
+            '-WinrateVKey', String(vkey)
         ]);
 
+        let psBuffer = '';
+        activeWindowTrackerProcess.stdout.setEncoding('utf8');
         activeWindowTrackerProcess.stdout.on('data', (data) => {
-            const output = data.toString().trim();
-            if (!output) return;
+            psBuffer += data;
+            const lines = psBuffer.split(/\r?\n/);
+            psBuffer = lines.pop() || '';
+            const nonEmpty = lines.filter(l => l.trim());
+            if (nonEmpty.length === 0) return;
 
-            const lines = output.split('\n');
-            let shouldShow = false;
+            let statusLine = null;
+            for (const rawLine of nonEmpty) {
+                const trimmed = rawLine.trim();
+                if (trimmed === 'KEY|B') {
+                    handleToggleLoadingOverlay();
+                } else if (trimmed === 'KEY|WINRATE') {
+                    handleTriggerWinrateShortcut();
+                } else if (trimmed === 'MOUSE|UP') {
+                    stopActiveWindowDrag(true);
+                    stopWidgetMainDrag();
+                    if (ingameWindow && !ingameWindow.isDestroyed()) {
+                        dragLockedWinIds.delete(ingameWindow.id);
+                    }
+                } else {
+                    statusLine = trimmed;
+                }
+            }
+            if (!statusLine) return;
 
-            for (const line of lines) {
-                const cleanLine = line.trim();
-                if (!cleanLine) continue;
-                
-                const parts = cleanLine.split('|');
-                const name = (parts[0] || '').toLowerCase();
-                const title = (parts[1] || '').toLowerCase();
-
-                const isLeague = name.includes('league') || name.includes('riot') || title.includes('league');
-                const isOracle = name.includes('oracle') || name.includes('electron') || (title.includes('oracle') && !title.toLowerCase().includes('code') && !title.toLowerCase().includes('visual studio'));
-
-                if (isLeague || isOracle) {
-                    shouldShow = true;
-                    break;
+            let fgHwnd = 0;
+            let rawRest = statusLine;
+            if (statusLine.startsWith('HWND|')) {
+                const idx2 = statusLine.indexOf('|', 5);
+                if (idx2 !== -1) {
+                    fgHwnd = parseInt(statusLine.slice(5, idx2), 10) || 0;
+                    rawRest = statusLine.slice(idx2 + 1);
                 }
             }
 
+            const getWinHwnd = (w) => {
+                try {
+                    if (!w || w.isDestroyed()) return 0;
+                    const buf = w.getNativeWindowHandle();
+                    return buf.readUInt32LE(0);
+                } catch {
+                    return 0;
+                }
+            };
+
+            const parts = rawRest.split('|');
+            const name = (parts[0] || '').toLowerCase().trim();
+            const hasLolProc = parts.length >= 3 ? parts[1].trim() === '1' : false;
+            cachedHasLolProc = hasLolProc;
+            const title = (parts.length >= 3 ? parts.slice(2).join('|') : parts.slice(1).join('|') || '').toLowerCase().trim();
+
+            const loadingHwnd = getWinHwnd(loadingWindow);
+            const ingameHwnd = getWinHwnd(ingameWindow);
+            const voiceHwnd = getWinHwnd(voiceWindow);
+            const mainHwnd = getWinHwnd(mainWindow);
+
+            // Strict foreground match: ONLY League of Legends game window or Oracle's own overlay HWNDs
+            const isLeagueGame = name === 'league of legends'
+                || name === 'league of legends.exe'
+                || title === 'league of legends (tm) client'
+                || title.includes('league of legends (tm)');
+            const isGameOverlaySelf = (fgHwnd > 0 && (fgHwnd === loadingHwnd || fgHwnd === ingameHwnd || fgHwnd === voiceHwnd))
+                || (hasLolProc
+                    && (name === 'oracle' || name === 'electron' || name === 'oracle lol tracker')
+                    && (title === 'oracle ingame' || title === 'oracle loading screen' || title === 'oracle loading' || title === 'oracle voice'));
+            const isOracleApp = (fgHwnd > 0 && (fgHwnd === mainHwnd || fgHwnd === loadingHwnd))
+                || ((name === 'oracle' || name === 'electron' || name === 'oracle lol tracker') && title.includes('oracle'));
+
+            isLeagueForeground = isLeagueGame || isGameOverlaySelf;
             const st = getSettings() || {};
-            const isTest = st.testMode;
+            const isTest = !!st.testMode;
+            const shouldShow = isLeagueForeground || isTest;
+            const shouldShowLoading = isLeagueForeground || (fgHwnd > 0 && fgHwnd === loadingHwnd) || (Boolean(loadingWindow?.manualOpen) && isOracleApp) || isTest;
 
             if (loadingWindow && !loadingWindow.isDestroyed()) {
                 const isVisible = loadingWindow.isVisible();
-                if (['GameStart', 'InProgress'].includes(lastPhase)) {
-                    if (shouldShow && !loadingWindow.userHidden) {
+                const inGameOrTest = ['GameStart', 'InProgress', 'Reconnect'].includes(lastPhase) || cachedHasLolProc || isTest;
+                const wantLoading = ((lastPhase === 'GameStart' && !loadingWindow.userHidden)
+                    || (inGameOrTest && loadingWindow.manualOpen && !loadingWindow.userHidden))
+                    && (st.loadingScreenEnabled !== false);
+                if (wantLoading || (isTest && !loadingWindow.userHidden)) {
+                    if (shouldShowLoading) {
                         if (!isVisible) {
                             loadingWindow.showInactive();
                             loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                        } else if (!isTest) {
-                            loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
                         }
-                    } else if (!shouldShow && isVisible) {
+                    } else if (isVisible) {
                         loadingWindow.hide();
                     }
+                } else if (isVisible) {
+                    loadingWindow.hide();
                 }
             }
 
             if (ingameWindow && !ingameWindow.isDestroyed()) {
                 const isVisible = ingameWindow.isVisible();
-                if (['InProgress', 'GameStart'].includes(lastPhase)) {
+                if (['InProgress', 'GameStart'].includes(lastPhase) || isTest) {
                     if (shouldShow) {
                         if (!isVisible) {
                             ingameWindow.showInactive();
-                            ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
-                        } else if (!isTest) {
                             ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
                         }
                     } else if (!shouldShow && isVisible) {
                         ingameWindow.hide();
                     }
+                } else if (isVisible) {
+                    ingameWindow.hide();
                 }
             }
 
-            if (liveWindow && !liveWindow.isDestroyed()) {
-                if (!shouldShow && liveWindow.isVisible()) {
-                    liveWindow.hide();
-                }
+            // Always keep legacy liveWindow hidden so hardcoded duplicate widgets never appear
+            if (liveWindow && !liveWindow.isDestroyed() && liveWindow.isVisible()) {
+                liveWindow.hide();
             }
+            // Note: musicWindow is intentionally NEVER hidden when outside the game
         });
 
         activeWindowTrackerProcess.stderr.on('data', (err) => {
@@ -1484,7 +2044,7 @@ function startActiveWindowTracker() {
     }, 5000);
 }
 
-setInterval(monitorSocialLoop, 3000);
+setInterval(monitorSocialLoop, 6000);
 
 app.whenReady().then(() => {
     const { session } = require('electron');
@@ -1497,14 +2057,21 @@ app.whenReady().then(() => {
     });
 
     const settings = getSettings();
+    if (settings.testMode) {
+        // Always start cleanly with testMode disabled so overlays never linger outside League of Legends
+        try {
+            const cleanSettings = { ...settings, testMode: false };
+            fs.writeFileSync(SETTINGS_PATH, JSON.stringify(cleanSettings, null, 2));
+            currentSettings = { ...currentSettings, testMode: false };
+        } catch (e) { }
+    }
     if (settings.riotApiKey) riotApi.setKey(settings.riotApiKey);
 
     // Initialize global shortcuts instantly without waiting for renderer IPC
-    registerGlobalShortcuts('Alt+O');
+    registerGlobalShortcuts(settings.winrateShortcut || 'Alt+O');
 
     createMainWindow();
-    createToastWindow();
-    createInGameWindow();
+    // toastWindow and ingameWindow are created lazily when first triggered/entering game to save ~300MB RAM & startup CPU
 
     // Create System Tray
     const iconPath = path.join(__dirname, 'icon.png');
@@ -1523,13 +2090,16 @@ app.whenReady().then(() => {
         }
     });
 
-    // createVoiceWindow(); // Auto-start the voice listener window
+    if (settings.voiceAssistantEnabled !== false) {
+        createVoiceWindow();
+    }
 
     // start Active Window Tracker is disabled or kept below
 
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createMainWindow(); });
 
     startActiveWindowTracker();
+    startOverlayHitTestLoop();
 
     // Auto Updater logic
     autoUpdater.autoDownload = true;
@@ -1550,16 +2120,15 @@ ipcMain.handle('app:check-updates', async () => {
     try {
         const res = await autoUpdater.checkForUpdates();
         return { success: true, info: res ? res.updateInfo.version : 'Up-to-date' };
-    } catch(e) {
+    } catch (e) {
         return { success: false, error: e.message };
     }
 });
 
 ipcMain.handle('app:show-live', () => {
-    if (!liveWindow) createLiveWindow();
-    else {
-        liveWindow.show();
-        liveWindow.setIgnoreMouseEvents(true, { forward: true });
+    // Legacy liveWindow disabled in favor of ingameWindow (InGameHelper.jsx) to prevent duplicate hardcoded prediction popups
+    if (liveWindow && !liveWindow.isDestroyed() && liveWindow.isVisible()) {
+        liveWindow.hide();
     }
 });
 
@@ -1635,5 +2204,10 @@ rpc.on('ready', () => {
 // Tentative de connexion (Silencieux si Discord n'est pas ouvert ou ID invalide)
 rpc.login({ clientId }).catch(err => console.log('[Discord RPC] Could not connect:', err.message));
 
-app.on('will-quit', () => { globalShortcut.unregisterAll(); });
+app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    [voiceWindow, musicWindow, loadingWindow, ingameWindow, toastWindow].forEach(w => {
+        try { if (w && !w.isDestroyed()) w.destroy(); } catch { }
+    });
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
