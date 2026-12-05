@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, screen, shell, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, screen, shell, Tray, Menu, nativeImage, utilityProcess } = require('electron');
 if (!app.requestSingleInstanceLock()) {
     app.quit();
     process.exit(0);
@@ -44,7 +44,7 @@ const lcu = require('./lcu.cjs');
 const liveApi = require('./live_api.cjs');
 const scraper = require('./scraper.cjs');
 const riotApi = require('./riot_api.cjs');
-const { askLolAssistant, synthesizeFrenchSpeechWav } = require('./voice_qa.cjs');
+const { askLolAssistant, synthesizeFrenchSpeechWav, streamFrenchSpeechMp3, warmVoiceEngine } = require('./voice_qa.cjs');
 
 let tray = null;
 let isAppQuitting = false;
@@ -166,7 +166,8 @@ function createMainWindow() {
             // Workaround for Windows UIPI/Focus bug ignoring shortcuts for background processes
             const startupSettings = getSettings();
             currentRegisteredShortcut = null;
-            registerGlobalShortcuts(startupSettings.winrateShortcut || 'Alt+O');
+            currentLoadingShortcut = null;
+            registerGlobalShortcuts(startupSettings.winrateShortcut || 'Alt+O', startupSettings.loadingShortcut || 'Alt+B');
         }, 300);
     });
 
@@ -218,7 +219,8 @@ function createToastWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Social',
         backgroundColor: '#00000000',
@@ -263,7 +265,8 @@ function createLiveWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Live Game',
         backgroundColor: '#00000000',
@@ -290,7 +293,8 @@ function createLoadingWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Loading Screen',
         backgroundColor: '#00000000',
@@ -320,7 +324,8 @@ function createDraftWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Draft Sim',
         backgroundColor: '#00000000',
@@ -358,7 +363,8 @@ function createVoiceWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            webSecurity: false
+            webSecurity: false,
+            backgroundThrottling: false
         },
         title: 'Oracle Voice',
         backgroundColor: '#00000000',
@@ -405,18 +411,172 @@ ipcMain.handle('window:toggle-voice', (_e, enable) => {
         voiceWindow.destroy();
         voiceWindow = null;
     }
+    if (!enable) {
+        stopVoiceSttWorker();
+    }
     return true;
 });
 
+let voiceSttProcess = null;
+let voiceSttReady = false;
+let voiceSttError = null;
+const pendingSttJobs = new Map();
+
+function stopVoiceSttWorker() {
+    if (voiceSttProcess) {
+        try { voiceSttProcess.kill(); } catch { }
+        voiceSttProcess = null;
+    }
+    voiceSttReady = false;
+    for (const [, pending] of pendingSttJobs) {
+        try { clearTimeout(pending.timer); } catch { }
+        try { pending.resolve({ ok: false, error: 'STT worker stopped' }); } catch { }
+    }
+    pendingSttJobs.clear();
+}
+
+function ensureVoiceSttWorker() {
+    if (voiceSttProcess) return voiceSttProcess;
+    const workerPath = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'voice_stt_worker.cjs');
+    const cacheDir = path.join(app.getPath('userData'), 'whisper-models');
+    voiceSttReady = false;
+    voiceSttError = null;
+
+    const proc = utilityProcess.fork(workerPath);
+    voiceSttProcess = proc;
+
+    proc.on('message', (msg) => {
+        if (!msg) return;
+        if (msg.type === 'ready') {
+            voiceSttReady = true;
+            voiceSttError = null;
+            if (voiceWindow && !voiceWindow.isDestroyed()) {
+                try { voiceWindow.webContents.send('voice:stt-ready'); } catch { }
+            }
+            return;
+        }
+        if (msg.type === 'error') {
+            voiceSttError = msg.message || 'STT init error';
+            if (voiceWindow && !voiceWindow.isDestroyed()) {
+                try { voiceWindow.webContents.send('voice:stt-error', voiceSttError); } catch { }
+            }
+            return;
+        }
+        if ((msg.type === 'transcript' || msg.type === 'transcript_error') && msg.id != null) {
+            const pending = pendingSttJobs.get(msg.id);
+            if (pending) {
+                pendingSttJobs.delete(msg.id);
+                clearTimeout(pending.timer);
+                if (msg.type === 'transcript') {
+                    pending.resolve({ ok: true, id: msg.id, text: msg.text || '' });
+                } else {
+                    pending.resolve({ ok: false, id: msg.id, error: msg.message || 'Transcription failed' });
+                }
+            }
+        }
+    });
+
+    proc.on('exit', () => {
+        if (voiceSttProcess === proc) {
+            voiceSttProcess = null;
+            voiceSttReady = false;
+        }
+        for (const [, pending] of pendingSttJobs) {
+            clearTimeout(pending.timer);
+            pending.resolve({ ok: false, error: 'STT process exited' });
+        }
+        pendingSttJobs.clear();
+    });
+
+    proc.postMessage({ type: 'init', cacheDir });
+    return proc;
+}
+
+ipcMain.handle('voice:stt-init', async () => {
+    try {
+        ensureVoiceSttWorker();
+        warmVoiceEngine(scraper, getSettings()).catch(() => { });
+        return { ok: true, ready: voiceSttReady, error: voiceSttError };
+    } catch (e) {
+        return { ok: false, ready: false, error: e?.message || 'Native STT unavailable' };
+    }
+});
+
+ipcMain.handle('voice:stt-transcribe', async (_e, payload) => {
+    try {
+        const proc = ensureVoiceSttWorker();
+        const id = payload?.id;
+        const audioBytes = payload?.audioBytes || payload?.audio;
+        if (!audioBytes) return { ok: false, id, error: 'Empty audio' };
+        const cacheDir = path.join(app.getPath('userData'), 'whisper-models');
+        const u8 = Buffer.isBuffer(audioBytes)
+            ? audioBytes
+            : (audioBytes instanceof Uint8Array
+                ? Buffer.from(audioBytes.buffer, audioBytes.byteOffset, audioBytes.byteLength)
+                : (audioBytes instanceof Float32Array
+                    ? Buffer.from(audioBytes.buffer, audioBytes.byteOffset, audioBytes.byteLength)
+                    : Buffer.from(audioBytes)));
+        return await new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                pendingSttJobs.delete(id);
+                resolve({ ok: false, id, error: 'STT timeout' });
+            }, 25000);
+            pendingSttJobs.set(id, { resolve, timer });
+            proc.postMessage({ type: 'transcribe', id, audioBytes: u8, cacheDir, mode: payload?.mode || 'question' });
+        });
+    } catch (e) {
+        return { ok: false, id: payload?.id, error: e?.message || 'STT invoke error' };
+    }
+});
+
 ipcMain.handle('voice:ask-lol', async (_e, question) => {
-    return await askLolAssistant({ question, scraper, liveApi, settings: getSettings() });
+    const s = getSettings();
+    warmVoiceEngine(scraper, s).catch(() => { });
+    return await askLolAssistant({ question, scraper, liveApi, settings: s });
 });
 
 ipcMain.handle('voice:synthesize-tts', async (_e, text) => {
-    return await synthesizeFrenchSpeechWav(text);
+    return await synthesizeFrenchSpeechWav(text, getSettings());
+});
+
+let activeTtsStreamSeq = 0;
+ipcMain.on('voice:tts-stream-cancel', () => {
+    activeTtsStreamSeq += 1;
+});
+
+ipcMain.on('voice:tts-stream-start', async (event, payload) => {
+    const streamId = payload?.streamId;
+    const text = payload?.text || '';
+    const mySeq = ++activeTtsStreamSeq;
+    const isCancelled = () => mySeq !== activeTtsStreamSeq || event.sender.isDestroyed();
+    const safeSend = (ch, data) => {
+        try { if (!event.sender.isDestroyed()) event.sender.send(ch, data); } catch { }
+    };
+    try {
+        const res = await streamFrenchSpeechMp3(text, getSettings(), {
+            isCancelled,
+            onChunk: (u8) => {
+                if (!isCancelled()) safeSend('voice:tts-stream-chunk', { streamId, chunk: u8 });
+            }
+        });
+        if (!isCancelled()) {
+            if (res?.ok) safeSend('voice:tts-stream-end', { streamId });
+            else safeSend('voice:tts-stream-error', { streamId, error: res?.error || 'Stream empty' });
+        }
+    } catch (err) {
+        if (!isCancelled()) {
+            safeSend('voice:tts-stream-error', { streamId, error: err?.message || String(err) });
+        }
+    }
+});
+
+ipcMain.handle('voice:warm-tts', async () => {
+    warmVoiceEngine(scraper, getSettings()).catch(() => { });
+    return { ok: true };
 });
 
 function broadcastVoiceSettings(s) {
+    warmVoiceEngine(scraper, s || getSettings()).catch(() => { });
     if (voiceWindow && !voiceWindow.isDestroyed()) {
         try {
             voiceWindow.webContents.send('voice:settings-updated', {
@@ -1032,6 +1192,7 @@ ipcMain.handle('scraper:get-patch-notes', async () => scraper.getPatchNotes());
 ipcMain.handle('scraper:get-esports-schedule', async () => scraper.getEsportsSchedule());
 ipcMain.handle('scraper:get-esports-news', async () => scraper.getEsportsNews());
 ipcMain.handle('scraper:get-esports-rankings', async () => scraper.getEsportsRankings());
+ipcMain.handle('scraper:get-esports-team-profile', async (_, teamInfo) => scraper.getEsportsTeamProfile(teamInfo));
 ipcMain.handle('scraper:get-international-events', async () => scraper.getInternationalEvents());
 ipcMain.handle('scraper:get-top-live-streams', async () => scraper.getTopLiveStreams());
 ipcMain.handle('scraper:get-matchup', async (_, champ1, champ2, role) => scraper.getMatchupAnalysis(champ1, champ2, role));
@@ -1314,19 +1475,32 @@ ipcMain.on('app:navigate-to-profile', (_, name) => {
 });
 
 let currentRegisteredShortcut = null;
+let currentLoadingShortcut = null;
+let activeTrackerKeySig = null;
 let cachedHasLolProc = false;
 let lastAltBAt = 0;
 let lastAltOAt = 0;
 
-function shortcutToWin32VKey(shortcutStr = 'Alt+O') {
-    const token = String(shortcutStr || 'Alt+O').split('+').pop().trim().toUpperCase();
-    if (token.length === 1 && token >= 'A' && token <= 'Z') return token.charCodeAt(0);
-    if (token.length === 1 && token >= '0' && token <= '9') return token.charCodeAt(0);
-    if (token.startsWith('F') && /^F\d{1,2}$/.test(token)) {
-        const num = parseInt(token.slice(1), 10);
-        if (num >= 1 && num <= 12) return 0x6F + num;
+function shortcutToKeySpec(shortcutStr = 'Alt+O', fallbackVKey = 79) {
+    const parts = String(shortcutStr || '').split('+').map(p => p.trim().toUpperCase()).filter(Boolean);
+    let modMask = 0;
+    let vkey = fallbackVKey;
+    for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (i < parts.length - 1) {
+            if (p === 'ALT') modMask |= 1;
+            else if (p === 'CTRL' || p === 'CONTROL' || p === 'COMMANDORCONTROL' || p === 'CMDORCTRL') modMask |= 2;
+            else if (p === 'SHIFT') modMask |= 4;
+        } else {
+            if (p.length === 1 && p >= 'A' && p <= 'Z') vkey = p.charCodeAt(0);
+            else if (p.length === 1 && p >= '0' && p <= '9') vkey = p.charCodeAt(0);
+            else if (p.startsWith('F') && /^F\d{1,2}$/.test(p)) {
+                const num = parseInt(p.slice(1), 10);
+                if (num >= 1 && num <= 12) vkey = 0x6F + num;
+            }
+        }
     }
-    return 79; // 'O'
+    return { vkey, modMask };
 }
 
 async function handleToggleLoadingOverlay() {
@@ -1417,14 +1591,29 @@ async function handleTriggerWinrateShortcut() {
     }
 }
 
-function registerGlobalShortcuts(winrateShortcut = 'Alt+O') {
-    const requested = String(winrateShortcut || 'Alt+O').trim() || 'Alt+O';
-    currentRegisteredShortcut = requested;
-    console.log(`[Main] registering global shortcuts with new key: ${currentRegisteredShortcut}`);
+function registerGlobalShortcuts(winrateArg = null, loadingArg = null) {
+    let winrateStr = winrateArg;
+    let loadingStr = loadingArg;
+    if (winrateArg && typeof winrateArg === 'object') {
+        winrateStr = winrateArg.winrateShortcut || winrateArg.winProbabilityShortcut;
+        loadingStr = winrateArg.loadingShortcut;
+    }
+    const stored = getSettings() || {};
+    const requestedWinrate = String(winrateStr || stored.winrateShortcut || 'Alt+O').trim() || 'Alt+O';
+    const requestedLoading = String(loadingStr || stored.loadingShortcut || 'Alt+B').trim() || 'Alt+B';
+    currentRegisteredShortcut = requestedWinrate;
+    currentLoadingShortcut = requestedLoading;
+    console.log(`[Main] registering global shortcuts: winrate=${currentRegisteredShortcut}, loading=${currentLoadingShortcut}`);
     try {
         globalShortcut.unregisterAll();
-        globalShortcut.register('Alt+B', handleToggleLoadingOverlay);
+        try { globalShortcut.register(currentLoadingShortcut, handleToggleLoadingOverlay); } catch (e) { }
         try { globalShortcut.register(currentRegisteredShortcut, handleTriggerWinrateShortcut); } catch (e) { }
+        const wSpec = shortcutToKeySpec(currentRegisteredShortcut, 79);
+        const lSpec = shortcutToKeySpec(currentLoadingShortcut, 66);
+        const nextSig = `${wSpec.vkey}:${wSpec.modMask}|${lSpec.vkey}:${lSpec.modMask}`;
+        if (activeWindowTrackerProcess && activeTrackerKeySig !== nextSig) {
+            startActiveWindowTracker();
+        }
         return true;
     } catch (e) {
         console.error("Shortcut registration failed", e);
@@ -1432,7 +1621,20 @@ function registerGlobalShortcuts(winrateShortcut = 'Alt+O') {
     }
 }
 
-ipcMain.handle('app:register-shortcut', (_, winrateShortcut) => registerGlobalShortcuts(winrateShortcut));
+ipcMain.handle('app:register-shortcut', (_, shortcutPayload) => {
+    try {
+        const s = getSettings() || {};
+        if (shortcutPayload && typeof shortcutPayload === 'object') {
+            if (shortcutPayload.winrateShortcut) s.winrateShortcut = shortcutPayload.winrateShortcut;
+            if (shortcutPayload.loadingShortcut) s.loadingShortcut = shortcutPayload.loadingShortcut;
+        } else if (typeof shortcutPayload === 'string' && shortcutPayload.trim()) {
+            s.winrateShortcut = shortcutPayload.trim();
+        }
+        fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+        currentSettings = { ...currentSettings, ...s };
+    } catch (e) { }
+    return registerGlobalShortcuts(shortcutPayload);
+});
 ipcMain.handle('app:update-winrate-shortcut', (_, winrateShortcut) => {
     try {
         const s = getSettings() || {};
@@ -1440,7 +1642,16 @@ ipcMain.handle('app:update-winrate-shortcut', (_, winrateShortcut) => {
         fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
         currentSettings = { ...currentSettings, winrateShortcut };
     } catch (e) { }
-    return registerGlobalShortcuts(winrateShortcut);
+    return registerGlobalShortcuts(winrateShortcut, currentLoadingShortcut);
+});
+ipcMain.handle('app:update-loading-shortcut', (_, loadingShortcut) => {
+    try {
+        const s = getSettings() || {};
+        s.loadingShortcut = loadingShortcut;
+        fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2));
+        currentSettings = { ...currentSettings, loadingShortcut };
+    } catch (e) { }
+    return registerGlobalShortcuts(currentRegisteredShortcut, loadingShortcut);
 });
 
 const SETTINGS_PATH = path.join(path.join(app.getPath('userData'), 'settings.json'));
@@ -1886,9 +2097,15 @@ let isLeagueForeground = false;
 function startActiveWindowTracker() {
     const { spawn } = require('child_process');
     const path = require('path');
+    if (activeWindowTrackerProcess) {
+        try { activeWindowTrackerProcess.kill(); } catch { }
+        activeWindowTrackerProcess = null;
+    }
     const psScriptPath = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'active_tracker.ps1');
     const initSettings = getSettings() || {};
-    const vkey = shortcutToWin32VKey(initSettings.winrateShortcut || 'Alt+O');
+    const wSpec = shortcutToKeySpec(currentRegisteredShortcut || initSettings.winrateShortcut || 'Alt+O', 79);
+    const lSpec = shortcutToKeySpec(currentLoadingShortcut || initSettings.loadingShortcut || 'Alt+B', 66);
+    activeTrackerKeySig = `${wSpec.vkey}:${wSpec.modMask}|${lSpec.vkey}:${lSpec.modMask}`;
 
     try {
         activeWindowTrackerProcess = spawn('powershell.exe', [
@@ -1896,7 +2113,10 @@ function startActiveWindowTracker() {
             '-ExecutionPolicy', 'Bypass',
             '-File', psScriptPath,
             '-ParentPid', process.pid.toString(),
-            '-WinrateVKey', String(vkey)
+            '-WinrateVKey', String(wSpec.vkey),
+            '-WinrateModMask', String(wSpec.modMask),
+            '-LoadingVKey', String(lSpec.vkey),
+            '-LoadingModMask', String(lSpec.modMask)
         ]);
 
         let psBuffer = '';
@@ -1911,7 +2131,7 @@ function startActiveWindowTracker() {
             let statusLine = null;
             for (const rawLine of nonEmpty) {
                 const trimmed = rawLine.trim();
-                if (trimmed === 'KEY|B') {
+                if (trimmed === 'KEY|LOADING' || trimmed === 'KEY|B') {
                     handleToggleLoadingOverlay();
                 } else if (trimmed === 'KEY|WINRATE') {
                     handleTriggerWinrateShortcut();
@@ -2068,7 +2288,7 @@ app.whenReady().then(() => {
     if (settings.riotApiKey) riotApi.setKey(settings.riotApiKey);
 
     // Initialize global shortcuts instantly without waiting for renderer IPC
-    registerGlobalShortcuts(settings.winrateShortcut || 'Alt+O');
+    registerGlobalShortcuts(settings.winrateShortcut || 'Alt+O', settings.loadingShortcut || 'Alt+B');
 
     createMainWindow();
     // toastWindow and ingameWindow are created lazily when first triggered/entering game to save ~300MB RAM & startup CPU
@@ -2206,6 +2426,7 @@ rpc.login({ clientId }).catch(err => console.log('[Discord RPC] Could not connec
 
 app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    stopVoiceSttWorker();
     [voiceWindow, musicWindow, loadingWindow, ingameWindow, toastWindow].forEach(w => {
         try { if (w && !w.isDestroyed()) w.destroy(); } catch { }
     });

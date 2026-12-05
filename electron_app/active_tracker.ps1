@@ -1,6 +1,9 @@
 param (
     [int]$ParentPid,
-    [int]$WinrateVKey = 79
+    [int]$WinrateVKey = 79,
+    [int]$WinrateModMask = 1,
+    [int]$LoadingVKey = 66,
+    [int]$LoadingModMask = 1
 )
 
 Add-Type @"
@@ -26,7 +29,6 @@ $cachedProcName = ""
 $bWasDown = $false
 $wWasDown = $false
 $lmbWasDown = $false
-$lastEmitTick = 0
 
 while ($true) {
     $lmbState = [Win32]::GetAsyncKeyState(0x01)
@@ -82,32 +84,36 @@ while ($true) {
 
     $isLolOrOracle = ($procName -match "League of Legends|Oracle|Electron") -or ($title -like "*League of Legends*") -or ($title -like "*Oracle*")
     if ($isLolOrOracle) {
-        $altState = [Win32]::GetAsyncKeyState(0x12)
-        $altDown = (($altState -band 0x8000) -ne 0)
-        if ($altDown) {
-            $bState = [Win32]::GetAsyncKeyState(0x42)
+        $curMask = 0
+        if (([Win32]::GetAsyncKeyState(0x12) -band 0x8000) -ne 0) { $curMask += 1 }
+        if (([Win32]::GetAsyncKeyState(0x11) -band 0x8000) -ne 0) { $curMask += 2 }
+        if (([Win32]::GetAsyncKeyState(0x10) -band 0x8000) -ne 0) { $curMask += 4 }
+
+        if ($LoadingVKey -gt 0 -and $curMask -eq $LoadingModMask) {
+            $bState = [Win32]::GetAsyncKeyState($LoadingVKey)
             $bDown = (($bState -band 0x8000) -ne 0) -or (($bState -band 0x0001) -ne 0)
             if ($bDown -and -not $bWasDown) {
                 $bWasDown = $true
-                [Console]::WriteLine("KEY|B")
+                [Console]::WriteLine("KEY|LOADING")
                 [Console]::Out.Flush()
             } elseif (-not (($bState -band 0x8000) -ne 0)) {
                 $bWasDown = $false
             }
-
-            if ($WinrateVKey -gt 0) {
-                $wState = [Win32]::GetAsyncKeyState($WinrateVKey)
-                $wDown = (($wState -band 0x8000) -ne 0) -or (($wState -band 0x0001) -ne 0)
-                if ($wDown -and -not $wWasDown) {
-                    $wWasDown = $true
-                    [Console]::WriteLine("KEY|WINRATE")
-                    [Console]::Out.Flush()
-                } elseif (-not (($wState -band 0x8000) -ne 0)) {
-                    $wWasDown = $false
-                }
-            }
         } else {
             $bWasDown = $false
+        }
+
+        if ($WinrateVKey -gt 0 -and $curMask -eq $WinrateModMask) {
+            $wState = [Win32]::GetAsyncKeyState($WinrateVKey)
+            $wDown = (($wState -band 0x8000) -ne 0) -or (($wState -band 0x0001) -ne 0)
+            if ($wDown -and -not $wWasDown) {
+                $wWasDown = $true
+                [Console]::WriteLine("KEY|WINRATE")
+                [Console]::Out.Flush()
+            } elseif (-not (($wState -band 0x8000) -ne 0)) {
+                $wWasDown = $false
+            }
+        } else {
             $wWasDown = $false
         }
     } else {

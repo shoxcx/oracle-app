@@ -5,19 +5,29 @@ class LiveGameConnector {
         this.baseUrl = 'https://127.0.0.1:2999/liveclientdata';
     }
 
-    async request(endpoint) {
+    async request(endpoint, timeoutMs = 300) {
         return new Promise((resolve) => {
-            const options = { rejectUnauthorized: false };
+            let settled = false;
+            const done = (val) => {
+                if (settled) return;
+                settled = true;
+                resolve(val);
+            };
+            const options = { rejectUnauthorized: false, timeout: timeoutMs };
             const req = https.get(`${this.baseUrl}${endpoint}`, options, (res) => {
                 let data = '';
                 res.on('data', chunk => data += chunk);
                 res.on('end', () => {
                     try {
-                        resolve(res.statusCode === 200 ? JSON.parse(data) : null);
-                    } catch (e) { resolve(null); }
+                        done(res.statusCode === 200 ? JSON.parse(data) : null);
+                    } catch (e) { done(null); }
                 });
             });
-            req.on('error', () => resolve(null));
+            req.setTimeout(timeoutMs, () => {
+                try { req.destroy(); } catch {}
+                done(null);
+            });
+            req.on('error', () => done(null));
         });
     }
 

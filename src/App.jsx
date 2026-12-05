@@ -2145,6 +2145,7 @@ function App() {
       overlayOpacity: 0.85,
       adaptiveOpacity: true,
       winProbabilityShortcut: 'Alt+O',
+      loadingShortcut: 'Alt+B',
       positions: {
         winrate: { x: 40, y: 5 },
         jungle: { x: 2, y: 40 },
@@ -2172,6 +2173,9 @@ function App() {
       if (['CTRL+X', 'CommandOrControl+X', '.'].includes(parsed.winProbabilityShortcut)) {
         parsed.winProbabilityShortcut = 'Alt+O';
       }
+      if (['CTRL+X', 'CommandOrControl+X', '.'].includes(parsed.loadingShortcut)) {
+        parsed.loadingShortcut = 'Alt+B';
+      }
 
       return {
         ...defaults,
@@ -2198,10 +2202,17 @@ function App() {
     if (['CTRL+X', 'CommandOrControl+X', '.'].includes(currentShortcut)) {
       currentShortcut = 'Alt+O';
     }
+    let currentLoadingShortcut = overlaySettings.loadingShortcut || 'Alt+B';
+    if (['CTRL+X', 'CommandOrControl+X', '.'].includes(currentLoadingShortcut)) {
+      currentLoadingShortcut = 'Alt+B';
+    }
 
     if (window.ipcRenderer) {
       if (appMode === 'window') {
-        window.ipcRenderer.invoke('app:register-shortcut', currentShortcut);
+        window.ipcRenderer.invoke('app:register-shortcut', {
+          winrateShortcut: currentShortcut,
+          loadingShortcut: currentLoadingShortcut
+        });
       }
       window.ipcRenderer.send('settings:updated', overlaySettings);
     }
@@ -3415,7 +3426,13 @@ function MainApp({
       const filtered = prev.filter(s => s.name.toLowerCase() !== clean.toLowerCase());
       return [{ name: clean, region: effRegion, iconId: extra.iconId, tier: extra.tier, division: extra.division, timestamp: Date.now() }, ...filtered].slice(0, 50);
     });
-    setTargetSummoner({ name: clean, region: effRegion, skipLcu });
+    setTargetSummoner({
+      name: clean,
+      region: effRegion,
+      skipLcu,
+      ...(extra.iconId ? { iconId: extra.iconId } : {}),
+      ...(extra.tier ? { tier: extra.tier, division: extra.division || '', lp: extra.lp || 0 } : {})
+    });
     setActiveTab('profile');
     setSearchQuery('');
     setShowSuggestions(false);
@@ -4020,7 +4037,7 @@ function MainApp({
                 {/* Removed Notifications tab as it is now a dropdown */}
                 {activeTab === 'matchups' && <MatchupsView panelClass={panelClass} t={t} championList={championList} ddragonVersion={ddragonVersion} onOpenUrl={setBrowserUrl} />}
                 {activeTab === 'replays' && <ReplaysView panelClass={panelClass} t={t} currentUser={currentUser} />}
-                {activeTab === 'esports' && <EsportsView panelClass={panelClass} t={t} prefetchedData={prefetchedData} onShowNews={setSelectedArticle} />}
+                {activeTab === 'esports' && <EsportsView panelClass={panelClass} t={t} prefetchedData={prefetchedData} onShowNews={setSelectedArticle} onSelectPlayer={navigateToSummonerProfile} />}
                 {activeTab === 'collections' && <CollectionsView panelClass={panelClass} t={t} ddragonVersion={ddragonVersion} currentUser={currentUser} championList={championList} />}
                 {activeTab === 'leaderboards' && <RankingsView
                   panelClass={panelClass}
@@ -4032,7 +4049,7 @@ function MainApp({
                   setActiveTab={setActiveTab}
                   ddragonVersion={ddragonVersion}
                 />}
-                {activeTab === 'watch' && <EsportsView panelClass={panelClass} t={t} prefetchedData={prefetchedData} />}
+                {activeTab === 'watch' && <EsportsView panelClass={panelClass} t={t} prefetchedData={prefetchedData} onSelectPlayer={navigateToSummonerProfile} />}
 
                 {/* Dev / Game State Views */}
                 {activeTab === 'draft' && <DraftSimView panelClass={panelClass} t={t} />}
@@ -10536,8 +10553,7 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
   const [closeBehavior, setCloseBehavior] = useState('ask');
 
   const [loadingScreenEnabled, setLoadingScreenEnabled] = useState(true);
-  const [geminiKeyDraft, setGeminiKeyDraft] = useState('');
-  const [geminiKeySaved, setGeminiKeySaved] = useState(false);
+  const [voiceTtsPreset, setVoiceTtsPreset] = useState('edge:fr-FR-DeniseNeural');
   const [audioInputs, setAudioInputs] = useState([]);
   const [audioOutputs, setAudioOutputs] = useState([]);
   const [voiceInputDeviceId, setVoiceInputDeviceId] = useState('');
@@ -10571,7 +10587,13 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
     ipcRenderer.invoke('app:get-settings').then(s => {
       setCloseBehavior(s?.closeBehavior || 'ask');
       if (s?.loadingScreenEnabled !== undefined) setLoadingScreenEnabled(s.loadingScreenEnabled);
-      if (typeof s?.geminiApiKey === 'string') setGeminiKeyDraft(s.geminiApiKey);
+      if (s?.voiceTtsPreset === 'edge:fr-FR-HenriNeural' || s?.voiceTtsPreset === 'edge:fr-FR-RemyMultilingualNeural') {
+        setVoiceTtsPreset('edge:fr-FR-HenriNeural');
+      } else if (s?.voiceTtsPreset === 'edge:fr-FR-EloiseNeural') {
+        setVoiceTtsPreset('edge:fr-FR-EloiseNeural');
+      } else if (s?.voiceTtsPreset === 'edge:fr-FR-DeniseNeural' || s?.voiceTtsPreset === 'edge:fr-FR-VivienneMultilingualNeural') {
+        setVoiceTtsPreset('edge:fr-FR-DeniseNeural');
+      }
       if (typeof s?.voiceInputDeviceId === 'string') setVoiceInputDeviceId(s.voiceInputDeviceId);
       if (typeof s?.voiceOutputDeviceId === 'string') setVoiceOutputDeviceId(s.voiceOutputDeviceId);
     });
@@ -10616,7 +10638,7 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
         let sumSq = 0;
         for (let i = 0; i < dataArr.length; i++) sumSq += dataArr[i] * dataArr[i];
         const rms = Math.sqrt(sumSq / dataArr.length);
-        setMicTestLevel(Math.min(100, Math.round(rms * 1400)));
+        setMicTestLevel(Math.min(100, Math.round(rms * 2400)));
       }, 60);
       micTestCleanupRef.current = () => {
         clearInterval(iv);
@@ -10637,10 +10659,12 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
     if (voiceTesting) return;
     setVoiceTesting(true);
     try {
-      const sample = 'Bonjour, ici Oracle. Votre casque ou haut-parleur est bien configuré.';
+      const sample = 'Bonjour, ici Oracle. Votre assistant vocal League of Legends est prêt.';
       const res = await ipcRenderer.invoke('voice:synthesize-tts', sample).catch(() => null);
-      if (res?.ok && res?.wavBase64) {
-        const audio = new Audio(`data:audio/wav;base64,${res.wavBase64}`);
+      const b64 = res?.audioBase64 || res?.wavBase64;
+      const mime = res?.mimeType || 'audio/wav';
+      if (res?.ok && b64) {
+        const audio = new Audio(`data:${mime};base64,${b64}`);
         if (voiceOutputDeviceId && typeof audio.setSinkId === 'function') {
           try { await audio.setSinkId(voiceOutputDeviceId); } catch {}
         }
@@ -10653,6 +10677,11 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(sample);
         u.lang = 'fr-FR';
+        const vs = window.speechSynthesis.getVoices() || [];
+        const isMale = voiceTtsPreset === 'edge:fr-FR-HenriNeural';
+        const fv = vs.find(v => (isMale ? /paul|henri|remy/i : /julie|hortense|denise|vivienne/i).test(v.name) && v.lang.startsWith('fr'))
+          || vs.find(v => v.lang.startsWith('fr'));
+        if (fv) u.voice = fv;
         await new Promise((resolve) => {
           u.onend = resolve;
           u.onerror = resolve;
@@ -10662,6 +10691,13 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
     } finally {
       setVoiceTesting(false);
     }
+  };
+
+  const updateVoiceTtsPreset = async (presetVal) => {
+    setVoiceTtsPreset(presetVal);
+    const s = await ipcRenderer.invoke('app:get-settings') || {};
+    s.voiceTtsPreset = presetVal;
+    await ipcRenderer.invoke('app:set-settings', s);
   };
 
   const updateCloseBehavior = async (val) => {
@@ -10676,14 +10712,6 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
     const s = await ipcRenderer.invoke('app:get-settings') || {};
     s.loadingScreenEnabled = val;
     await ipcRenderer.invoke('app:set-settings', s);
-  };
-
-  const saveGeminiApiKey = async () => {
-    const s = await ipcRenderer.invoke('app:get-settings') || {};
-    s.geminiApiKey = geminiKeyDraft.trim();
-    await ipcRenderer.invoke('app:set-settings', s);
-    setGeminiKeySaved(true);
-    setTimeout(() => setGeminiKeySaved(false), 2200);
   };
 
   return (
@@ -10930,8 +10958,24 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
           />
           <SettingCard
             icon={Monitor} color="blue"
-            title={"Écran de Chargement Visuel"} desc={"Affiche les rangs et winrates au lancement de la partie (Alt+B pour masquer)"}
-            action={<SettingsToggle active={loadingScreenEnabled} onToggle={() => updateLoadingScreenToggle(!loadingScreenEnabled)} />}
+            title={"Écran de Chargement Visuel"}
+            desc={`Affiche les rangs et winrates au lancement de la partie. Raccourci actif : ${overlaySettings.loadingShortcut || 'Alt+B'}`}
+            action={
+              <div className="flex items-center gap-3">
+                <CustomSelect
+                  value={overlaySettings.loadingShortcut || 'Alt+B'}
+                  onChange={(val) => setOverlaySettings(p => ({ ...p, loadingShortcut: val }))}
+                  options={[
+                    { value: 'Alt+B', label: 'Alt + B' },
+                    { value: 'Alt+N', label: 'Alt + N' },
+                    { value: 'F8', label: 'Touche F8' },
+                    { value: 'CommandOrControl+Shift+B', label: 'Ctrl + Shift + B' }
+                  ]}
+                  className="w-40"
+                />
+                <SettingsToggle active={loadingScreenEnabled} onToggle={() => updateLoadingScreenToggle(!loadingScreenEnabled)} />
+              </div>
+            }
           />
           <SettingCard
             icon={RotateCcw} color="cyan"
@@ -11076,27 +11120,21 @@ function SettingsView({ theme, setTheme, visualMode, setVisualMode, language, se
             }
           />
           <SettingCard
-            icon={Star} color="yellow"
-            title="Clé Gemini Vocale (Optionnelle)"
-            desc="Le moteur LoL intégré (Data Dragon + builds + partie live) fonctionne déjà sans clé. Ajoutez une clé Gemini API optionnelle pour enrichir les explications vocales."
+            icon={Volume2} color="purple"
+            title="Voix d'Oracle (TTS)"
+            desc="Choisissez la voix neuronale française réaliste temps réel d'Oracle."
             action={
-              <div className="flex items-center gap-2">
-                <input
-                  type="password"
-                  value={geminiKeyDraft}
-                  onChange={(e) => setGeminiKeyDraft(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') saveGeminiApiKey(); }}
-                  placeholder="AIza... (optionnel)"
-                  className="w-44 bg-black/50 border border-white/10 focus:border-purple-500/60 rounded-xl px-3 py-1.5 text-xs text-white placeholder-gray-600 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={saveGeminiApiKey}
-                  className="px-3.5 py-1.5 rounded-xl bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/35 text-purple-300 text-[11px] font-bold uppercase tracking-wider transition-all whitespace-nowrap"
-                >
-                  {geminiKeySaved ? 'Enregistré ✓' : 'Sauver'}
-                </button>
-              </div>
+              <CustomSelect
+                value={voiceTtsPreset}
+                onChange={updateVoiceTtsPreset}
+                align="right"
+                className="w-64"
+                options={[
+                  { value: 'edge:fr-FR-DeniseNeural', label: 'Denise (Femme - IA Naturelle)' },
+                  { value: 'edge:fr-FR-EloiseNeural', label: 'Éloïse (Femme - Douce & Rapide)' },
+                  { value: 'edge:fr-FR-HenriNeural', label: 'Henri (Homme - IA Naturelle)' }
+                ]}
+              />
             }
           />
         </SettingsSection>
@@ -16120,7 +16158,7 @@ function ChampionSelector({ onSelect, onClose, championList, t }) {
   )
 }
 
-function EsportsView({ t, prefetchedData }) {
+function EsportsView({ t, prefetchedData, onSelectPlayer }) {
   const [activeChannel, setActiveChannel] = useState('riotgames');
   const [browserUrl, setBrowserUrl] = useState(null);
   const [upcomingMatches, setUpcomingMatches] = useState(prefetchedData?.esportsSchedule || []);
@@ -16132,6 +16170,58 @@ function EsportsView({ t, prefetchedData }) {
   const [loadingSchedule, setLoadingSchedule] = useState(!prefetchedData?.esportsSchedule);
   const [loadingNews, setLoadingNews] = useState(!prefetchedData?.esportsNews);
   const [loadingRankings, setLoadingRankings] = useState(true);
+  const [selectedTeam, setSelectedTeam] = useState(null);
+  const [teamProfile, setTeamProfile] = useState(null);
+  const [loadingTeamProfile, setLoadingTeamProfile] = useState(false);
+  const [teamProfileError, setTeamProfileError] = useState(null);
+  const teamReqSeqRef = useRef(0);
+
+  const handleOpenTeamProfile = useCallback(async (teamSummary) => {
+    if (!teamSummary?.name && !teamSummary?.fullName && !teamSummary?.slug) return;
+    const reqId = ++teamReqSeqRef.current;
+    setSelectedTeam(teamSummary);
+    setTeamProfile(null);
+    setTeamProfileError(null);
+    setLoadingTeamProfile(true);
+    try {
+      if (window.ipcRenderer) {
+        const res = await window.ipcRenderer.invoke('scraper:get-esports-team-profile', {
+          name: teamSummary.name,
+          fullName: teamSummary.fullName || teamSummary.name,
+          slug: teamSummary.slug || '',
+          logo: teamSummary.logo || null,
+          league: teamSummary.league || '',
+          leagueLogo: teamSummary.leagueLogo || null,
+          rank: teamSummary.rank ?? null,
+          points: teamSummary.points || '-',
+          wins: teamSummary.wins,
+          losses: teamSummary.losses
+        });
+        if (reqId !== teamReqSeqRef.current) return;
+        if (res) {
+          setTeamProfile(res);
+        } else {
+          setTeamProfileError("Impossible de charger le profil de l'équipe.");
+        }
+      }
+    } catch (err) {
+      if (reqId === teamReqSeqRef.current) {
+        setTeamProfileError(err?.message || "Erreur lors du chargement du profil.");
+      }
+    } finally {
+      if (reqId === teamReqSeqRef.current) {
+        setLoadingTeamProfile(false);
+      }
+    }
+  }, []);
+
+  const handleCloseTeamProfile = useCallback(() => {
+    teamReqSeqRef.current++;
+    setSelectedTeam(null);
+    setTeamProfile(null);
+    setTeamProfileError(null);
+    setLoadingTeamProfile(false);
+  }, []);
 
   useEffect(() => {
     const fetchEsportsData = async (force = false) => {
@@ -16270,9 +16360,24 @@ function EsportsView({ t, prefetchedData }) {
         <BrowserOverlay url={browserUrl} onClose={() => setBrowserUrl(null)} />
       )}
 
-      <h2 className="text-3xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-3">
-        <Trophy className="text-accent-primary" /> {t('esports_center')}
-      </h2>
+      {selectedTeam ? (
+        <EsportsTeamProfile
+          teamSummary={selectedTeam}
+          profile={teamProfile}
+          loading={loadingTeamProfile}
+          error={teamProfileError}
+          onBack={handleCloseTeamProfile}
+          onRetry={() => handleOpenTeamProfile(selectedTeam)}
+          onOpenTeam={(opp) => handleOpenTeamProfile(opp)}
+          onSelectPlayer={onSelectPlayer}
+          onOpenUrl={setBrowserUrl}
+          getTeamLogo={getTeamLogo}
+        />
+      ) : (
+        <>
+          <h2 className="text-3xl font-bold text-gray-900 dark:text-gray-100 flex items-center gap-3">
+            <Trophy className="text-accent-primary" /> {t('esports_center')}
+          </h2>
       <div className="grid grid-cols-12 gap-6 flex-1 min-h-0 overflow-hidden">
         <div className="col-span-8 flex flex-col gap-6 h-full overflow-y-auto custom-scrollbar pr-2 pb-6">
           {/* Twitch Embed */}
@@ -16352,14 +16457,22 @@ function EsportsView({ t, prefetchedData }) {
                       </thead>
                       <tbody>
                         {rankings.map((team, idx) => (
-                          <tr key={idx} className="border-b border-gray-200 dark:border-white/5 hover:bg-black/5 dark:hover:bg-white/5 transition-colors group">
+                          <tr
+                            key={idx}
+                            onClick={() => handleOpenTeamProfile(team)}
+                            title={`Voir le profil de ${team.fullName || team.name}`}
+                            className="border-b border-gray-200 dark:border-white/5 hover:bg-accent-primary/10 dark:hover:bg-white/[0.07] transition-colors group cursor-pointer"
+                          >
                             <td className="py-3 px-4 text-center font-black text-gray-900 dark:text-gray-100 text-lg">{team.rank}</td>
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-3">
                                 <img src={team.logo || getTeamLogo(team.name.toLowerCase().replace(/\s+/g, '-'), team.name)} alt={team.name} className="w-8 h-8 object-contain drop-shadow-md rounded-lg" onError={(e) => { e.target.onerror = null; e.target.src = getTeamLogo('none', team.name); }} />
-                                <div className="flex flex-col">
-                                  <span className="font-bold text-gray-900 dark:text-gray-100 group-hover:text-accent-primary transition-colors">{team.name}</span>
-                                  {team.fullName && team.fullName !== team.name && <span className="text-[10px] text-gray-500 truncate max-w-[120px]">{team.fullName}</span>}
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-bold text-gray-900 dark:text-gray-100 group-hover:text-accent-primary transition-colors flex items-center gap-1.5">
+                                    <span>{team.name}</span>
+                                    <ChevronRight size={13} className="opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all text-accent-primary shrink-0" />
+                                  </span>
+                                  {team.fullName && team.fullName !== team.name && <span className="text-[10px] text-gray-500 truncate max-w-[140px]">{team.fullName}</span>}
                                 </div>
                               </div>
                             </td>
@@ -16629,8 +16742,541 @@ function EsportsView({ t, prefetchedData }) {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   )
+}
+
+function EsportsTeamProfile({
+  teamSummary,
+  profile,
+  loading,
+  error,
+  onBack,
+  onRetry,
+  onOpenTeam,
+  onSelectPlayer,
+  onOpenUrl,
+  getTeamLogo
+}) {
+  const [resolvingPlayerId, setResolvingPlayerId] = useState(null);
+
+  const data = profile || teamSummary || {};
+  const displayName = data.fullName || data.name || 'Équipe Esports';
+  const shortName = data.name || displayName;
+  const logoSrc = data.logo || getTeamLogo(String(data.slug || shortName).toLowerCase(), shortName);
+  const stats = data.stats || {};
+  const roster = Array.isArray(data.roster) ? data.roster : [];
+  const staff = Array.isArray(data.staff) ? data.staff : [];
+  const competitions = Array.isArray(data.competitions) ? data.competitions : [];
+  const recentMatches = Array.isArray(data.recentMatches) ? data.recentMatches : [];
+
+  const handlePlayerClick = async (player, chosenAccount = null) => {
+    if (!onSelectPlayer || !player) return;
+    const acc = chosenAccount || player.primarySoloq;
+    const server = String(acc?.region || player.searchFallback?.region || data.homeServer || 'EUW').toUpperCase();
+    const directId = acc?.riotId || player.searchFallback?.name || player.id;
+    const extraMeta = {
+      skipLcu: true,
+      ...(acc?.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0 } : {})
+    };
+
+    if (acc?.hasTag && directId.includes('#')) {
+      onSelectPlayer(directId, server, extraMeta);
+      return;
+    }
+
+    setResolvingPlayerId(player.id);
+    try {
+      const candidates = [directId, player.id].filter(Boolean);
+      if (window.ipcRenderer) {
+        for (const query of [...new Set(candidates)]) {
+          const suggestions = await window.ipcRenderer.invoke('scraper:autocomplete-summoners', query, server);
+          const best = Array.isArray(suggestions)
+            ? (suggestions.find(s => s?.fullName && s.fullName.includes('#')) || suggestions[0])
+            : null;
+          if (best?.fullName) {
+            onSelectPlayer(best.fullName, String(best.region || server).toUpperCase(), {
+              skipLcu: true,
+              iconId: best.iconId,
+              tier: best.tier,
+              division: best.division
+            });
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fall back to opening profile search directly
+    } finally {
+      setResolvingPlayerId(null);
+    }
+
+    onSelectPlayer(directId || player.id, server, extraMeta);
+  };
+
+  const getRankPillStyle = (tier) => {
+    const tUp = String(tier || '').toUpperCase();
+    if (tUp === 'CHALLENGER') return 'bg-amber-500/20 text-amber-300 border-amber-400/40';
+    if (tUp === 'GRANDMASTER') return 'bg-rose-500/20 text-rose-300 border-rose-400/40';
+    if (tUp === 'MASTER') return 'bg-purple-500/20 text-purple-300 border-purple-400/40';
+    if (tUp === 'DIAMOND') return 'bg-sky-500/15 text-sky-300 border-sky-400/30';
+    return 'bg-white/10 text-gray-300 border-white/15';
+  };
+
+  const formatShortRank = (acc) => {
+    if (!acc?.tier || acc.tier === 'UNRANKED') return null;
+    const tMap = {
+      CHALLENGER: 'CHALL',
+      GRANDMASTER: 'GM',
+      MASTER: 'MASTER',
+      DIAMOND: 'DIA',
+      EMERALD: 'EME',
+      PLATINUM: 'PLAT',
+      GOLD: 'GOLD'
+    };
+    const label = tMap[acc.tier] || acc.tier;
+    const div = acc.division ? ` ${acc.division}` : '';
+    return `${label}${div} · ${acc.lp || 0} LP`;
+  };
+
+  const getRoleBadgeStyle = (role) => {
+    const r = String(role || '').toLowerCase();
+    if (r === 'top') return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+    if (r === 'jungle') return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+    if (r === 'mid') return 'bg-sky-500/15 text-sky-400 border-sky-500/30';
+    if (r === 'bot') return 'bg-rose-500/15 text-rose-400 border-rose-500/30';
+    if (r === 'support') return 'bg-violet-500/15 text-violet-400 border-violet-500/30';
+    return 'bg-white/10 text-gray-300 border-white/15';
+  };
+
+  const getPlaceBadgeStyle = (place) => {
+    const p = String(place || '').trim();
+    if (p === '1' || p === '1st') return 'bg-amber-500/20 text-amber-300 border-amber-400/40';
+    if (p === '2' || p === '2nd') return 'bg-slate-300/15 text-slate-200 border-slate-300/30';
+    if (p.startsWith('3')) return 'bg-orange-500/15 text-orange-300 border-orange-500/30';
+    return 'bg-white/5 text-gray-300 border-white/10';
+  };
+
+  const mainWinrate = stats.seasonWinrate ?? stats.recentWinrate;
+  const seasonRecord = (stats.seasonWins || stats.seasonLosses)
+    ? `${stats.seasonWins}V - ${stats.seasonLosses}D`
+    : (stats.recentWins || stats.recentLosses)
+      ? `${stats.recentWins}V - ${stats.recentLosses}D`
+      : '-';
+
+  return (
+    <div className="h-full flex flex-col gap-5 min-h-0 animate-in fade-in slide-in-from-bottom-2 duration-200">
+      {/* Top Bar */}
+      <div className="flex items-center justify-between gap-4 shrink-0">
+        <button
+          onClick={onBack}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl glass-panel border border-gray-200 dark:border-white/10 hover:border-accent-primary/40 hover:bg-accent-primary/10 text-sm font-bold text-gray-800 dark:text-gray-100 transition-all cursor-pointer"
+        >
+          <ArrowLeft size={16} className="text-accent-primary" />
+          <span>Retour au Global Power Rankings</span>
+        </button>
+
+        {data.wikiUrl && (
+          <button
+            onClick={() => onOpenUrl && onOpenUrl(data.wikiUrl)}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black/5 dark:bg-white/5 hover:bg-white/10 border border-gray-200 dark:border-white/10 text-xs font-bold text-gray-600 dark:text-gray-300 hover:text-white transition-all cursor-pointer"
+          >
+            <ExternalLink size={14} className="text-accent-primary" />
+            <span>Leaguepedia</span>
+          </button>
+        )}
+      </div>
+
+      {/* Team Hero Header */}
+      <div className="glass-panel p-6 rounded-2xl border border-gray-200 dark:border-white/10 relative overflow-hidden shrink-0">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex items-center gap-5 min-w-0">
+            <div className="w-20 h-20 rounded-2xl bg-black/20 border border-white/10 p-3 flex items-center justify-center shrink-0 shadow-inner">
+              <img
+                src={logoSrc}
+                alt={displayName}
+                className="w-full h-full object-contain drop-shadow-lg"
+                onError={(e) => { e.target.onerror = null; e.target.src = getTeamLogo('none', shortName); }}
+              />
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5 mb-1.5">
+                {data.rank && (
+                  <span className="px-2.5 py-0.5 rounded-lg bg-accent-primary/15 border border-accent-primary/30 text-accent-primary text-xs font-black">
+                    #{data.rank} MONDIAL
+                  </span>
+                )}
+                {data.league && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/5 border border-white/10 text-xs font-bold text-gray-200">
+                    {data.leagueLogo && (
+                      <img src={data.leagueLogo} alt={data.league} className="w-4 h-4 object-contain" onError={(e) => { e.target.style.display = 'none'; }} />
+                    )}
+                    <span>{data.league}</span>
+                  </span>
+                )}
+                {shortName && shortName !== displayName && (
+                  <span className="px-2 py-0.5 rounded-md bg-white/5 text-[11px] font-mono font-bold text-gray-400">
+                    {shortName}
+                  </span>
+                )}
+              </div>
+
+              <h2 className="text-3xl font-black text-gray-900 dark:text-white tracking-tight truncate">
+                {displayName}
+              </h2>
+
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mt-2 text-xs text-gray-500 dark:text-gray-400 font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <History size={13} className="text-accent-primary" />
+                  <span>
+                    Création : <strong className="text-gray-900 dark:text-gray-100">{data.formedYear ? `${data.formedYear}${data.formedDate && data.formedDate.length > 4 ? ` (${data.formedDate})` : ''}` : (loading ? '...' : 'N/C')}</strong>
+                  </span>
+                </span>
+                {(data.country || data.region) && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Globe size={13} className="text-sky-400" />
+                    <span>{[data.country, data.region].filter(Boolean).join(' • ')}</span>
+                  </span>
+                )}
+                {data.points && data.points !== '-' && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Trophy size={13} className="text-amber-400" />
+                    <span>Score GPR : <strong className="text-gray-900 dark:text-gray-100 font-mono">{data.points}</strong> pts</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Key Stats KPI Strip */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0">
+            <div className="px-4 py-3 rounded-xl bg-black/5 dark:bg-white/[0.04] border border-gray-200 dark:border-white/10 text-center">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-gray-400">Winrate Global</div>
+              <div className={cn(
+                "text-2xl font-black mt-0.5 font-mono",
+                mainWinrate >= 60 ? "text-emerald-400" : mainWinrate >= 50 ? "text-sky-400" : mainWinrate !== null && mainWinrate !== undefined ? "text-rose-400" : "text-gray-400"
+              )}>
+                {mainWinrate !== null && mainWinrate !== undefined ? `${mainWinrate}%` : (loading ? '...' : '-')}
+              </div>
+              <div className="text-[10px] text-gray-500 font-mono mt-0.5">{seasonRecord}</div>
+            </div>
+
+            <div className="px-4 py-3 rounded-xl bg-black/5 dark:bg-white/[0.04] border border-gray-200 dark:border-white/10 text-center">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-gray-400">Séries Récentes</div>
+              <div className="text-2xl font-black mt-0.5 font-mono text-gray-900 dark:text-white">
+                {stats.recentWinrate !== null && stats.recentWinrate !== undefined ? `${stats.recentWinrate}%` : (loading ? '...' : '-')}
+              </div>
+              <div className="text-[10px] text-gray-500 font-mono mt-0.5">
+                {(stats.recentWins || stats.recentLosses) ? `${stats.recentWins}V - ${stats.recentLosses}D` : '-'}
+              </div>
+            </div>
+
+            <div className="px-4 py-3 rounded-xl bg-black/5 dark:bg-white/[0.04] border border-gray-200 dark:border-white/10 text-center">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-gray-400">Winrate Manches</div>
+              <div className="text-2xl font-black mt-0.5 font-mono text-gray-900 dark:text-white">
+                {stats.mapWinrate !== null && stats.mapWinrate !== undefined ? `${stats.mapWinrate}%` : (loading ? '...' : '-')}
+              </div>
+              <div className="text-[10px] text-gray-500 font-mono mt-0.5">
+                {(stats.mapWins || stats.mapLosses) ? `${stats.mapWins}V - ${stats.mapLosses}D` : '-'}
+              </div>
+            </div>
+
+            <div className="px-4 py-3 rounded-xl bg-black/5 dark:bg-white/[0.04] border border-gray-200 dark:border-white/10 text-center">
+              <div className="text-[10px] uppercase tracking-wider font-bold text-gray-400">Série Actuelle</div>
+              <div className={cn(
+                "text-2xl font-black mt-0.5 font-mono flex items-center justify-center gap-1",
+                stats.streak?.endsWith('W') ? "text-emerald-400" : stats.streak?.endsWith('L') ? "text-rose-400" : "text-gray-400"
+              )}>
+                {stats.streak && <Flame size={16} />}
+                <span>{stats.streak ? stats.streak.replace('W', 'V') : (loading ? '...' : '-')}</span>
+              </div>
+              <div className="text-[10px] text-gray-500 mt-0.5">En cours</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Loading / Error Banner */}
+      {loading && (
+        <div className="flex items-center justify-center gap-3 py-10 glass-panel rounded-2xl border border-white/10 text-sm text-gray-400">
+          <RefreshCw size={18} className="animate-spin text-accent-primary" />
+          <span>Chargement complet du roster, des statistiques et des derniers matchs...</span>
+        </div>
+      )}
+
+      {!loading && error && !profile && (
+        <div className="p-6 glass-panel rounded-2xl border border-rose-500/30 flex items-center justify-between gap-4">
+          <div className="text-sm text-rose-300 font-medium">{error}</div>
+          <button
+            onClick={onRetry}
+            className="px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-bold transition-all cursor-pointer"
+          >
+            Réessayer
+          </button>
+        </div>
+      )}
+
+      {/* Main Content Grid */}
+      {!loading && (
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-0 overflow-y-auto pr-1 custom-scrollbar">
+          {/* Left 7 cols: Active Roster + Staff + Competitions */}
+          <div className="lg:col-span-7 flex flex-col gap-5">
+            {/* Membres Actuels (Roster) */}
+            <div className="glass-panel p-5 rounded-2xl border border-gray-200 dark:border-white/10">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="font-bold text-gray-900 dark:text-white text-base flex items-center gap-2">
+                  <Users size={18} className="text-accent-primary" />
+                  <span>Membres actuels ({roster.length})</span>
+                </h3>
+                <span className="text-[11px] text-gray-400 flex items-center gap-1">
+                  <Crosshair size={12} className="text-accent-primary" />
+                  Cliquez sur un joueur pour ouvrir son profil SoloQ
+                </span>
+              </div>
+
+              {roster.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {roster.map((player, i) => {
+                    const isResolving = resolvingPlayerId === player.id;
+                    const primaryAcc = player.primarySoloq;
+                    const soloqLabel = primaryAcc?.riotId || player.id;
+                    const soloqServer = primaryAcc?.region || data.homeServer || 'EUW';
+                    const rankText = formatShortRank(primaryAcc);
+                    const altAccounts = Array.isArray(player.soloqAccounts) ? player.soloqAccounts.slice(1, 3) : [];
+                    return (
+                      <div
+                        key={`${player.id}-${i}`}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => !isResolving && handlePlayerClick(player)}
+                        onKeyDown={(e) => {
+                          if (!isResolving && (e.key === 'Enter' || e.key === ' ')) {
+                            e.preventDefault();
+                            handlePlayerClick(player);
+                          }
+                        }}
+                        className="group flex flex-col gap-2 p-3 rounded-xl bg-black/5 dark:bg-white/[0.03] hover:bg-accent-primary/10 border border-gray-200 dark:border-white/10 hover:border-accent-primary/40 transition-all text-left cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-12 h-12 rounded-xl bg-black/30 border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
+                            {player.image ? (
+                              <img
+                                src={player.image}
+                                alt={player.id}
+                                className="w-full h-full object-cover object-top"
+                                onError={(e) => { e.target.style.display = 'none'; }}
+                              />
+                            ) : (
+                              <User size={20} className="text-gray-400" />
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center flex-wrap gap-1.5">
+                              <span className={cn("text-[10px] uppercase font-black px-2 py-0.5 rounded border", getRoleBadgeStyle(player.role))}>
+                                {player.role}
+                              </span>
+                              {rankText && (
+                                <span className={cn("text-[9px] font-black px-1.5 py-0.5 rounded border font-mono", getRankPillStyle(primaryAcc?.tier))}>
+                                  {rankText}
+                                </span>
+                              )}
+                              {player.isSubstitute && (
+                                <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-white/10 text-gray-400">
+                                  Sub
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 mt-1">
+                              <div className="font-black text-gray-900 dark:text-white text-sm truncate group-hover:text-accent-primary transition-colors">
+                                {player.id}
+                              </div>
+                              {player.country && (
+                                <span className="text-[10px] text-gray-500 truncate">{player.country}</span>
+                              )}
+                            </div>
+                            {player.name && (
+                              <div className="text-[11px] text-gray-500 truncate">{player.name}</div>
+                            )}
+
+                            <div className="mt-1.5 flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-black/20 text-gray-300 truncate max-w-[180px]">
+                                <span className="text-accent-primary font-bold">{soloqServer}</span>
+                                <span>·</span>
+                                <span className="truncate">{soloqLabel}</span>
+                              </span>
+                              <span className="text-[10px] font-bold text-accent-primary opacity-75 group-hover:opacity-100 flex items-center gap-0.5 shrink-0">
+                                {isResolving ? (
+                                  <RefreshCw size={11} className="animate-spin" />
+                                ) : (
+                                  <>
+                                    <span>Profil</span>
+                                    <ArrowRight size={11} />
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {altAccounts.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-white/[0.06]">
+                            <span className="text-[9px] uppercase tracking-wider text-gray-500 font-bold">Comptes :</span>
+                            {altAccounts.map((acc, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePlayerClick(player, acc);
+                                }}
+                                className="inline-flex items-center gap-1 text-[9px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] hover:bg-accent-primary/20 border border-white/10 hover:border-accent-primary/40 text-gray-300 hover:text-white transition-all cursor-pointer"
+                                title={`Ouvrir ${acc.riotId} (${acc.region})`}
+                              >
+                                <span className="text-accent-primary font-bold">{acc.region}</span>
+                                <span className="truncate max-w-[105px]">{acc.riotId}</span>
+                                {acc.tier && acc.tier !== 'UNRANKED' && (
+                                  <span className="text-gray-400">({acc.tier.slice(0, 1)}{acc.division || ''})</span>
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-center py-8 text-xs text-gray-500">Aucun membre actif trouvé pour cette équipe.</div>
+              )}
+
+              {/* Coaching & Staff */}
+              {staff.length > 0 && (
+                <div className="mt-4 pt-4 border-t border-gray-200 dark:border-white/10">
+                  <div className="text-[11px] uppercase tracking-wider font-bold text-gray-400 mb-2.5 flex items-center gap-1.5">
+                    <Shield size={12} className="text-accent-primary" />
+                    <span>Encadrement & Direction ({staff.length})</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {staff.slice(0, 8).map((s, idx) => (
+                      <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-black/5 dark:bg-white/[0.03] border border-white/10 text-xs flex items-center gap-2">
+                        <span className="font-bold text-gray-900 dark:text-gray-100">{s.id}</span>
+                        <span className="text-[10px] text-gray-400">{s.role}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Compétitions & Palmarès */}
+            <div className="glass-panel p-5 rounded-2xl border border-gray-200 dark:border-white/10">
+              <h3 className="font-bold text-gray-900 dark:text-white text-base mb-4 flex items-center gap-2">
+                <Award size={18} className="text-amber-400" />
+                <span>Compétitions & Résultats ({competitions.length})</span>
+              </h3>
+
+              {competitions.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {competitions.map((comp, i) => (
+                    <div key={i} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-black/5 dark:bg-white/[0.03] border border-gray-200 dark:border-white/10">
+                      <div className="min-w-0">
+                        <div className="font-bold text-xs text-gray-900 dark:text-gray-100 truncate">{comp.name}</div>
+                        <div className="text-[10px] text-gray-500 mt-0.5 flex items-center gap-2">
+                          {comp.date && <span>{comp.date}</span>}
+                          {comp.prize && <span className="text-emerald-400 font-mono font-bold">{comp.prize}</span>}
+                        </div>
+                      </div>
+                      <span className={cn("px-2.5 py-1 rounded-lg border text-[11px] font-black shrink-0", getPlaceBadgeStyle(comp.place))}>
+                        {comp.place && /^\d/.test(comp.place) ? `#${comp.place}` : (comp.place || '-')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center py-6 text-xs text-gray-500">Aucune compétition récente enregistrée.</div>
+              )}
+            </div>
+          </div>
+
+          {/* Right 5 cols: Recent Matches */}
+          <div className="lg:col-span-5 glass-panel p-5 rounded-2xl border border-gray-200 dark:border-white/10 flex flex-col">
+            <h3 className="font-bold text-gray-900 dark:text-white text-base mb-4 flex items-center gap-2">
+              <BarChart3 size={18} className="text-accent-primary" />
+              <span>Derniers matchs ({recentMatches.length})</span>
+            </h3>
+
+            {recentMatches.length > 0 ? (
+              <div className="space-y-2.5">
+                {recentMatches.map((m, idx) => (
+                  <div
+                    key={idx}
+                    className={cn(
+                      "p-3 rounded-xl border transition-all flex items-center justify-between gap-3",
+                      m.isWin
+                        ? "bg-emerald-500/[0.06] border-emerald-500/20 hover:border-emerald-500/40"
+                        : "bg-rose-500/[0.06] border-rose-500/20 hover:border-rose-500/40"
+                    )}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className={cn(
+                        "w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0",
+                        m.isWin ? "bg-emerald-500/20 text-emerald-400" : "bg-rose-500/20 text-rose-400"
+                      )}>
+                        {m.isWin ? 'V' : 'D'}
+                      </span>
+
+                      <div className="w-8 h-8 rounded-lg bg-black/20 p-1 flex items-center justify-center shrink-0">
+                        <img
+                          src={m.opponentLogo || getTeamLogo('none', m.opponent)}
+                          alt={m.opponent}
+                          className="w-full h-full object-contain"
+                          onError={(e) => { e.target.onerror = null; e.target.src = getTeamLogo('none', m.opponent); }}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <button
+                          onClick={() => onOpenTeam && onOpenTeam({ name: m.opponent, fullName: m.opponent, logo: m.opponentLogo })}
+                          className="font-bold text-xs text-gray-900 dark:text-white hover:text-accent-primary transition-colors truncate block text-left cursor-pointer"
+                          title={`Voir le profil de ${m.opponent}`}
+                        >
+                          vs {m.opponent}
+                        </button>
+                        <div className="text-[10px] text-gray-500 truncate">
+                          {m.competition}{m.date ? ` • ${m.date}` : ''}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {m.bestOf && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-black/20 text-gray-400">
+                          {m.bestOf}
+                        </span>
+                      )}
+                      <span className={cn(
+                        "font-mono font-black text-sm px-2.5 py-1 rounded-lg",
+                        m.isWin ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"
+                      )}>
+                        {m.score}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-center py-10 text-xs text-gray-500">Aucun match récent trouvé pour cette équipe.</div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function BrowserOverlay({ url, onClose }) {
@@ -16674,7 +17320,7 @@ function BrowserOverlay({ url, onClose }) {
   )
 }
 
-function MatchScheduleItem({ team1, team2, logo1, logo2, time, date, league, leagueLogo, bestOf, completed, score, highlight, url, onOpenUrl }) {
+function MatchScheduleItem({ team1, team2, logo1, logo2, time, date, league, bestOf, completed, score, highlight, url, onOpenUrl }) {
   const isLive = String(time || '').toUpperCase() === 'LIVE';
   const isDone = Boolean(completed || String(time || '').toUpperCase() === 'TERMINE');
   const boLabel = bestOf ? (String(bestOf).toUpperCase().startsWith('BO') ? String(bestOf).toUpperCase() : `BO${bestOf}`) : null;
@@ -16682,28 +17328,10 @@ function MatchScheduleItem({ team1, team2, logo1, logo2, time, date, league, lea
     <div onClick={() => onOpenUrl(url)} className={cn("group flex flex-col p-3 rounded-xl border transition-all hover:bg-white/5 relative overflow-hidden gap-2 cursor-pointer", isLive ? "bg-rose-500/10 border-rose-500/30" : highlight ? "bg-accent-primary/10 border-accent-primary/30" : "bg-black/5 dark:bg-black/20 border-gray-200 dark:border-white/5")}>
       {(highlight || isLive) && <div className={cn("absolute left-0 top-0 bottom-0 w-1 z-20", isLive ? "bg-rose-500 animate-pulse" : "bg-accent-primary")}></div>}
 
-      {/* Top-Left Competition Logo Watermark with Smooth Right-Edge Fade */}
-      {leagueLogo && (
-        <div
-          className="absolute top-0 left-0 w-28 h-14 pointer-events-none overflow-hidden rounded-tl-xl opacity-45 z-0"
-          style={{
-            WebkitMaskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 45%, rgba(0,0,0,0) 100%)',
-            maskImage: 'linear-gradient(90deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.65) 45%, rgba(0,0,0,0) 100%)'
-          }}
-        >
-          <img
-            src={leagueLogo}
-            alt={league}
-            className="w-20 h-14 object-contain object-left-top p-1.5"
-            onError={(e) => { e.target.style.display = 'none'; }}
-          />
-        </div>
-      )}
-
       {/* Time & Header */}
       <div className="relative z-10 flex justify-between items-center text-[10px] uppercase font-black text-gray-500 dark:text-white/40 border-b border-gray-200 dark:border-white/5 pb-2 mb-1 group-hover:text-accent-primary transition-colors">
-        <div className="flex items-center gap-1.5 min-w-0 pl-14">
-          {!leagueLogo && <span className="text-gray-300 truncate">{league}</span>}
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-gray-500 dark:text-gray-300 truncate">{league}</span>
           <ExternalLink size={10} className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
         </div>
         <span className={cn("font-mono flex items-center gap-1.5 shrink-0 ml-2", isLive && "text-rose-500 font-black")}>
@@ -17944,7 +18572,7 @@ const LoadingOverlayPlayerCard = React.memo(function LoadingOverlayPlayerCard({ 
   );
 });
 
-function LoadingOverlay({ t, visualMode, theme, inApp = false, initialActiveGame = null, initialUser = null, onClose, onSelectPlayer }) {
+function LoadingOverlay({ t, visualMode, theme, overlaySettings = null, inApp = false, initialActiveGame = null, initialUser = null, onClose, onSelectPlayer }) {
   const [players, setPlayers] = useState({ order: [], chaos: [] });
   const [gameTimeSec, setGameTimeSec] = useState(() => Math.max(0, Math.floor(initialActiveGame?.liveData?.gameData?.gameTime || 0)));
   const champMapRef = useRef({});
@@ -18558,7 +19186,7 @@ function LoadingOverlay({ t, visualMode, theme, inApp = false, initialActiveGame
           <div className="flex items-center gap-6" style={{ WebkitAppRegion: 'no-drag' }}>
             <OracleTooltip
               title="Fermer la vue"
-              description={inApp ? "Ferme l'aperçu plein écran." : "Masque l'overlay de chargement (Alt+B pour rouvrir)."}
+              description={inApp ? "Ferme l'aperçu plein écran." : `Masque l'overlay de chargement (${overlaySettings?.loadingShortcut || 'Alt+B'} pour rouvrir).`}
               preferBelow
             >
               <button

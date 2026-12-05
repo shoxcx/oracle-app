@@ -3,6 +3,11 @@ const { authenticate, DEPRECATED_request: request } = require('league-connect');
 class LCUConnector {
     constructor() {
         this.credentials = null;
+        this.connecting = null;
+        this.lastConnectAttemptAt = 0;
+        this.lastConnectResult = false;
+        this.hasLoggedMissingClient = false;
+        this.lastLoggedErrorMsg = null;
     }
 
     async connect() {
@@ -18,16 +23,39 @@ class LCUConnector {
         }
         if (this.connecting) return this.connecting;
 
+        const now = Date.now();
+        // Throttle bursts across background pollers so retries happen cleanly at most once per ~2s tick
+        if ((now - this.lastConnectAttemptAt) < 1600) {
+            return this.lastConnectResult;
+        }
+        this.lastConnectAttemptAt = now;
+
         this.connecting = (async () => {
             try {
                 this.credentials = await authenticate();
+                this.lastConnectResult = true;
+                this.hasLoggedMissingClient = false;
+                this.lastLoggedErrorMsg = null;
                 console.log('[LCU] Connected to League Client');
-                this.connecting = null;
                 return true;
             } catch (e) {
-                console.error('[LCU] Connection failed', e);
-                this.connecting = null;
+                this.lastConnectResult = false;
+                const errMsg = e?.message || String(e);
+                const isNotFound = e?.name === 'ClientNotFoundError' || /League Client process could not be located/i.test(errMsg);
+                if (isNotFound) {
+                    if (!this.hasLoggedMissingClient) {
+                        this.hasLoggedMissingClient = true;
+                        this.lastLoggedErrorMsg = null;
+                        console.log('[LCU] League Client not detected yet — retrying every 2s...');
+                    }
+                } else if (this.lastLoggedErrorMsg !== errMsg) {
+                    this.lastLoggedErrorMsg = errMsg;
+                    this.hasLoggedMissingClient = false;
+                    console.warn(`[LCU] Connection failed (${errMsg}) — retrying every 2s...`);
+                }
                 return false;
+            } finally {
+                this.connecting = null;
             }
         })();
 
@@ -52,8 +80,11 @@ class LCUConnector {
         } catch (e) {
             if (e.response && e.response.status === 404) return null;
             if (e.code === 'ECONNREFUSED') {
-                console.error(`[LCU] Connection refused on ${method} ${url}. Client may be closed. Resetting credentials.`);
+                if (this.credentials) {
+                    console.log(`[LCU] Connection refused on ${method} ${url}. Client may be closed. Resetting credentials.`);
+                }
                 this.credentials = null;
+                this.lastConnectResult = false;
                 return null;
             }
             console.error(`[LCU] Request failed: ${method} ${url}`, e.message || e);

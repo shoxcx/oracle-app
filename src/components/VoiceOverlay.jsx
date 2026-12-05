@@ -7,22 +7,114 @@ function downsampleTo16k(input, inputRate) {
   const outLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
-    const pos = i * ratio;
-    const idx = Math.floor(pos);
-    const frac = pos - idx;
-    const s0 = input[idx] || 0;
-    const s1 = input[Math.min(idx + 1, input.length - 1)] || s0;
-    out[i] = s0 + (s1 - s0) * frac;
+    const start = Math.floor(i * ratio);
+    const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += input[j];
+    out[i] = sum / (end - start);
   }
   return out;
 }
 
 function normalizeFrench(str) {
   return String(str || '')
+    .replace(/[œŒ]/g, 'oe')
+    .replace(/[æÆ]/g, 'ae')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+function isStopPhrase(norm) {
+  const words = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (/\b(?:oracles?|horacles?|auracles?|o'?\s*ra\s*cl\w*|oh?\s+ra\s*cl\w*|au\s+ra\s*cl\w*|ora[ck]\w*|oaxl\w*|ohak|yorechl\w*)\s*(?:stop|stope|top|arrete|arretez|silence|coupe|tais\s*toi|ta\s*gueule|chut)\b/i.test(norm)) {
+    return true;
+  }
+  if (/\b(?:stop|stope|arrete|arretez|coupe)\s+(?:oracles?|horacles?|auracles?|ora[ck]\w*)\b/i.test(norm)) {
+    return true;
+  }
+  return words.length <= 4 && /\b(?:stop|stope|arrete|arretez|silence|chut|tais\s*toi|ta\s*gueule|ferme\s*la|coupe|ca\s+suffit)\b/i.test(norm);
+}
+
+function editDistAtMostOne(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; }
+    else {
+      edits++;
+      if (edits > 1) return false;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else { i++; j++; }
+    }
+  }
+  if (i < a.length || j < b.length) edits++;
+  return edits <= 1;
+}
+
+function phoneticOracleSkeleton(word) {
+  return String(word || '')
+    .replace(/^h/, '')
+    .replace(/eau|au/g, 'o')
+    .replace(/qu|ck|k|c(?=[aou])/g, 'k')
+    .replace(/ph/g, 'f')
+    .replace(/([a-z])\1+/g, '$1')
+    .replace(/[esxdt]+$/g, '');
+}
+
+const COMMON_NON_WAKE_WORDS = new Set([
+  'merci', 'bonjour', 'salut', 'oui', 'non', 'd accord', 'ok', 'allo', 'coucou', 'pardon',
+  'alors', 'moral', 'morale', 'royal', 'royale', 'vocal', 'vocale', 'total', 'totale',
+  'local', 'locale', 'normal', 'normale', 'final', 'finale', 'egal', 'ideal', 'canal', 'journal'
+]);
+
+function isPhoneticOracleWake(norm) {
+  const words = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 3) return false;
+  if (COMMON_NON_WAKE_WORDS.has(words.join(' '))) return false;
+  for (const w of words) {
+    if (w.length < 3 || COMMON_NON_WAKE_WORDS.has(w)) continue;
+    const sk = phoneticOracleSkeleton(w);
+    if (editDistAtMostOne(sk, 'orakl') || editDistAtMostOne(sk, 'orak')
+      || (w.length >= 4 && (editDistAtMostOne(sk, 'orel') || editDistAtMostOne(sk, 'oral')))) {
+      return true;
+    }
+  }
+  if (words.length >= 2) {
+    const joined = phoneticOracleSkeleton(words[0] + words[1]);
+    if (editDistAtMostOne(joined, 'orakl') || editDistAtMostOne(joined, 'orak')) return true;
+  }
+  return false;
+}
+
+function isWhisperNoiseHallucination(norm) {
+  const cleanAlpha = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanAlpha || cleanAlpha.length < 3) return true;
+  if (/^(sous titr\w*|merci d avoir|merci beaucoup|merci|je vous remercie|amara|bye bye|au revoir|bon app\w*|bon a bientot|c est parti|oui|non|ah|oh|uh|euh+|hm+|hum+|bip|bon|ben|voila|et voila|d accord|allo|hein)$/i.test(cleanAlpha)) {
+    return true;
+  }
+  return false;
+}
+
+function splitSpeechFirstChunk(text) {
+  const clean = String(text || '').trim();
+  if (clean.length <= 85) return [clean, ''];
+  const punctRe = /([.!?;:]|\s—\s)\s+/g;
+  let m;
+  while ((m = punctRe.exec(clean)) !== null) {
+    const endIdx = m.index + m[1].length;
+    if (endIdx >= 18 && endIdx <= 115 && clean.length - endIdx >= 12) {
+      return [clean.slice(0, endIdx).trim(), clean.slice(endIdx).trim()];
+    }
+  }
+  const spaceIdx = clean.lastIndexOf(' ', 90);
+  if (spaceIdx >= 25 && clean.length - spaceIdx >= 12) {
+    return [clean.slice(0, spaceIdx).trim(), clean.slice(spaceIdx + 1).trim()];
+  }
+  return [clean, ''];
 }
 
 export function VoiceOverlay() {
@@ -32,6 +124,8 @@ export function VoiceOverlay() {
   const [hovered, setHovered] = useState(false);
   const [modelReady, setModelReady] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
+  const [micHearing, setMicHearing] = useState(false);
+  const [heardHint, setHeardHint] = useState('');
   const [transcript, setTranscript] = useState('');
   const [answer, setAnswer] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -48,10 +142,21 @@ export function VoiceOverlay() {
   const activeAudioRef = useRef(null);
   const inputDeviceIdRef = useRef('');
   const outputDeviceIdRef = useRef('');
+  const heardHintTimerRef = useRef(null);
   const requestSeqRef = useRef(0);
   const jobIdRef = useRef(0);
+  const minAcceptJobIdRef = useRef(0);
+  const resetVadRef = useRef(false);
+  const ignoreMicUntilRef = useRef(0);
+  const idleInFlightRef = useRef(false);
+  const pendingFinalIdleAudioRef = useRef(null);
+  const inSpeechRef = useRef(false);
+  const useNativeSttRef = useRef(false);
   const pendingJobsRef = useRef(new Map());
   const voiceDragRef = useRef({ down: false, dragging: false, moved: false, startX: 0, startY: 0 });
+  const inConversationRef = useRef(false);
+  const queuedQuestionsRef = useRef([]);
+  const askOracleQuestionRef = useRef(null);
 
   mutedRef.current = muted;
   hoveredRef.current = hovered;
@@ -68,7 +173,9 @@ export function VoiceOverlay() {
     }, delayMs);
   }, []);
 
+  const activeObjectUrlRef = useRef(null);
   const stopAudioPlaybackOnly = useCallback(() => {
+    try { window.ipcRenderer?.send('voice:tts-stream-cancel'); } catch {}
     try {
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
@@ -76,16 +183,30 @@ export function VoiceOverlay() {
         activeAudioRef.current = null;
       }
     } catch {}
+    try {
+      if (activeObjectUrlRef.current) {
+        URL.revokeObjectURL(activeObjectUrlRef.current);
+        activeObjectUrlRef.current = null;
+      }
+    } catch {}
     try { window.speechSynthesis?.cancel(); } catch {}
   }, []);
 
   const stopEverythingNow = useCallback(() => {
     requestSeqRef.current += 1;
+    minAcceptJobIdRef.current = jobIdRef.current + 1;
+    resetVadRef.current = true;
     awaitingQuestionRef.current = false;
+    inConversationRef.current = false;
     isSpeakingRef.current = false;
+    idleInFlightRef.current = false;
+    pendingFinalIdleAudioRef.current = null;
+    queuedQuestionsRef.current = [];
+    inSpeechRef.current = false;
     if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
     if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
     stopAudioPlaybackOnly();
+    setMicHearing(false);
     setIsSpeaking(false);
     setTranscript('');
     setAnswer('');
@@ -111,34 +232,216 @@ export function VoiceOverlay() {
     } catch {}
   }, []);
 
-  const speakAnswer = useCallback(async (text, seq) => {
+  const enterFollowupListening = useCallback(() => {
+    if (mutedRef.current) {
+      inConversationRef.current = false;
+      setStatus('idle');
+      scheduleClearPanel(4500);
+      return;
+    }
+    minAcceptJobIdRef.current = jobIdRef.current + 1;
+    resetVadRef.current = true;
+    pendingFinalIdleAudioRef.current = null;
+    ignoreMicUntilRef.current = Date.now() + 180;
+    awaitingQuestionRef.current = true;
+    inConversationRef.current = true;
+    if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
+    if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
+    setStatus('listening');
+    listenTimeoutRef.current = setTimeout(() => {
+      if (awaitingQuestionRef.current) {
+        awaitingQuestionRef.current = false;
+        inConversationRef.current = false;
+        setStatus('idle');
+        scheduleClearPanel(1800);
+      }
+    }, 10000);
+  }, [scheduleClearPanel]);
+
+  const speakAnswer = useCallback(async (text, seq, options = {}) => {
     if (seq !== requestSeqRef.current) return;
     stopAudioPlaybackOnly();
+    const shouldFollowUp = options?.followUp !== false;
 
     const finishSpeak = () => {
       if (seq !== requestSeqRef.current) return;
       isSpeakingRef.current = false;
       setIsSpeaking(false);
-      setStatus('idle');
-      scheduleClearPanel(4500);
+      const nextQueued = queuedQuestionsRef.current.shift();
+      if (nextQueued && !mutedRef.current) {
+        askOracleQuestionRef.current?.(nextQueued, { wasConversation: true });
+        return;
+      }
+      if (shouldFollowUp) {
+        enterFollowupListening();
+      } else {
+        inConversationRef.current = false;
+        setStatus('idle');
+        scheduleClearPanel(3200);
+      }
+    };
+
+    const playTtsChunk = async (ttsRes) => {
+      if (seq !== requestSeqRef.current) return false;
+      const b64 = ttsRes?.audioBase64 || ttsRes?.wavBase64;
+      const mime = ttsRes?.mimeType || 'audio/wav';
+      if (!ttsRes?.ok || !b64) return false;
+      const audio = new Audio(`data:${mime};base64,${b64}`);
+      activeAudioRef.current = audio;
+      if (outputDeviceIdRef.current && typeof audio.setSinkId === 'function') {
+        try { await audio.setSinkId(outputDeviceIdRef.current); } catch {}
+      }
+      if (seq !== requestSeqRef.current) return false;
+      isSpeakingRef.current = true;
+      setIsSpeaking(true);
+      await new Promise((resolve) => {
+        audio.onended = resolve;
+        audio.onerror = resolve;
+        audio.play().catch(resolve);
+      });
+      return true;
+    };
+
+    const playStreamingEdgeTts = async () => {
+      if (!window.ipcRenderer || typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported('audio/mpeg')) {
+        return false;
+      }
+      const streamId = `tts_${seq}_${Date.now()}`;
+      return await new Promise((resolve) => {
+        let settled = false;
+        let startedAudio = false;
+        let ended = false;
+        let playStarted = false;
+        const needSinkId = Boolean(outputDeviceIdRef.current && outputDeviceIdRef.current !== 'default' && typeof Audio !== 'undefined');
+        let sinkReady = !needSinkId;
+        let sb = null;
+        const queue = [];
+        const ms = new MediaSource();
+        const url = URL.createObjectURL(ms);
+        activeObjectUrlRef.current = url;
+        const audio = new Audio();
+        audio.src = url;
+        activeAudioRef.current = audio;
+
+        const maybePlay = () => {
+          if (settled || playStarted || !sinkReady || !startedAudio) return;
+          playStarted = true;
+          audio.play().catch(() => {});
+        };
+
+        const cleanup = (ok) => {
+          if (settled) return;
+          settled = true;
+          try { window.ipcRenderer.removeListener('voice:tts-stream-chunk', onChunk); } catch {}
+          try { window.ipcRenderer.removeListener('voice:tts-stream-end', onEnd); } catch {}
+          try { window.ipcRenderer.removeListener('voice:tts-stream-error', onErr); } catch {}
+          try {
+            if (activeObjectUrlRef.current === url) {
+              URL.revokeObjectURL(url);
+              activeObjectUrlRef.current = null;
+            }
+          } catch {}
+          resolve(ok);
+        };
+
+        const pump = () => {
+          if (settled || seq !== requestSeqRef.current) return;
+          if (!sb || sb.updating) return;
+          if (queue.length > 0) {
+            try {
+              sb.appendBuffer(queue.shift());
+            } catch {
+              cleanup(startedAudio);
+            }
+          } else if (ended && ms.readyState === 'open') {
+            try { ms.endOfStream(); } catch {}
+          }
+        };
+
+        const onChunk = (_ev, data) => {
+          if (!data || data.streamId !== streamId) return;
+          if (seq !== requestSeqRef.current) { cleanup(false); return; }
+          const u8 = data.chunk instanceof Uint8Array ? data.chunk : new Uint8Array(data.chunk);
+          if (u8.byteLength > 0) {
+            queue.push(u8);
+            if (!startedAudio) {
+              startedAudio = true;
+              isSpeakingRef.current = true;
+              setIsSpeaking(true);
+              maybePlay();
+            }
+            pump();
+          }
+        };
+        const onEnd = (_ev, data) => {
+          if (!data || data.streamId !== streamId) return;
+          ended = true;
+          pump();
+          if (!startedAudio) cleanup(false);
+        };
+        const onErr = (_ev, data) => {
+          if (!data || data.streamId !== streamId) return;
+          cleanup(startedAudio);
+        };
+
+        audio.onended = () => cleanup(true);
+        audio.onerror = () => cleanup(startedAudio);
+        audio.onabort = () => cleanup(false);
+        audio.onemptied = () => cleanup(false);
+
+        // Start main-process Edge TTS synthesis immediately while MediaSource and setSinkId prepare in parallel
+        window.ipcRenderer.on('voice:tts-stream-chunk', onChunk);
+        window.ipcRenderer.on('voice:tts-stream-end', onEnd);
+        window.ipcRenderer.on('voice:tts-stream-error', onErr);
+        window.ipcRenderer.send('voice:tts-stream-start', { streamId, text });
+
+        if (needSinkId && typeof audio.setSinkId === 'function') {
+          audio.setSinkId(outputDeviceIdRef.current).catch(() => {}).finally(() => {
+            sinkReady = true;
+            maybePlay();
+          });
+        }
+
+        ms.addEventListener('sourceopen', () => {
+          if (settled || seq !== requestSeqRef.current) { cleanup(false); return; }
+          try {
+            sb = ms.addSourceBuffer('audio/mpeg');
+            sb.addEventListener('updateend', pump);
+            pump();
+            maybePlay();
+          } catch {
+            cleanup(false);
+          }
+        }, { once: true });
+
+        setTimeout(() => { if (!startedAudio) cleanup(false); }, 4500);
+      });
     };
 
     try {
-      // Prefer WinRT French WAV routed via setSinkId so the chosen speaker/headset device is respected
+      // Stream Edge neural MP3 in real time (~200ms to first audio); fallback to full buffer or Web Speech
       if (window.ipcRenderer) {
-        const ttsRes = await window.ipcRenderer.invoke('voice:synthesize-tts', text).catch(() => null);
+        const streamedOk = await playStreamingEdgeTts();
         if (seq !== requestSeqRef.current) return;
-        if (ttsRes?.ok && ttsRes?.wavBase64) {
-          const audio = new Audio(`data:audio/wav;base64,${ttsRes.wavBase64}`);
-          activeAudioRef.current = audio;
-          if (outputDeviceIdRef.current && typeof audio.setSinkId === 'function') {
-            try { await audio.setSinkId(outputDeviceIdRef.current); } catch {}
+        if (streamedOk) {
+          finishSpeak();
+          return;
+        }
+        const [part1, part2] = splitSpeechFirstChunk(text);
+        const res1 = await window.ipcRenderer.invoke('voice:synthesize-tts', part1).catch(() => null);
+        if (seq !== requestSeqRef.current) return;
+        if (res1?.ok && (res1?.audioBase64 || res1?.wavBase64)) {
+          const part2Promise = part2
+            ? window.ipcRenderer.invoke('voice:synthesize-tts', part2).catch(() => null)
+            : null;
+          await playTtsChunk(res1);
+          if (seq !== requestSeqRef.current) return;
+          if (part2Promise) {
+            const res2 = await part2Promise;
+            if (seq !== requestSeqRef.current) return;
+            await playTtsChunk(res2);
           }
-          isSpeakingRef.current = true;
-          setIsSpeaking(true);
-          audio.onended = finishSpeak;
-          audio.onerror = finishSpeak;
-          await audio.play();
+          finishSpeak();
           return;
         }
       }
@@ -151,7 +454,7 @@ export function VoiceOverlay() {
       utter.lang = 'fr-FR';
       utter.rate = 1.06;
       const voices = window.speechSynthesis.getVoices() || [];
-      const frVoice = voices.find(v => /hortense|paul|julie/i.test(v.name) && v.lang.startsWith('fr'))
+      const frVoice = voices.find(v => /vivienne|denise|eloise|julie|hortense|female/i.test(v.name) && v.lang.startsWith('fr'))
         || voices.find(v => v.lang.startsWith('fr'));
       if (frVoice) utter.voice = frVoice;
 
@@ -163,13 +466,26 @@ export function VoiceOverlay() {
     } catch {
       finishSpeak();
     }
-  }, [scheduleClearPanel, stopAudioPlaybackOnly]);
+  }, [enterFollowupListening, scheduleClearPanel, stopAudioPlaybackOnly]);
 
-  const askOracleQuestion = useCallback(async (rawQuestion) => {
+  const showHeardHint = useCallback((txt) => {
+    const t = String(txt || '').trim();
+    if (!t) return;
+    setHeardHint(t);
+    if (heardHintTimerRef.current) clearTimeout(heardHintTimerRef.current);
+    heardHintTimerRef.current = setTimeout(() => setHeardHint(''), 2800);
+  }, []);
+
+  const askOracleQuestion = useCallback(async (rawQuestion, options = {}) => {
     const cleanQ = String(rawQuestion || '').trim();
     if (!cleanQ) return;
+    const fromBargeIn = Boolean(options?.fromBargeIn);
+    const wasConversation = Boolean(options?.wasConversation || inConversationRef.current);
     const seq = ++requestSeqRef.current;
     awaitingQuestionRef.current = false;
+    isSpeakingRef.current = false;
+    setIsSpeaking(false);
+    stopAudioPlaybackOnly();
     if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
     if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
 
@@ -182,65 +498,170 @@ export function VoiceOverlay() {
       if (!window.ipcRenderer) throw new Error('IPC indisponible');
       const res = await window.ipcRenderer.invoke('voice:ask-lol', cleanQ);
       if (seq !== requestSeqRef.current) return;
+      if (res?.inScope === false) {
+        const wordCount = normalizeFrench(cleanQ).replace(/[^a-z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+        // Transparent whisper-small rescue when fast whisper-base missed an unfamiliar term
+        if (!options?.hqRetried && !fromBargeIn && options?.audioMerged && useNativeSttRef.current && wordCount >= 2) {
+          const merged = options.audioMerged;
+          const audioBytes = new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+          const hqRes = await window.ipcRenderer.invoke('voice:stt-transcribe', {
+            id: ++jobIdRef.current,
+            audioBytes,
+            mode: 'question_hq'
+          }).catch(() => null);
+          if (seq !== requestSeqRef.current) return;
+          const hqRaw = String(hqRes?.text || '').trim();
+          const hqStripped = hqRaw.replace(/^(?:dis\s+|hey\s+)?(?:oracles?|horacles?|auracles?)[\s,.:;!?-]*/i, '').trim();
+          if (hqRes?.ok && hqStripped && normalizeFrench(hqStripped) !== normalizeFrench(cleanQ)) {
+            await askOracleQuestion(hqStripped, { ...options, hqRetried: true, wasConversation });
+            return;
+          }
+        }
+        // If background noise happened while waiting for follow-up Q2, keep conversation open instead of aborting
+        if (wasConversation && wordCount <= 3) {
+          enterFollowupListening();
+          return;
+        }
+        inConversationRef.current = false;
+        // Ignore short noise/keyboard hallucinations silently instead of spamming off-topic errors
+        if (fromBargeIn || wordCount <= 2) {
+          setTranscript('');
+          setAnswer('');
+          setStatus('idle');
+          showHeardHint(cleanQ);
+          return;
+        }
+        const reply = res?.answer || 'Je réponds uniquement aux questions sur League of Legends.';
+        setAnswer(reply);
+        setStatus('idle');
+        speakAnswer(reply, seq, { followUp: false });
+        return;
+      }
       const reply = res?.answer || 'Impossible de répondre pour le moment.';
+      const closeAfter = Boolean(res?.endConversation);
+      inConversationRef.current = !closeAfter;
       setAnswer(reply);
       setStatus('idle');
-      speakAnswer(reply, seq);
+      speakAnswer(reply, seq, { followUp: !closeAfter });
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
+      inConversationRef.current = false;
       setErrorMsg(err?.message || 'Erreur lors de la réponse');
       setStatus('error');
       scheduleClearPanel(3500);
     }
-  }, [scheduleClearPanel, speakAnswer]);
+  }, [enterFollowupListening, scheduleClearPanel, showHeardHint, speakAnswer, stopAudioPlaybackOnly]);
+  askOracleQuestionRef.current = askOracleQuestion;
 
-  const handleTranscriptText = useCallback((rawText) => {
-    const clean = String(rawText || '').trim();
+  const activateListeningMode = useCallback((options = {}) => {
+    const fromVoice = Boolean(options?.fromVoice);
+    // Drop stale pre-click Whisper jobs, mouse-click sound, and beep reverb without cutting off speech that already began after "Oracle"
+    minAcceptJobIdRef.current = jobIdRef.current + 1;
+    if (!fromVoice) {
+      resetVadRef.current = true;
+      pendingFinalIdleAudioRef.current = null;
+      ignoreMicUntilRef.current = Date.now() + 260;
+    } else {
+      if (!inSpeechRef.current) {
+        resetVadRef.current = true;
+      }
+      ignoreMicUntilRef.current = 0;
+    }
+    awaitingQuestionRef.current = true;
+    inConversationRef.current = false;
+    if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
+    if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
+    setErrorMsg('');
+    setAnswer('');
+    setHeardHint('');
+    setTranscript('Écoute active... Parlez maintenant');
+    setStatus('listening');
+    playWakeBeep();
+    try { window.ipcRenderer?.invoke('voice:warm-tts')?.catch(() => {}); } catch {}
+    listenTimeoutRef.current = setTimeout(() => {
+      if (awaitingQuestionRef.current) {
+        awaitingQuestionRef.current = false;
+        inConversationRef.current = false;
+        setStatus('idle');
+        scheduleClearPanel(1500);
+      }
+    }, 15000);
+  }, [playWakeBeep, scheduleClearPanel]);
+
+  const handleTranscriptText = useCallback((rawText, meta = {}) => {
+    const clean = String(rawText || '').normalize('NFC').trim();
     if (!clean) return;
     const norm = normalizeFrench(clean);
 
     // Priority 1: Instant stop phrase ("Oracle stop") interrupts audio + text immediately
-    if (/\b(?:oracles?|horacles?|auracles?|o\s*racle)\s*(?:stop|stope|top|arrete|silence|coupe)\b/i.test(norm) || /^stop$/i.test(norm)) {
+    if (isStopPhrase(norm)) {
       stopEverythingNow();
       return;
     }
 
-    // Ignore STT noise artifacts from empty audio
-    if (/^(\[.*\]|\(.*\)|sous-titres.*)$/i.test(clean)) return;
+    // Priority 2: Polite goodbye closing ("Merci Oracle", "C'est bon Oracle")
+    if (/^(?:merci(?:\s+beaucoup)?|c\s*est\s+(?:tout|bon)|parfait\s+merci|au\s+revoir)\s+(?:oracles?|horacles?|auracles?|o'?\s*ra\s*cl\w*)[.!?]*$/i.test(norm)
+      || /^(?:oracles?|horacles?|auracles?)\s+merci[.!?]*$/i.test(norm)) {
+      askOracleQuestion('merci oracle');
+      return;
+    }
 
-    // Wake-word "Oracle" (including common Whisper-tiny French phonetic variants)
-    const wakeRe = /\b(oracles?|horacles?|auracles?|orac|aurac|o\s+racl\w*|oh?\s+racl\w*)\b/i;
-    const wakeMatch = norm.match(wakeRe);
+    // Wake-word "Oracle" (covers French Whisper phonetic variants)
+    const wakeRe = /(?:^|[^a-z0-9])(oracles?|horacles?|auracles?|oracule?s?|orak[el]*s?|oraqu[el]*s?|ora\s*cl\w*|orac\s*l\w*|orac[ea]l\w*|orac|aurac\w*|horac\w*|y?orac\w*|aracl\w*|eracl\w*|iracl\w*|aurale?s?|horale?s?|aur[e]l+e?s?|oaxl\w*|ohak|yorechl\w*|d[iy]s?\s*oracl\w*|o'?\s*ra\s*cl\w*|o[uh]*[,\s]+(?:a[,\s]+)?cl\w*|oh?[,\s]+(?:ra\s*cl\w*|h?acl\w*|rac)|(?:aux?|eau|ou|pour)[,\s]+(?:ra\s*cl\w*|h?acl\w*|racc?[ul]\w*|rac)|(?:d[' ]*y\s*)?aura[,\s]+a?cl\w*|a\s+ra\s*cl\w*|on\s+ra\s*cl\w*|l'?\s*oracl\w*|oral[es]?|orel+|oreille|oreal|au\s*rale|racc(?:ul|l)\w*)(?=$|[^a-z0-9])/i;
+    let wakeMatch = norm.match(wakeRe);
+    if (!wakeMatch && !awaitingQuestionRef.current) {
+      // Catch standalone clipped/phonetic Whisper French transcriptions of "Oracle"
+      const clipped = norm.match(/^\s*(racl[ea]?s?|aurore|orac|ora|aura|oha|aural[es]?|horac\w*|aurac\w*|y?orac\w*|oraqu\w*|oaxl\w*|ohak|yorechl\w*|d\s*y\s*ora\w*|eh?\s+ora\w*|t\s*aura(?:\s+ete)?|d\s*y\s*aura(?:\s*t\s*il)?|aura\s*t\s*il|bon\s+a\s+t\s*y|bonne\s+hauteur|bon\s+hop|dehors\s+a\s+ti|dehors\s+tiens|dis\s+racl\w*|hey\s+racl\w*|ok\s+racl\w*)\s*[.!?]*$/i);
+      if (clipped) wakeMatch = clipped;
+      else if (isPhoneticOracleWake(norm)) {
+        activateListeningMode({ fromVoice: true });
+        return;
+      }
+    }
     if (wakeMatch) {
-      const idx = norm.lastIndexOf(wakeMatch[0]);
-      const remainder = clean.slice(idx + wakeMatch[0].length).replace(/^[\s,.:;!?-]+/, '').trim();
-      if (remainder.length >= 4) {
-        askOracleQuestion(remainder);
+      const token = wakeMatch[1];
+      const tokenStart = (wakeMatch.index || 0) + wakeMatch[0].indexOf(token);
+      const remainder = clean.slice(tokenStart + token.length).replace(/^[\s,.:;!?-]+/, '').trim();
+      const remAlpha = normalizeFrench(remainder).replace(/[^a-z0-9\s]/g, '').trim();
+      // Never submit a truncated mid-speech question while the user is still talking; wait for the full utterance
+      if (meta?.isMidCheck && (inSpeechRef.current || remAlpha.length >= 3)) {
+        return;
+      }
+      if (remAlpha.length >= 5) {
+        queuedQuestionsRef.current = [];
+        askOracleQuestion(remainder, { audioMerged: meta?.audioMerged, wasConversation: inConversationRef.current });
       } else {
-        awaitingQuestionRef.current = true;
-        if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
-        if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
-        setErrorMsg('');
-        setAnswer('');
-        setTranscript('Écoute active...');
-        setStatus('listening');
-        playWakeBeep();
-        listenTimeoutRef.current = setTimeout(() => {
-          if (awaitingQuestionRef.current) {
-            awaitingQuestionRef.current = false;
-            setStatus('idle');
-            scheduleClearPanel(1500);
-          }
-        }, 9000);
+        queuedQuestionsRef.current = [];
+        activateListeningMode({ fromVoice: true });
       }
       return;
     }
 
-    // Active listening after wake-word -> treat spoken sentence as question
+    // Mid-checks only exist for wake-word / stop-phrase detection
+    if (meta?.isMidCheck) return;
+
+    // Ignore STT noise artifacts & common Whisper silence hallucinations when no wake word matched
+    if (/^(\[.*\]|\(.*\)|♪.*|sous-titr.*|merci d'avoir.*)$/i.test(clean) || isWhisperNoiseHallucination(norm)) return;
+
+    // Active listening, queued follow-up during thinking, OR barge-in while speaking
+    const alpha = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = alpha.split(' ').filter(Boolean);
     if (awaitingQuestionRef.current) {
-      askOracleQuestion(clean);
+      if (!alpha || alpha.length < 4) return;
+      askOracleQuestion(clean, { fromBargeIn: false, audioMerged: meta?.audioMerged, wasConversation: inConversationRef.current });
+    } else if (statusRef.current === 'thinking' && !isSpeakingRef.current) {
+      if (words.length >= 2 && alpha.length >= 5 && queuedQuestionsRef.current.length < 2) {
+        queuedQuestionsRef.current.push(clean);
+      }
+    } else if (meta?.isBargeIn || isSpeakingRef.current) {
+      // Barge-in during TTS requires a real multi-word utterance so noise never cuts her off
+      if (words.length < 2 || alpha.length < 8) return;
+      queuedQuestionsRef.current = [];
+      askOracleQuestion(clean, { fromBargeIn: true, audioMerged: meta?.audioMerged, wasConversation: true });
+    } else if (alpha.length >= 4) {
+      showHeardHint(clean);
     }
-  }, [askOracleQuestion, playWakeBeep, scheduleClearPanel, stopEverythingNow]);
+  }, [activateListeningMode, askOracleQuestion, showHeardHint, stopEverythingNow]);
 
   useEffect(() => {
     document.body.style.backgroundColor = 'transparent';
@@ -323,64 +744,133 @@ export function VoiceOverlay() {
 
   useEffect(() => {
     let cancelled = false;
+    let bootTimer = null;
+    let worker = null;
     let stream = null;
     let audioCtx = null;
+    let highpassFilter = null;
     let processor = null;
     let source = null;
     let muteGain = null;
     let resumeTimer = null;
+    let lastAudioCbAt = 0;
 
     const wasmBaseUrl = new URL('./ort/', window.location.href).href;
-    const worker = new Worker(new URL('../workers/whisperWorker.js', import.meta.url), { type: 'module' });
-    workerRef.current = worker;
 
-    worker.onmessage = (ev) => {
-      if (cancelled) return;
-      const msg = ev.data || {};
-      if (msg.type === 'ready') {
-        setModelReady(true);
-        if (statusRef.current === 'error') {
-          setErrorMsg('');
-          setStatus('idle');
-        }
-        return;
-      }
-      if (msg.type === 'error') {
-        setErrorMsg(msg.message || 'Erreur modèle vocal');
-        setStatus('error');
-        scheduleClearPanel(5000);
-        return;
-      }
-      if (msg.type === 'transcript') {
-        const meta = pendingJobsRef.current.get(msg.id);
-        pendingJobsRef.current.delete(msg.id);
-        if (meta?.stopCheckOnly) {
-          const norm = normalizeFrench(msg.text || '');
-          if (/\b(?:oracles?|horacles?|auracles?)\s*(?:stop|stope|top|arrete|silence|coupe)\b/i.test(norm)) {
-            stopEverythingNow();
-          }
-        } else {
-          handleTranscriptText(msg.text || '');
-        }
-      } else if (msg.type === 'transcript_error') {
-        pendingJobsRef.current.delete(msg.id);
-        setErrorMsg(msg.message || 'Erreur reconnaissance vocale');
-        setStatus('error');
-        scheduleClearPanel(3000);
+    const dispatchAudioRef = { current: null };
+
+    const flushPendingIdleAudio = () => {
+      const queued = pendingFinalIdleAudioRef.current;
+      if (queued && !cancelled && !isSpeakingRef.current && !idleInFlightRef.current) {
+        pendingFinalIdleAudioRef.current = null;
+        dispatchAudioRef.current?.(queued, { stopCheckOnly: false, isMidCheck: false });
       }
     };
 
-    worker.postMessage({ type: 'init', wasmBaseUrl });
+    const onTranscriptResult = (id, rawText, meta) => {
+      if (meta?.isIdleJob) idleInFlightRef.current = false;
+      if (cancelled) return;
+      if (rawText && !meta?.stopCheckOnly) console.log('[VoiceOverlay] Transcript:', rawText);
+      if (!meta?.stopCheckOnly && id < minAcceptJobIdRef.current) {
+        flushPendingIdleAudio();
+        return;
+      }
+      if (meta?.stopCheckOnly) {
+        const norm = normalizeFrench(rawText || '');
+        if (isStopPhrase(norm)) {
+          stopEverythingNow();
+        }
+      } else {
+        handleTranscriptText(rawText || '', meta);
+      }
+      flushPendingIdleAudio();
+    };
+
+    const initWasmWorker = () => {
+      if (cancelled || worker) return;
+      useNativeSttRef.current = false;
+      worker = new Worker(new URL('../workers/whisperWorker.js', import.meta.url), { type: 'module' });
+      workerRef.current = worker;
+
+      worker.onmessage = (ev) => {
+        if (cancelled) return;
+        const msg = ev.data || {};
+        if (msg.type === 'ready') {
+          setModelReady(true);
+          if (statusRef.current === 'error') {
+            setErrorMsg('');
+            setStatus('idle');
+          }
+          return;
+        }
+        if (msg.type === 'error') {
+          idleInFlightRef.current = false;
+          setErrorMsg(msg.message || 'Erreur modèle vocal');
+          setStatus('error');
+          scheduleClearPanel(5000);
+          return;
+        }
+        if (msg.type === 'transcript') {
+          const meta = pendingJobsRef.current.get(msg.id);
+          pendingJobsRef.current.delete(msg.id);
+          onTranscriptResult(msg.id, msg.text || '', meta);
+        } else if (msg.type === 'transcript_error') {
+          const meta = pendingJobsRef.current.get(msg.id);
+          pendingJobsRef.current.delete(msg.id);
+          if (meta?.isIdleJob) idleInFlightRef.current = false;
+          setErrorMsg(msg.message || 'Erreur reconnaissance vocale');
+          setStatus('error');
+          scheduleClearPanel(3000);
+        }
+      };
+
+      worker.postMessage({ type: 'init', wasmBaseUrl });
+    };
+
+    const onNativeReady = () => {
+      if (cancelled) return;
+      useNativeSttRef.current = true;
+      setModelReady(true);
+      if (statusRef.current === 'error') {
+        setErrorMsg('');
+        setStatus('idle');
+      }
+    };
+
+    const onNativeError = () => {
+      if (cancelled) return;
+      useNativeSttRef.current = false;
+      initWasmWorker();
+    };
+
+    const initSttEngine = async () => {
+      if (cancelled) return;
+      if (window.ipcRenderer) {
+        try {
+          const res = await window.ipcRenderer.invoke('voice:stt-init');
+          if (cancelled) return;
+          if (res?.ok) {
+            useNativeSttRef.current = true;
+            if (res.ready) onNativeReady();
+            return;
+          }
+        } catch {}
+      }
+      initWasmWorker();
+    };
 
     const teardownAudio = () => {
       try { if (resumeTimer) clearInterval(resumeTimer); } catch {}
       resumeTimer = null;
+      lastAudioCbAt = 0;
+      setMicHearing(false);
       try { processor?.disconnect(); } catch {}
+      try { highpassFilter?.disconnect(); } catch {}
       try { source?.disconnect(); } catch {}
       try { muteGain?.disconnect(); } catch {}
       try { audioCtx?.close(); } catch {}
       try { stream?.getTracks().forEach(tr => tr.stop()); } catch {}
-      processor = null; source = null; muteGain = null; audioCtx = null; stream = null;
+      processor = null; highpassFilter = null; source = null; muteGain = null; audioCtx = null; stream = null;
     };
 
     const startAudio = async (preferredMicId = '') => {
@@ -392,7 +882,8 @@ export function VoiceOverlay() {
           scheduleClearPanel(5000);
           return;
         }
-        const baseConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        // Disable WebRTC AEC/NS so Windows gaming/USB headsets aren't attenuated before saying "Oracle"; keyboard clicks are rejected by sustainedFrames
+        const baseConstraints = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true };
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: preferredMicId ? { ...baseConstraints, deviceId: { exact: preferredMicId } } : baseConstraints
@@ -404,47 +895,127 @@ export function VoiceOverlay() {
           stream.getTracks().forEach(tr => tr.stop());
           return;
         }
+        const activeTrack = stream.getAudioTracks()[0];
+        if (activeTrack) {
+          activeTrack.onended = () => {
+            if (!cancelled && !mutedRef.current) {
+              setTimeout(() => startAudio(inputDeviceIdRef.current), 400);
+            }
+          };
+        }
         const Ctx = window.AudioContext || window.webkitAudioContext;
         audioCtx = new Ctx();
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => {});
         }
+        lastAudioCbAt = Date.now();
         resumeTimer = setInterval(() => {
-          if (audioCtx && audioCtx.state === 'suspended' && !mutedRef.current) {
+          if (cancelled || mutedRef.current) return;
+          if (audioCtx && audioCtx.state === 'suspended') {
             audioCtx.resume().catch(() => {});
+          }
+          if (lastAudioCbAt > 0 && (Date.now() - lastAudioCbAt) > 5000) {
+            lastAudioCbAt = Date.now();
+            startAudio(inputDeviceIdRef.current);
           }
         }, 1500);
 
         source = audioCtx.createMediaStreamSource(stream);
+        highpassFilter = audioCtx.createBiquadFilter();
+        highpassFilter.type = 'highpass';
+        highpassFilter.frequency.value = 85;
+        highpassFilter.Q.value = 0.7;
         processor = audioCtx.createScriptProcessor(4096, 1, 1);
 
         let preRoll = [];
         let speechChunks = [];
         let inSpeech = false;
+        let voicedFramesTotal = 0;
+        let sustainedFrames = 0;
         let lastVoiceAt = 0;
         let speechStartAt = 0;
         let lastMidCheckAt = 0;
         let lastMeterUiAt = 0;
+        let noiseFloor = 0.0012;
+        const calibrateUntil = Date.now() + 450;
 
         processor.onaudioprocess = (e) => {
           if (cancelled || mutedRef.current) return;
-          const raw = e.inputBuffer.getChannelData(0);
-          let sumSq = 0;
-          for (let i = 0; i < raw.length; i++) sumSq += raw[i] * raw[i];
-          const rms = Math.sqrt(sumSq / Math.max(1, raw.length));
-          const now = Date.now();
-          if (hoveredRef.current && now - lastMeterUiAt > 120) {
-            lastMeterUiAt = now;
-            setMicLevel(Math.min(100, Math.round(rms * 1400)));
+          lastAudioCbAt = Date.now();
+          const now = lastAudioCbAt;
+
+          if (resetVadRef.current) {
+            resetVadRef.current = false;
+            preRoll = [];
+            speechChunks = [];
+            inSpeech = false;
+            inSpeechRef.current = false;
+            voicedFramesTotal = 0;
+            sustainedFrames = 0;
+            setMicHearing(false);
           }
 
-          const threshold = isSpeakingRef.current ? 0.022 : 0.0045;
+          const raw = e.inputBuffer.getChannelData(0);
+          let sumSq = 0;
+          let peakAbs = 0;
+          for (let i = 0; i < raw.length; i++) {
+            const v = raw[i];
+            const a = v < 0 ? -v : v;
+            if (a > peakAbs) peakAbs = a;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / Math.max(1, raw.length));
+          if ((hoveredRef.current || awaitingQuestionRef.current) && now - lastMeterUiAt > 100) {
+            lastMeterUiAt = now;
+            setMicLevel(Math.min(100, Math.round(rms * 2400)));
+          }
+
           const chunk16 = downsampleTo16k(new Float32Array(raw), audioCtx.sampleRate);
 
-          const dispatchAudio = (arrList, stopCheckOnly = false) => {
+          if (now < ignoreMicUntilRef.current) {
+            return;
+          }
+
+          // Warm calibration at stream start so constant room/PC noise sets noiseFloor instead of latching inSpeech
+          if (now < calibrateUntil && !isSpeakingRef.current && !awaitingQuestionRef.current) {
+            noiseFloor = Math.max(0.0005, Math.min(0.015, noiseFloor * 0.65 + rms * 0.35));
+            preRoll.push(chunk16);
+            if (preRoll.length > 3) preRoll.shift();
+            return;
+          }
+
+          // Continuous adaptive noise floor: drops immediately on quiet frames, and unsticks quickly if ambient hiss held inSpeech open
+          if (!isSpeakingRef.current) {
+            if (rms < noiseFloor) {
+              noiseFloor = Math.max(0.0005, noiseFloor * 0.85 + rms * 0.15);
+            } else if (!inSpeech) {
+              noiseFloor = Math.max(0.0005, Math.min(0.010, noiseFloor * 0.94 + Math.min(rms, 0.015) * 0.06));
+            } else if ((now - speechStartAt) > 2000) {
+              noiseFloor = Math.max(0.0005, Math.min(0.015, noiseFloor * 0.94 + Math.min(rms, 0.02) * 0.06));
+            }
+          }
+
+          const rmsThresh = isSpeakingRef.current
+            ? Math.max(0.0085, noiseFloor * 3.5)
+            : Math.max(0.0042, Math.min(0.020, noiseFloor * 2.6));
+          const crest = rms > 0.0001 ? (peakAbs / rms) : 99;
+          const voiced = rms > rmsThresh;
+          const isSustainedVowel = voiced && crest < 8.0;
+
+          const dispatchAudio = (arrList, options = {}) => {
+            const stopCheckOnly = Boolean(options?.stopCheckOnly);
+            const isMidCheck = Boolean(options?.isMidCheck);
+            const isBargeIn = Boolean(options?.isBargeIn);
+            const isIdleJob = !stopCheckOnly && !awaitingQuestionRef.current && !isBargeIn;
+            if (isIdleJob && idleInFlightRef.current) {
+              if (!isMidCheck) {
+                pendingFinalIdleAudioRef.current = arrList;
+              }
+              return;
+            }
             let tot = 0;
             for (const c of arrList) tot += c.length;
-            if (tot < 5600) return; // ~350ms
+            if (tot < 4000) return; // ~250ms
             const merged = new Float32Array(tot);
             let offset = 0;
             for (const c of arrList) {
@@ -452,38 +1023,121 @@ export function VoiceOverlay() {
               offset += c.length;
             }
             const id = ++jobIdRef.current;
-            pendingJobsRef.current.set(id, { stopCheckOnly });
+            const mode = stopCheckOnly ? 'stop' : (isIdleJob ? 'wake' : 'question');
+            const meta = {
+              stopCheckOnly,
+              isIdleJob,
+              isMidCheck,
+              isBargeIn,
+              mode,
+              audioMerged: (!stopCheckOnly && !isMidCheck) ? merged : null
+            };
+            let idleFailsafe = null;
+            if (isIdleJob) {
+              idleInFlightRef.current = true;
+              idleFailsafe = setTimeout(() => {
+                idleInFlightRef.current = false;
+                flushPendingIdleAudio();
+              }, 8000);
+            }
+
+            if (useNativeSttRef.current && window.ipcRenderer) {
+              const audioBytes = new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+              window.ipcRenderer.invoke('voice:stt-transcribe', { id, audioBytes, mode }).then((res) => {
+                if (idleFailsafe) clearTimeout(idleFailsafe);
+                if (res?.ok) {
+                  onTranscriptResult(id, res.text || '', meta);
+                } else {
+                  if (isIdleJob) idleInFlightRef.current = false;
+                  if (res?.error && /unavailable|exited|stopped/i.test(res.error)) {
+                    initWasmWorker();
+                  }
+                  flushPendingIdleAudio();
+                }
+              }).catch(() => {
+                if (idleFailsafe) clearTimeout(idleFailsafe);
+                if (isIdleJob) idleInFlightRef.current = false;
+                flushPendingIdleAudio();
+              });
+              return;
+            }
+
+            if (!worker) {
+              if (idleFailsafe) clearTimeout(idleFailsafe);
+              if (isIdleJob) idleInFlightRef.current = false;
+              return;
+            }
+            if (idleFailsafe) clearTimeout(idleFailsafe);
+            pendingJobsRef.current.set(id, meta);
             worker.postMessage({ type: 'transcribe', id, audio: merged, wasmBaseUrl }, [merged.buffer]);
           };
+          dispatchAudioRef.current = dispatchAudio;
 
-          if (rms > threshold) {
+          if (voiced) {
             if (!inSpeech) {
               inSpeech = true;
+              inSpeechRef.current = true;
+              voicedFramesTotal = 0;
+              sustainedFrames = 0;
+              setMicHearing(true);
               speechStartAt = now;
               lastMidCheckAt = now;
               speechChunks = [...preRoll];
             }
+            voicedFramesTotal += 1;
+            if (isSustainedVowel) sustainedFrames += 1;
             lastVoiceAt = now;
             speechChunks.push(chunk16);
 
-            // Rolling check every ~1.7s during TTS playback so "Oracle stop" reacts immediately
-            if (isSpeakingRef.current && (now - lastMidCheckAt) > 1700) {
-              lastMidCheckAt = now;
-              dispatchAudio(speechChunks.slice(-14), true);
+            // Keep post-wake listening alive while the user is actively speaking
+            if (awaitingQuestionRef.current && listenTimeoutRef.current) {
+              clearTimeout(listenTimeoutRef.current);
+              listenTimeoutRef.current = setTimeout(() => {
+                if (awaitingQuestionRef.current) {
+                  awaitingQuestionRef.current = false;
+                  inConversationRef.current = false;
+                  setStatus('idle');
+                  scheduleClearPanel(1500);
+                }
+              }, 9000);
             }
-            if ((now - speechStartAt) > 8500) {
+
+            // Rolling stop-phrase check during TTS playback
+            if (isSpeakingRef.current && voicedFramesTotal >= 3 && sustainedFrames >= 1 && (now - lastMidCheckAt) > 1050) {
+              lastMidCheckAt = now;
+              dispatchAudio(speechChunks.slice(-20), { stopCheckOnly: true, isMidCheck: true });
+            }
+            const maxUtteranceMs = awaitingQuestionRef.current ? 9000 : 5000;
+            if ((now - speechStartAt) > maxUtteranceMs) {
               inSpeech = false;
+              inSpeechRef.current = false;
+              const okFrames = awaitingQuestionRef.current
+                ? (voicedFramesTotal >= 2 && sustainedFrames >= 1)
+                : (voicedFramesTotal >= 3 && sustainedFrames >= 2);
+              voicedFramesTotal = 0;
+              sustainedFrames = 0;
+              setMicHearing(false);
               const done = speechChunks;
               speechChunks = [];
-              dispatchAudio(done, isSpeakingRef.current);
+              if (okFrames) dispatchAudio(done, { stopCheckOnly: false, isMidCheck: false, isBargeIn: isSpeakingRef.current });
             }
           } else if (inSpeech) {
             speechChunks.push(chunk16);
-            if ((now - lastVoiceAt) >= 650) {
+            // Fast 300ms commit on brief idle wake calls ("Oracle"), slightly longer once asking full multi-clause questions
+            const spokenSoFarMs = now - speechStartAt;
+            const silenceCommitMs = awaitingQuestionRef.current ? 600 : (spokenSoFarMs > 1200 ? 520 : 300);
+            if ((now - lastVoiceAt) >= silenceCommitMs) {
               inSpeech = false;
+              inSpeechRef.current = false;
+              const okFrames = awaitingQuestionRef.current
+                ? (voicedFramesTotal >= 2 && sustainedFrames >= 1)
+                : (voicedFramesTotal >= 3 && sustainedFrames >= 2);
+              voicedFramesTotal = 0;
+              sustainedFrames = 0;
+              setMicHearing(false);
               const done = speechChunks;
               speechChunks = [];
-              dispatchAudio(done, false);
+              if (okFrames) dispatchAudio(done, { stopCheckOnly: false, isMidCheck: false, isBargeIn: isSpeakingRef.current });
             }
           } else {
             preRoll.push(chunk16);
@@ -491,10 +1145,11 @@ export function VoiceOverlay() {
           }
         };
 
-        // Keep ScriptProcessor alive cleanly through zero-gain sink
+        // Keep ScriptProcessor alive cleanly through zero-gain sink after stripping <85Hz breath/hum
         muteGain = audioCtx.createGain();
         muteGain.gain.value = 0;
-        source.connect(processor);
+        source.connect(highpassFilter);
+        highpassFilter.connect(processor);
         processor.connect(muteGain);
         muteGain.connect(audioCtx.destination);
       } catch {
@@ -507,16 +1162,26 @@ export function VoiceOverlay() {
     };
 
     const boot = async () => {
+      if (cancelled) return;
+      initSttEngine();
       if (window.ipcRenderer) {
         try {
           const s = await window.ipcRenderer.invoke('app:get-settings');
+          if (cancelled) return;
           if (s?.voiceInputDeviceId) inputDeviceIdRef.current = s.voiceInputDeviceId;
           if (s?.voiceOutputDeviceId) outputDeviceIdRef.current = s.voiceOutputDeviceId;
         } catch {}
       }
-      await startAudio(inputDeviceIdRef.current);
+      if (!cancelled) await startAudio(inputDeviceIdRef.current);
     };
-    boot();
+
+    // Slight defer prevents React StrictMode double-mount from spawning duplicate workers/streams in dev
+    bootTimer = setTimeout(boot, 60);
+
+    const onDeviceChange = () => {
+      if (!cancelled && !mutedRef.current) startAudio(inputDeviceIdRef.current);
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
 
     const onSettingsUpdated = (_ev, data) => {
       if (!data) return;
@@ -528,13 +1193,24 @@ export function VoiceOverlay() {
         startAudio(nextIn);
       }
     };
-    if (window.ipcRenderer) window.ipcRenderer.on('voice:settings-updated', onSettingsUpdated);
+    if (window.ipcRenderer) {
+      window.ipcRenderer.on('voice:settings-updated', onSettingsUpdated);
+      window.ipcRenderer.on('voice:stt-ready', onNativeReady);
+      window.ipcRenderer.on('voice:stt-error', onNativeError);
+    }
 
     return () => {
       cancelled = true;
-      if (window.ipcRenderer) window.ipcRenderer.removeListener('voice:settings-updated', onSettingsUpdated);
+      if (bootTimer) clearTimeout(bootTimer);
+      if (heardHintTimerRef.current) clearTimeout(heardHintTimerRef.current);
+      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
+      if (window.ipcRenderer) {
+        window.ipcRenderer.removeListener('voice:settings-updated', onSettingsUpdated);
+        window.ipcRenderer.removeListener('voice:stt-ready', onNativeReady);
+        window.ipcRenderer.removeListener('voice:stt-error', onNativeError);
+      }
       teardownAudio();
-      try { worker.terminate(); } catch {}
+      try { worker?.terminate(); } catch {}
       stopAudioPlaybackOnly();
     };
   }, [handleTranscriptText, scheduleClearPanel, stopAudioPlaybackOnly, stopEverythingNow]);
@@ -545,7 +1221,7 @@ export function VoiceOverlay() {
       ? 'bg-orange-400 shadow-[0_0_12px_rgba(251,146,60,0.95)] animate-pulse'
       : status === 'listening'
         ? 'bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.95)] animate-pulse'
-        : 'bg-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.85)]';
+        : `bg-purple-500 shadow-[0_0_10px_rgba(168,85,247,0.85)]${micHearing ? ' ring-2 ring-purple-300/90 scale-125 shadow-[0_0_16px_rgba(192,132,252,0.95)]' : ''}`;
 
   const statusLabel = muted
     ? 'Micro en pause'
@@ -554,9 +1230,9 @@ export function VoiceOverlay() {
       : status === 'thinking'
         ? 'Oracle réfléchit...'
         : status === 'listening'
-          ? 'Oracle vous écoute...'
+          ? (inConversationRef.current ? 'Suite... parlez directement' : 'Oracle vous écoute...')
           : modelReady
-            ? 'Oracle (Dites "Oracle")'
+            ? 'Oracle (Dites "Oracle" ou clic droit)'
             : 'Chargement IA vocale...';
 
   const showPanel = Boolean(transcript || answer || errorMsg || status === 'listening' || status === 'thinking');
@@ -576,13 +1252,32 @@ export function VoiceOverlay() {
         onMouseLeave={() => setHovered(false)}
         onMouseDown={beginVoicePointerDown}
         onPointerDown={beginVoicePointerDown}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (muted) setMuted(false);
+          if (isSpeaking) {
+            requestSeqRef.current += 1;
+            isSpeakingRef.current = false;
+            setIsSpeaking(false);
+            stopAudioPlaybackOnly();
+            enterFollowupListening();
+          } else if (status === 'thinking' || status === 'listening') {
+            stopEverythingNow();
+          } else {
+            activateListeningMode();
+          }
+        }}
         className="oracle-voice-interactive pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#090c14]/85 backdrop-blur-md border border-white/15 shadow-lg transition-all cursor-grab active:cursor-grabbing"
         onClick={() => {
           if (voiceDragRef.current.moved) return;
           if (isSpeaking || status === 'thinking' || status === 'listening') {
             stopEverythingNow();
           } else {
-            setMuted(m => !m);
+            setMuted(m => {
+              const next = !m;
+              if (next) setMicHearing(false);
+              return next;
+            });
           }
         }}
         title={statusLabel}
@@ -601,6 +1296,12 @@ export function VoiceOverlay() {
         )}
       </div>
 
+      {!showPanel && heardHint && (
+        <div className="oracle-voice-interactive pointer-events-auto max-w-[300px] px-2.5 py-1 rounded-xl bg-[#080b12]/80 border border-white/10 text-[10px] text-white/60 italic truncate">
+          Entendu : &laquo; {heardHint} &raquo;
+        </div>
+      )}
+
       {/* Lightweight Transcription & Answer Overlay Card */}
       {showPanel && (
         <div
@@ -609,8 +1310,13 @@ export function VoiceOverlay() {
           className="oracle-voice-interactive pointer-events-auto w-[340px] bg-[#080b12]/90 backdrop-blur-md border border-white/15 rounded-2xl px-3.5 py-2.5 shadow-2xl flex flex-col gap-1.5 animate-in fade-in slide-in-from-top-2 duration-200 cursor-grab active:cursor-grabbing"
         >
           {transcript && (
-            <div className="text-[11px] text-white/65 italic leading-snug line-clamp-2">
-              &laquo; {transcript} &raquo;
+            <div className="text-[11px] text-white/65 italic leading-snug line-clamp-2 flex items-center justify-between gap-2">
+              <span className="truncate">&laquo; {transcript} &raquo;</span>
+              {status === 'listening' && (
+                <span className="w-12 h-1.5 rounded-full bg-white/15 overflow-hidden shrink-0">
+                  <span className="block h-full bg-emerald-400 transition-all duration-75" style={{ width: `${Math.min(100, micLevel)}%` }} />
+                </span>
+              )}
             </div>
           )}
           {answer && (
@@ -624,7 +1330,7 @@ export function VoiceOverlay() {
             </div>
           )}
           <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[9px] font-bold uppercase tracking-wider text-white/40">
-            <span>Coach LoL Vocal</span>
+            <span>{status === 'listening' && inConversationRef.current ? 'Discussion ouverte • Parlez' : 'Coach LoL Vocal'}</span>
             <span>&laquo; Oracle stop &raquo; pour couper</span>
           </div>
         </div>

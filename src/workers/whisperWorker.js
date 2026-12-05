@@ -4,6 +4,26 @@ let transcriber = null;
 let loadPromise = null;
 let initialized = false;
 
+function normalizeSpeechAudio(audio) {
+    if (!audio || !audio.length) return audio;
+    let maxAbs = 0;
+    for (let i = 0; i < audio.length; i++) {
+        const a = Math.abs(audio[i]);
+        if (a > maxAbs) maxAbs = a;
+    }
+    // Amplify quiet desk microphones up to ~0.7 peak without boosting pure digital silence
+    if (maxAbs > 0.0008 && maxAbs < 0.45) {
+        const gain = Math.min(22, 0.7 / maxAbs);
+        const out = new Float32Array(audio.length);
+        for (let i = 0; i < audio.length; i++) {
+            const v = audio[i] * gain;
+            out[i] = v > 1 ? 1 : (v < -1 ? -1 : v);
+        }
+        return out;
+    }
+    return audio;
+}
+
 async function ensureModel(wasmBaseUrl) {
     if (transcriber) return transcriber;
     if (loadPromise) return loadPromise;
@@ -11,16 +31,22 @@ async function ensureModel(wasmBaseUrl) {
     if (!initialized) {
         initialized = true;
         env.allowLocalModels = false;
-        env.useBrowserCache = true;
+        let canCache = false;
+        try { canCache = typeof self.caches !== 'undefined'; } catch { canCache = false; }
+        env.useBrowserCache = canCache;
         if (wasmBaseUrl && env.backends?.onnx?.wasm) {
             env.backends.onnx.wasm.wasmPaths = wasmBaseUrl;
             env.backends.onnx.wasm.numThreads = 1;
         }
     }
 
-    loadPromise = pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
-        quantized: true
-    }).then((pipe) => {
+    const loadWhisper = async () => {
+        return await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny', {
+            quantized: true
+        });
+    };
+
+    loadPromise = loadWhisper().then((pipe) => {
         transcriber = pipe;
         self.postMessage({ type: 'ready' });
         return pipe;
@@ -47,7 +73,8 @@ self.onmessage = async (event) => {
     if (type === 'transcribe' && audio) {
         try {
             const pipe = await ensureModel(wasmBaseUrl);
-            const result = await pipe(audio, {
+            const normalized = normalizeSpeechAudio(audio);
+            const result = await pipe(normalized, {
                 language: 'french',
                 task: 'transcribe',
                 chunk_length_s: 15

@@ -4,7 +4,7 @@ import {
   ArrowRight, PlayCircle, MonitorPlay, Activity, Crosshair, MapPin, Eye, 
   Flag, ShieldAlert, Navigation, Coins, ChevronLeft, Lightbulb, X, 
   Skull, Flame, Droplets, Wind, Mountain, Swords, TrendingUp, Anchor,
-  Heart, Hexagon, Cross, Clock, Star, ZapOff, ArrowUpCircle, Sparkles, Crown, Hammer, Bug
+  Heart, Hexagon, Cross, Clock, Star, ZapOff, ArrowUpCircle, Sparkles, Crown, Hammer, Bug, Layers, Compass
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -16,7 +16,8 @@ const CATEGORIES = [
   { id: 'objectives', label: 'Objectifs & Carte', icon: <Map size={16} />, color: 'from-emerald-500 to-teal-600' },
   { id: 'mechanics', label: 'Mécaniques & Macro', icon: <Swords size={16} />, color: 'from-amber-500 to-orange-600' },
   { id: 'roles', label: 'Rôles & Statistiques', icon: <Users size={16} />, color: 'from-purple-500 to-pink-600' },
-  { id: 'equipment', label: 'Spécial : Objets & Sorts', icon: <Sparkles size={16} />, color: 'from-rose-500 to-red-600' }
+  { id: 'equipment', label: 'Spécial : Objets & Sorts', icon: <Sparkles size={16} />, color: 'from-rose-500 to-red-600' },
+  { id: 'strategy', label: 'Draft, Teamfight & Endgame', icon: <Crown size={16} />, color: 'from-cyan-500 to-sky-600' }
 ];
 
 const TUTORIAL_CONTENT = {
@@ -75,6 +76,48 @@ const TUTORIAL_CONTENT = {
         { type: "p", text: "Certains champions (comme Lee Sin, Panthéon, ou Renekton) sont extrêmement forts en début de partie (Early Game). On dit qu'ils tombent (Fall off) par la suite." },
         { type: "p", text: "D'autres (comme Kayle, Kassadin, ou Vayne) sont faibles au début, mais deviennent des monstres inarrêtables avec 4 ou 5 objets. Ils ont un excellent 'Scaling'." },
         { type: "tip", text: "Si votre équipe possède 3 champions qui 'Scale' (ex: Viktor Mid, Jinx ADC, Ornn Top), ne tentez rien de risqué en début de partie (pas de combats épiques pour un simple Dragon). Contentez-vous de défendre vos tours et de farmer. Après 30 minutes, votre victoire est mathématiquement quasiment assurée." }
+      ]
+    },
+    {
+      id: 'tempo_recall',
+      title: "Tempo & Timing de Recall (Back)",
+      type: "icon",
+      icon: <Clock className="text-sky-400" size={36}/>,
+      background: "from-sky-500/20 to-indigo-500/5",
+      desc: "Savoir exactement quand rentrer à la base sans perdre d'or ni d'expérience sur votre lane.",
+      tags: ["Tempo", "Gestion de Vague"],
+      details: [
+        { type: "p", text: "Rentrer à la base au mauvais moment (quand une grosse vague ennemie arrive sous votre tour) vous coûte deux vagues d'XP et des plaques de tourelle — soit parfois l'équivalent d'un kill donné gratuitement." },
+        { type: "p", text: "La règle d'or : poussez d'abord votre vague jusqu'à ce qu'elle tape la tour ennemie (Crash), idéalement juste avant l'arrivée d'une vague canon, puis cliquez immédiatement sur B (Recall)." },
+        { type: "tip", text: "Le Cheater Recall consiste à pousser lentement les vagues 1 et 2 puis à tout nettoyer vite sur la vague 3 (canon). Vous rentrez acheter un petit objet (Épée longue / Sceau noir / Bottes) et revenez à pied sans rater aucun sbire !" }
+      ]
+    },
+    {
+      id: 'gold_efficiency',
+      title: "Power Spikes & Seuil d'Objets",
+      type: "icon",
+      icon: <ArrowUpCircle className="text-amber-400" size={36}/>,
+      background: "from-amber-500/20 to-yellow-500/5",
+      desc: "Identifier vos pics de puissance (niveaux clés et objets terminés) pour choisir le bon moment pour engager.",
+      tags: ["Items", "Combat"],
+      details: [
+        { type: "p", text: "Un champion ne gagne pas sa puissance de manière linéaire : il bondit d'un coup à certains seuils précis — niveau 2, niveau 3, niveau 6 (Ultime), puis à chaque objet complété (1er et 2e item) ainsi qu'aux niveaux 11 et 16." },
+        { type: "p", text: "Combattre avec 1500 pièces d'or dans votre poche contre un adversaire qui vient de back et de terminer son premier objet légendaire revient à vous battre avec un handicap massif." },
+        { type: "tip", text: "Avant de disputer un Dragon ou une escarmouche importante, reculez pour dépenser votre or 45 secondes avant l'apparition de l'objectif afin d'arriver en pleine possession de votre Power Spike." }
+      ]
+    },
+    {
+      id: 'plates_bounties',
+      title: "Plaques & Primes (Shutdowns)",
+      type: "icon",
+      icon: <Flag className="text-orange-400" size={36}/>,
+      background: "from-orange-500/20 to-red-500/5",
+      desc: "Optimiser les 14 premières minutes grâce aux plaques de tourelle et éviter de rendre votre prime d'élimination.",
+      tags: ["Économie", "Snowball"],
+      details: [
+        { type: "p", text: "Jusqu'à 14:00, chaque tourelle extérieure possède 5 plaques rapportant 125 pièces d'or chacune (partagées à proximité). Attention : plus une tourelle perd de plaques, plus elle gagne temporairement d'armure et de résistance magique." },
+        { type: "p", text: "Lorsque vous dominez ou farmez beaucoup mieux que la moyenne, le jeu place une prime (Bounty) sur votre tête pouvant monter jusqu'à 1000 PO au total si l'ennemi vous tue." },
+        { type: "tip", text: "Avec une prime de 500 PO ou plus sur vous, ne jouez jamais de duels 1v2 risqués sur une sidelane sans vision : donner cette prime à un carry adverse relance instantanément toute son équipe." }
       ]
     }
   ],
@@ -161,6 +204,48 @@ const TUTORIAL_CONTENT = {
         { type: "p", text: "Il donne aussi une forte dose d'Or et d'expérience et rend la vie agréable aux joueurs passant sur le sanctuaire (boost de vitesse de déplacement dans la rivière)." },
         { type: "tip", text: "Le Carapateur perd son énorme bouclier si vous lui appliquez un contrôle magique strict (Stun, Paralysie). Toujours le bloquer pour l'abattre immédiatement en 2 coups." }
       ]
+    },
+    {
+      id: 'atakhan',
+      title: "Atakhan & Pétales de Sang",
+      type: "icon",
+      icon: <Flame className="text-rose-400" size={36}/>,
+      background: "from-rose-500/20 to-red-500/5",
+      desc: "Le monstre épique de mi-partie apparaissant à 20:00 du côté où la carte a été la plus sanglante.",
+      tags: ["Objectif Épique", "Saison 2025+"],
+      details: [
+        { type: "p", text: "Atakhan apparaît à 20 minutes dans l'arène située en bordure de carte, du côté (Top ou Bot) ayant cumulé le plus de kills et de dégâts aux champions. Sa présence fait pousser des Roses de Sang autour des combats pour gagner de l'XP et des stats adaptatives." },
+        { type: "p", text: "Sa forme Vorace (partie sanglante) confère une protection anti-mort unique qui vous ramène à la base au lieu de mourir, tandis que sa forme Ruineuse (partie calme) renforce tous vos buffs de monstres épiques." },
+        { type: "tip", text: "Dès 19:00, repérez son icône de spawn sur la minimap, nettoyez la vision de sa rivière et préparez votre vague adjacente pour prendre la priorité sur l'arène." }
+      ]
+    },
+    {
+      id: 'objective_setup',
+      title: "Préparer un Objectif (45s avant)",
+      type: "icon",
+      icon: <Compass className="text-teal-400" size={36}/>,
+      background: "from-teal-500/20 to-emerald-500/5",
+      desc: "Comment sécuriser un Dragon ou un Baron proprement avant même son apparition sans jouer au pile ou face.",
+      tags: ["Setup", "Macro"],
+      details: [
+        { type: "p", text: "Un objectif ne se gagne pas au Smite à la seconde zéro : il se gagne 45 à 60 secondes avant grâce au Tempo de back, à la poussée des lanes voisines (Prio) et à la prise de contrôle de la vision." },
+        { type: "p", text: "Posez des balises profondes dans les accès ennemis (Raptors, Blue Buff, Tri-bush) et utilisez votre brouilleur (Sweeper) pour rendre l'enclos totalement aveugle aux adversaires." },
+        { type: "tip", text: "Si vous êtes devant au score, ne forcez pas forcément le Dragon tout de suite à 5 : cachez-vous en embuscade (Trap) dans les buissons d'accès pour attraper le Support ou le Jungler adverse qui vient remettre de la vision." }
+      ]
+    },
+    {
+      id: 'inhibitors',
+      title: "Inhibiteurs & Super-Sbires",
+      type: "icon",
+      icon: <ShieldAlert className="text-purple-400" size={36}/>,
+      background: "from-purple-500/20 to-indigo-500/5",
+      desc: "Exploiter la pression automatique des super-sbires sur la carte sans nourrir l'adversaire d'or gratuit.",
+      tags: ["Endgame", "Pression"],
+      details: [
+        { type: "p", text: "Détruire un inhibiteur génère de puissants super-sbires sur cette voie pendant 5 minutes et renforce aussi les sbires des autres lanes. Cela force au moins un joueur ennemi à rester défendre sa base." },
+        { type: "p", text: "Attention au piège : casser un inhibiteur trop tôt (avant 20 minutes) offre une vague qui pousse toute seule dans la base ennemie, permettant aux adversaires de farmer sans risque." },
+        { type: "tip", text: "Une fois un inhibiteur tombé (par exemple Bot), ne vous entêtez plus à push la même lane : regroupez-vous à l'opposé (Top / Baron) pour forcer l'ennemi à choisir entre perdre son Nexus ou perdre le Nashor." }
+      ]
     }
   ],
   mechanics: [
@@ -232,6 +317,76 @@ const TUTORIAL_CONTENT = {
         { type: "p", text: "Chaque coup porté au sol (vers les sbires) rend un joueur vulnérable durant l'animation. Si votre ennemi veut achever son Canon pour gagner 60 PO, il s'immobilise pour tirer." },
         { type: "p", text: "Adoptez la Trading Stance juste en étant immobile et à portée. Au moment précis de l'impact, lancez TOUS vos sortilèges combinés (Poke) sur la tête de votre ennemi sans qu'il ne puisse riposter." },
         { type: "tip", text: "Les meilleurs joueurs punissent TOUJOURS le sbire charette adverse avec un combo garanti sans riposte." }
+      ]
+    },
+    {
+      id: 'slowpush',
+      title: "Slowpush & Empilement de Vagues",
+      type: "icon",
+      icon: <Layers className="text-amber-300" size={36}/>,
+      background: "from-amber-500/20 to-yellow-500/5",
+      desc: "Construire une armée de 12 à 18 sbires pour protéger un dive, détruire une tourelle ou sécuriser un objectif.",
+      tags: ["Wave Management", "Pression"],
+      details: [
+        { type: "p", text: "Pour déclencher un Slowpush, prenez un léger avantage numérique (tuez 1 à 3 sbires mages ennemis) puis contentez-vous uniquement des derniers coups (Last Hits) sur deux à trois vagues successives." },
+        { type: "p", text: "Votre vague va gonfler progressivement. Si l'adversaire tente de vous engager à l'intérieur de votre grosse vague en début de partie, vos sbires lui infligeront plus de dégâts que ses propres sorts !" },
+        { type: "tip", text: "Quand votre énorme vague s'écrase enfin sous la tour adverse, vous disposez d'une fenêtre royale de 25 secondes pour plonger (Dive), prendre des plaques, deep-ward ou roamer avec votre Jungler." }
+      ]
+    },
+    {
+      id: 'spacing',
+      title: "Spacing & Tethering",
+      type: "icon",
+      icon: <Crosshair className="text-cyan-400" size={36}/>,
+      background: "from-cyan-500/20 to-sky-500/5",
+      desc: "Danser à la limite exacte de portée de l'adversaire pour appâter ses sorts clés dans le vide.",
+      tags: ["Micro", "Esquive"],
+      details: [
+        { type: "p", text: "Le Spacing consiste à rester pile à la frontière de votre portée maximale d'attaque ou juste hors de celle du sort le plus dangereux de votre adversaire (comme le E de Darius ou le Q de Morgana)." },
+        { type: "p", text: "Faites de petits allers-retours rapides vers l'avant puis immédiatement vers l'arrière : l'ennemi va souvent anticiper votre pas en avant et gaspiller son sort dans le vide." },
+        { type: "tip", text: "Dès que le sort clé ennemi part dans le vide, foncez vers l'avant pendant toute la durée de son délai (Cooldown) pour gagner un échange à sens unique." }
+      ]
+    },
+    {
+      id: 'tower_dive',
+      title: "Tower Dive & Gestion d'Aggro",
+      type: "icon",
+      icon: <ShieldAlert className="text-red-400" size={36}/>,
+      background: "from-red-500/20 to-rose-500/5",
+      desc: "Tuer un ennemi retranché sous sa tourelle tout en survivant grâce au partage de l'aggro.",
+      tags: ["Agressivité", "Exécution"],
+      details: [
+        { type: "p", text: "Un dive réussi demande toujours une vague de sbires entrant sous la tourelle ennemie : si vos sbires meurent avant votre attaque, la tour inflige des dégâts croissants catastrophiques." },
+        { type: "p", text: "Le premier joueur qui blesse le champion ennemi attire l'aggro de la tour. S'il est bas en vie, il doit sortir de la portée de la tour (ou utiliser Zhonya / untargetable comme le E de Fizz ou l'ultime de Volibear) pour transférer l'aggro sur un allié plein de PV." },
+        { type: "tip", text: "Vérifiez toujours les sorts d'invocateur ennemis (Barrière, Soin, Flash, Purge) et ses contrôles avant de plonger sous tour : vous faire bloquer 2 secondes sous la tour adverse retourne instantanément l'action." }
+      ]
+    },
+    {
+      id: 'jungle_tracking',
+      title: "Tracker le Jungler Ennemi",
+      type: "icon",
+      icon: <Navigation className="text-emerald-400" size={36}/>,
+      background: "from-emerald-500/20 to-teal-500/5",
+      desc: "Deviner la position exacte du jungler adverse sans même le voir pour ne jamais mourir sur un gank précoce.",
+      tags: ["Conscience Carte", "Survie"],
+      details: [
+        { type: "p", text: "Observez quelle lane ennemie arrive légèrement en retard ou avec un peu de mana manquant à 1:35 : sauf cas particulier, le jungler a commencé de ce côté et progresse vers le côté opposé." },
+        { type: "p", text: "À 3:15–3:30, presque tous les junglers finissent leur premier clear complet et arrivent au niveau 4 dans l'autre rivière (gank Top/Bot ou Carapateur). De plus, chaque camp vaut 4 CS : appuyer sur Tab révèle sa route." },
+        { type: "tip", text: "Placez une balise dans l'herbe de rivière vers 2:45–3:00 si vous poussez la vague, ou reculez vers votre tour pendant la fenêtre critique de 3:15 à 3:45." }
+      ]
+    },
+    {
+      id: 'splitpush_macro',
+      title: "Splitpush & Jeu en 1-3-1 / 1-4",
+      type: "icon",
+      icon: <MapPin className="text-orange-400" size={36}/>,
+      background: "from-orange-500/20 to-amber-500/5",
+      desc: "Mettre une pression constante sur une voie latérale pour diviser l'équipe ennemie en deux.",
+      tags: ["Sidelane", "Téléportation"],
+      details: [
+        { type: "p", text: "En tant que Toplaner ou Assassin mobile muni de la Téléportation, vous poussez une lane éloignée de l'objectif principal (Bot si Baron est vivant, Top si Dragon est vivant)." },
+        { type: "p", text: "Le secret du Splitpush n'est pas de mourir 1v3 sous la tour tier-2 : c'est d'attirer deux ennemis sur vous, de reculer dans le brouillard de guerre tant qu'ils ne sont pas visibles ailleurs, et de laisser vos 4 alliés gagner un objectif en supériorité numérique (4v3)." },
+        { type: "tip", text: "Regardez votre équipe avant d'avancer au-delà de la rivière : si vos alliés viennent de back à la base et que personne n'exerce de pression ailleurs sur la carte, n'avancez JAMAIS seul." }
       ]
     }
   ],
@@ -331,6 +486,48 @@ const TUTORIAL_CONTENT = {
         { type: "p", text: "La statistique 'Ténacité' réduit fortement la durée de presque TOUS les contrôles (sauf les projections et suppressions)." },
         { type: "tip", text: "Dans la sélection des champions, veillez toujours à ce que votre équipe possède au moins un solide CC d'engagement (ex: l'Ultime d'Amumu ou de Leona). Une équipe composée à 100% de dégâts purs perdra toujours contre une équipe qui peut paralyser ses ennemis." }
       ]
+    },
+    {
+      id: 'roaming',
+      title: "Roaming & Décalages Efficaces",
+      type: "icon",
+      icon: <Wind className="text-sky-400" size={36}/>,
+      background: "from-sky-500/20 to-blue-500/5",
+      desc: "Quitter votre lane au moment optimal pour faire basculer les autres voies ou aider votre Jungler.",
+      tags: ["Mid / Support", "Impact"],
+      details: [
+        { type: "p", text: "Un bon Roam commence toujours par la vague : poussez rapidement vos sbires sous la tour ennemie avant de bouger. Ainsi, votre adversaire perd des vagues s'il tente de vous suivre." },
+        { type: "p", text: "Ne forcez pas un décalage sur une lane dont l'ennemi a déjà 100% PV sous sa propre tour : profitez plutôt du trajet pour poser une balise profonde ou envahir un camp de jungle ennemi avec votre Jungler." },
+        { type: "tip", text: "Faites semblant de disparaître dans le brouillard de guerre vers le Bot, même juste 4 secondes : cette simple disparition oblige souvent les ennemis à reculer par peur." }
+      ]
+    },
+    {
+      id: 'invade_lvl1',
+      title: "Invade Niveau 1 & Contrôle d'Entrée",
+      type: "icon",
+      icon: <Bug className="text-lime-400" size={36}/>,
+      background: "from-lime-500/20 to-emerald-500/5",
+      desc: "Bien se placer à 0:15 (5-point cover) et savoir quand envahir la jungle adverse dès le niveau 1.",
+      tags: ["Early Game", "Jungle"],
+      details: [
+        { type: "p", text: "Ne restez jamais AFK sous votre tourelle pendant la première minute : placez votre équipe aux 5 entrées de votre jungle pour détecter toute invasion adverse avant qu'elle ne vous surprenne." },
+        { type: "p", text: "Une Invade à 5 est rentable uniquement si vous avez de solides contrôles au niveau 1 (Blitzcrank, Thresh, Nautilus, Morgana, Braum) — et même sans kill, voler le buff ou forcer des Flashs donne un avantage majeur." },
+        { type: "tip", text: "Contre un jungler ennemi plus faible au duel au niveau 2-3, poser une balise profonde sur son côté opposé avant de revenir sur votre lane expose entièrement son premier trajet." }
+      ]
+    },
+    {
+      id: 'stats_penetration',
+      title: "Létalité, Pénétration & Dégâts Bruts",
+      type: "icon",
+      icon: <Hammer className="text-orange-400" size={36}/>,
+      background: "from-orange-500/20 to-red-500/5",
+      desc: "Comprendre la différence entre la pénétration fixe (Assassins/Mages burst) et le pourcentage (Anti-Tank).",
+      tags: ["Statistiques", "Calcul"],
+      details: [
+        { type: "p", text: "La Létalité et la Pénétration Magique fixe retirent un montant plat d'armure ou de résistance magique (très fort contre un ADC ou un Mage ayant ~40–70 d'armure). Contre un Malphite à 350 d'armure, la létalité n'effleure presque rien." },
+        { type: "p", text: "La Pénétration en pourcentage (Dernier Souffle / Rancune de Serylda / Bâton du Vide / Fleur de Crypte) ignore 30% à 40% de TOUTE l'armure ou RM ennemie, ce qui devient indispensable dès que deux adversaires accumulent des résistances." },
+        { type: "tip", text: "Les Dégâts Bruts (Vayne, Camille, Darius R, Garen R, Twitch, Smite) ignorent totalement armure et résistance magique : seuls les points de vie bruts et les boucliers permettent de les encaisser." }
+      ]
     }
   ],
   equipment: [
@@ -391,6 +588,106 @@ const TUTORIAL_CONTENT = {
         { type: "p", text: "Des items comme le 'Brise-coques' (Hullbreaker) ou la célèbre 'Brillance' (Force de la Trinité) ajoutent des multiplicateurs de fracas bonus qui s'abattent lourdement sur la barre de PV des Tours Ennemies de façon exclusive." },
         { type: "tip", text: "La Rune mineure 'Démolition' dans l'arbre Volonté exige que vous approchiez du socle d'une tour ennemie. Combinée au buff des 3 Larves du Néant, vous ferez fondre une tourelle affaiblie en quelques secondes." }
       ]
+    },
+    {
+      id: 'tenacity_cc',
+      title: "Ténacité, Purge & Ceinture de Mercure",
+      type: "icon",
+      icon: <Shield className="text-violet-400" size={36}/>,
+      background: "from-violet-500/20 to-indigo-500/5",
+      desc: "Savoir réduire les étourdissements ou briser les contrôles absolus comme l'ultime de Malzahar ou Mordekaiser.",
+      tags: ["Défense", "Counterplay"],
+      details: [
+        { type: "p", text: "La Ténacité (Sandales de Mercure, Au bout du rouleau, Légende : Accélérant remplacée ou élixir de fer) réduit la durée des étourdissements, charmes, peurs et enracinements — mais elle n'a AUCUN effet sur les projections en l'air (Yasuo/Malphite) ni les suppressions (Malzahar/Warwick/Skarner)." },
+        { type: "p", text: "Le sort d'invocateur Purge (Cleanse) libère des étourdissements, charmes, fatigues et embrasements, mais pas des suppressions. Pour une suppression, seule la Ceinture de Mercure (QSS) fonctionne (ou l'Orbe de Mikael par un allié sur les CC standards)." },
+        { type: "tip", text: "Contre une composition lourde en CC magiques, prenez les Sandales de Mercure dès votre premier grand back ; contre une équipe full AD avec beaucoup d'auto-attaques, privilégiez les Coques en acier même face à un stun." }
+      ]
+    },
+    {
+      id: 'anti_ap_mr',
+      title: "Survie Anti-Burst & Défense Magique",
+      type: "icon",
+      icon: <Droplets className="text-blue-400" size={36}/>,
+      background: "from-blue-500/20 to-cyan-500/5",
+      desc: "Choisir le bon objet défensif selon votre classe face aux assassins et mages à gros burst.",
+      tags: ["Survie", "Build"],
+      details: [
+        { type: "p", text: "Pour les mages, le Sablier de Zhonya (contre Zed, Talon, Rengar, Karthus) ou le Voile de la Banshee (contre Blitzcrank, LeBlanc, Syndra) vous empêche d'être effacé avant même d'avoir pu lancer vos sorts." },
+        { type: "p", text: "Pour les combattants et tireurs AD face à beaucoup de dégâts magiques, la Gueule de Malmortius (Hexdrinker dès la lane) offre un énorme bouclier anti-magie qui déclenche de l'omnivampirisme. Côté Tanks, la Rookern kaénique annule littéralement les mages Poke." },
+        { type: "tip", text: "Un seul composant défensif à 1100–1300 Or (Armure du chercheur, Hexdrinker ou Cape de néant) acheté après votre 1er objet suffit souvent à rendre impossible tout all-in adverse." }
+      ]
+    },
+    {
+      id: 'boots_choice',
+      title: "Choisir ses Bottes en Début de Partie",
+      type: "icon",
+      icon: <Zap className="text-yellow-400" size={36}/>,
+      background: "from-yellow-500/20 to-amber-500/5",
+      desc: "Adapter vos bottes tier-2 à la partie plutôt que de copier aveuglément un build fixe.",
+      tags: ["Adaptation", "Vitesse"],
+      details: [
+        { type: "p", text: "Chaque paire de bottes répond à une menace précise : Coques en acier contre 3+ auto-attaqueurs (Jinx, Yasuo, Tryndamere) ; Sandales de Mercure contre gros CC + AP ; Bottes de Lucidité pour spammer ses sorts + Flash sur les mages/supports ; Bottes de Célérité pour contrer les ralentissements (Ashe, Zilean) et roamer vite." },
+        { type: "p", text: "Pour les tireurs et combattants dépendant de la vitesse d'attaque, les Jambières du berzerker offrent un énorme pic de dégâts dès les 10 premières minutes." },
+        { type: "tip", text: "Face à des champions à gros skillshots linéaires (Lux, Morgana, Blitzcrank, Xerath), terminer des bottes tôt (avant même le 1er objet sur certains champions) facilite énormément chaque esquive." }
+      ]
+    }
+  ],
+  strategy: [
+    {
+      id: 'draft_comp',
+      title: "Comprendre les Compositions (Draft)",
+      type: "icon",
+      icon: <Crown className="text-cyan-400" size={36}/>,
+      background: "from-cyan-500/20 to-blue-500/5",
+      desc: "Identifier la condition de victoire de votre équipe : Front-to-Back, Dive, Poke ou Catch.",
+      tags: ["Draft", "Condition de Victoire"],
+      details: [
+        { type: "p", text: "Toutes les équipes ne jouent pas de la même façon : une composition Front-to-Back (ex: Ornn + Sejuani + Orianna + Jinx + Lulu) veut se regrouper et protéger son ADC ; une composition Dive (Camille + Jarvan + Galio + Kai'Sa) veut sauter directement sur le carry adverse." },
+        { type: "p", text: "Une composition Poke (Jayce + Xerath + Ezreal) doit harceler de très loin avant le combat sans JAMAIS laisser l'ennemi engager de près, tandis qu'une équipe Catch / Pick (Ahri + Vi + Blitzcrank) mise sur le contrôle de vision pour isoler un joueur avant l'objectif." },
+        { type: "tip", text: "Avant même la 15e minute, identifiez le point fort de votre composition : si vous jouez Poke, évitez d'entrer à l'aveugle dans des couloirs étroits où une Frontline ennemie vous attend." }
+      ]
+    },
+    {
+      id: 'teamfight_roles',
+      title: "Rôles en Teamfight : Frontline vs Backline",
+      type: "icon",
+      icon: <Swords className="text-amber-400" size={36}/>,
+      background: "from-amber-500/20 to-orange-500/5",
+      desc: "Savoir qui cibler, quand attendre les sorts ennemis et où se positionner en 5 contre 5.",
+      tags: ["Teamfight", "Positionnement"],
+      details: [
+        { type: "p", text: "En tant qu'ADC ou Mage fragile, vous devez taper la cible la plus proche qui soit sûre (même le Tank ennemi !) sans traverser la ligne de front pour chasser un carry adverse à portée de ses assassins." },
+        { type: "p", text: "En tant qu'Assassin ou Bruiser de flanc (Flanker), n'engagez pas de front contre la frontline ennemie : contournez par le brouillard de guerre, attendez que le Support et le Tank ennemis dépensent leurs CC, puis entrez sur la Backline." },
+        { type: "tip", text: "Posez toujours la question : 'Quel sort ennemi peut me tuer dans ce fight ?' (Malphite R, Vi R, Zed R). Gardez votre Flash ou votre Zhonya uniquement pour cette menace." }
+      ]
+    },
+    {
+      id: 'clutch_endgame',
+      title: "Finir la Partie (Close Out & Timers)",
+      type: "icon",
+      icon: <Target className="text-emerald-400" size={36}/>,
+      background: "from-emerald-500/20 to-green-500/5",
+      desc: "Éviter les défaites retournées après 30 minutes en transformant chaque Ace ou Baron en victoire nette.",
+      tags: ["Endgame", "Décision"],
+      details: [
+        { type: "p", text: "Passé 30 minutes, les délais de réapparition dépassent 45 à 60 secondes : une seule erreur devant la base ennemie sans vos sbires peut retourner une avance de 10 000 pièces d'or." },
+        { type: "p", text: "Après un combat gagné en fin de partie, regardez immédiatement les timers de mort ennemis : avec 35+ secondes devant vous et une vague proche de leur tour tier-2 ou tier-3, vous pouvez souvent finir directement la partie plutôt que de gaspiller le temps sur les loups ou un Dragon non décisif." },
+        { type: "tip", text: "Si les ennemis réapparaissent dans moins de 8 secondes sous leurs tours du Nexus, frappez les tours jusqu'au bout ou reculez ensemble sans rester avec 20% de PV — ne mourrez jamais un par un à leur fontaine !" }
+      ]
+    },
+    {
+      id: 'mental_consistency',
+      title: "Régularité, Pings & Climb en SoloQ",
+      type: "icon",
+      icon: <Star className="text-purple-400" size={36}/>,
+      background: "from-purple-500/20 to-pink-500/5",
+      desc: "Gagner plus de parties sur la durée grâce à une routine simple : champion pool restreint et communication claire.",
+      tags: ["SoloQ", "Progression"],
+      details: [
+        { type: "p", text: "Jouer 2 à 3 champions maximum sur votre rôle principal accélère radicalement votre montée en rang : quand vous n'avez plus besoin de réfléchir à vos sorts, tout votre cerveau se libère pour regarder la minimap et le Tempo." },
+        { type: "p", text: "Communiquez par Pings courts et positifs (Danger, On My Way, Push) plutôt que d'écrire dans le chat pendant la partie. Perdre 5 secondes à taper un message coûte souvent un sort raté ou un mauvais placement." },
+        { type: "tip", text: "Après une défaite frustrante ou deux défaites d'affilée, faites une pause de 10 minutes ou revoyez vos 3 premières morts en replay : corriger vos 10 premières minutes à chaque partie suffit à monter de division." }
+      ]
     }
   ]
 };
@@ -402,7 +699,13 @@ function getHeroImage(id) {
     kiting: 'Ashe_0', freeze: 'Lissandra_0', prio: 'Talon_0', peel: 'Janna_0', trading: 'Fiora_0',
     vision: 'Teemo_0', cc: 'Leona_0',
     top: 'Darius_0', jungle: 'LeeSin_0', mid: 'Ahri_0', adc: 'Jinx_0', support: 'Thresh_0',
-    summoners: 'Ryze_0', anti_tank: 'Vayne_0', anti_heal: 'Vladimir_0', demolish: 'Yorick_0'
+    summoners: 'Ryze_0', anti_tank: 'Vayne_0', anti_heal: 'Vladimir_0', demolish: 'Yorick_0',
+    tempo_recall: 'TwistedFate_0', gold_efficiency: 'Ornn_0', plates_bounties: 'Tristana_0',
+    atakhan: 'Mordekaiser_0', objective_setup: 'Nidalee_0', inhibitors: 'Azir_0',
+    slowpush: 'Sett_0', spacing: 'Caitlyn_0', tower_dive: 'Volibear_0', jungle_tracking: 'Evelynn_0', splitpush_macro: 'Jax_0',
+    roaming: 'Pyke_0', invade_lvl1: 'Blitzcrank_0', stats_penetration: 'Zed_0',
+    tenacity_cc: 'Garen_0', anti_ap_mr: 'Galio_0', boots_choice: 'Hecarim_0',
+    draft_comp: 'JarvanIV_0', teamfight_roles: 'Kaisa_0', clutch_endgame: 'Ekko_0', mental_consistency: 'Bard_0'
   };
   const champ = map[id] || 'Garen_0';
   return `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${champ}.jpg`;
@@ -486,9 +789,13 @@ export default function TutorialView({ panelClass, t }) {
   const [activeVideo, setActiveVideo] = useState(null);
   const [activeDetail, setActiveDetail] = useState(null);
   
-  const currentContent = TUTORIAL_CONTENT[activeCat].filter(item => 
-    item.title.toLowerCase().includes(search.toLowerCase()) ||
-    item.desc.toLowerCase().includes(search.toLowerCase())
+  const q = search.trim().toLowerCase();
+  const pool = q ? Object.values(TUTORIAL_CONTENT).flat() : (TUTORIAL_CONTENT[activeCat] || []);
+  const currentContent = pool.filter(item =>
+    !q
+    || item.title.toLowerCase().includes(q)
+    || item.desc.toLowerCase().includes(q)
+    || (item.tags || []).some(tag => tag.toLowerCase().includes(q))
   );
 
   return (
