@@ -35,27 +35,36 @@ export function LiveGameRow({ activeGame, panelClass, puuid, summonerId, gameId,
     const seconds = Math.floor(currentTime % 60);
 
     // Helper for Queue Name
-    const getQueueName = (id, type) => {
-        const qId = Number(id);
-        // Robust Custom/Practice check
-        if (type === 'CUSTOM_GAME' || type === 'PRACTICETOOL' || isNaN(qId) || qId === 0 || qId === -1) return "queue_custom";
+    const resolveLiveQueueLabel = (gd) => {
+        const qId = Number(gd?.queue?.id ?? gd?.queueId);
+        const type = String(gd?.gameType || '').toUpperCase();
+        const mode = String(gd?.queue?.gameMode || gd?.gameMode || '').toUpperCase();
+        const mapId = Number(gd?.queue?.mapId ?? gd?.mapId ?? liveData?.gameData?.mapNumber ?? 0);
+
+        if ([1700, 1701, 1704, 1710].includes(qId) || mode === 'CHERRY' || mode.includes('ARENA') || mapId === 30) return t("queue_arena");
+        if (qId === 2400 || mode === 'KIWI' || mode.includes('MAYHEM')) return "ARAM Mayhem";
+        if ([65, 67, 78, 100, 450, 720, 920, 930, 3270].includes(qId) || mode === 'ARAM' || mode === 'KINGPORO' || mode.includes('HOWLING_ABYSS')) return t("queue_aram");
+        if (type === 'CUSTOM_GAME' || type === 'PRACTICETOOL' || mode === 'PRACTICETOOL' || [2000, 2010, 2020].includes(qId)) return t("queue_custom");
 
         const map = {
-            400: "queue_draft", 420: "queue_solo", 430: "queue_blind", 440: "queue_flex",
-            450: "queue_aram", 490: "queue_draft", 1700: "queue_arena", 1900: "queue_urf",
-            900: "queue_urf", 1020: "queue_custom"
+            400: "queue_draft", 410: "queue_draft", 420: "queue_solo", 430: "queue_blind",
+            440: "queue_flex", 460: "queue_draft", 470: "queue_flex",
+            900: "queue_urf", 1010: "queue_urf", 1900: "queue_urf"
         };
-        if (map[qId]) return map[qId];
-        if (qId >= 830 && qId <= 850) return "queue_coop";
-
-        // --- FIX: User requested "Inconnu" if not found, instead of Custom ---
-        return "queue_unknown";
+        if (map[qId]) return t(map[qId]);
+        if (qId === 480 || mode === 'SWIFTPLAY') return "Swiftplay";
+        if (qId === 490 || mode === 'QUICKPLAY') return "Quickplay";
+        if (qId === 2300 || mode === 'BRAWL' || mapId === 35) return "Brawl";
+        if (qId === 700) return "Clash";
+        if (qId === 1400 || mode === 'ULTBOOK') return "Spellbook";
+        if (qId === 1020 || mode === 'ONEFORALL') return "One for All";
+        if (qId >= 800 && qId <= 899) return t("queue_coop");
+        if (mapId === 12) return t("queue_aram");
+        if (qId === 0 || qId === -1) return t("queue_custom");
+        return t("queue_unknown");
     };
 
-    const queueId = session?.gameData?.queue?.id;
-    const gameType = session?.gameData?.gameType;
-    const queueNameKey = getQueueName(queueId, gameType);
-    const queueName = t(queueNameKey);
+    const queueName = resolveLiveQueueLabel(session?.gameData);
 
     // Champion & Role
     let champId = null;

@@ -24,8 +24,10 @@ Add-Type @"
 
 $tick = 0
 $cachedHasLol = "0"
+$lastHasClient = ""
 $lastPid = -1
 $cachedProcName = ""
+$lastSentStatus = ""
 $bWasDown = $false
 $wWasDown = $false
 $lmbWasDown = $false
@@ -45,9 +47,16 @@ while ($true) {
         if (-not $parent) { Exit }
     }
 
-    if ($tick % 25 -eq 0) {
+    if ($tick % 20 -eq 0) {
         $lolProcs = [System.Diagnostics.Process]::GetProcessesByName("League of Legends")
         $cachedHasLol = if ($lolProcs -and $lolProcs.Length -gt 0) { "1" } else { "0" }
+        $clientProcs = [System.Diagnostics.Process]::GetProcessesByName("LeagueClientUx")
+        $hasClient = if ($clientProcs -and $clientProcs.Length -gt 0) { "1" } else { "0" }
+        if ($hasClient -ne $lastHasClient) {
+            $lastHasClient = $hasClient
+            [Console]::WriteLine("CLIENT|" + $hasClient)
+            [Console]::Out.Flush()
+        }
     }
     $tick++
 
@@ -71,13 +80,17 @@ while ($true) {
             $procName = "League of Legends"
         }
 
-        if ($tick % 4 -eq 0) {
-            [Console]::WriteLine("HWND|" + ([int64]$hwnd) + "|" + $procName + "|" + $cachedHasLol + "|" + $title)
+        $statusStr = "HWND|" + ([int64]$hwnd) + "|" + $procName + "|" + $cachedHasLol + "|" + $title
+        if ($statusStr -ne $lastSentStatus) {
+            $lastSentStatus = $statusStr
+            [Console]::WriteLine($statusStr)
             [Console]::Out.Flush()
         }
     } else {
-        if ($tick % 4 -eq 0) {
-            [Console]::WriteLine("HWND|0||" + $cachedHasLol + "|")
+        $statusStr = "HWND|0||" + $cachedHasLol + "|"
+        if ($statusStr -ne $lastSentStatus) {
+            $lastSentStatus = $statusStr
+            [Console]::WriteLine($statusStr)
             [Console]::Out.Flush()
         }
     }
@@ -121,5 +134,6 @@ while ($true) {
         $wWasDown = $false
     }
     
-    Start-Sleep -Milliseconds 50
+    $sleepMs = if ($lmbWasDown -or $cachedHasLol -eq "1") { 65 } else { 140 }
+    Start-Sleep -Milliseconds $sleepMs
 }

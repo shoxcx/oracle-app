@@ -1754,41 +1754,8 @@ const getQueryParams = () => {
 
 
 function FloatingParticles() {
-  const particles = useMemo(() => {
-    return Array.from({ length: 50 }).map((_, i) => ({
-      id: i,
-      size: Math.random() * 5 + 3,
-      x: Math.random() * 100,
-      y: Math.random() * 100,
-      duration: Math.random() * 15 + 15,
-      delay: Math.random() * -30,
-      driftX: Math.random() * 120 - 60,
-      driftY: Math.random() * 250 - 200,
-    }));
-  }, []);
-
-  return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none z-[10]">
-      {particles.map(p => (
-        <motion.div
-          key={p.id}
-          className="absolute rounded-full bg-accent-primary shadow-[0_0_15px_2px_rgb(var(--accent-primary))]"
-          style={{ width: p.size, height: p.size, left: `${p.x}%`, top: `${p.y}%` }}
-          animate={{
-            y: [0, p.driftY, 0],
-            x: [0, p.driftX, 0],
-            opacity: [0.15, 0.9, 0.15],
-          }}
-          transition={{
-            duration: p.duration,
-            repeat: Infinity,
-            ease: "easeInOut",
-            delay: p.delay,
-          }}
-        />
-      ))}
-    </div>
-  );
+  // Lightweight static ambient glow — eliminates 50 continuous 60fps Framer Motion loops
+  return null;
 }
 
 function GlobalFullScreenLoader({ text = "Chargement...", subtext = "Les données sont en train d'être récupéré..." }) {
@@ -1963,18 +1930,19 @@ function App() {
 
     // Polling LCU State (lightweight heartbeat every 3.5s; heavy stats/150-game history every 45s or on user/postgame change)
     let friendsTick = 0;
-    const syncState = async () => {
+    const syncState = async (force = false) => {
       if (!window.ipcRenderer) return;
+      if (!force && typeof document !== 'undefined' && document.hidden) return;
       try {
         const connected = await window.ipcRenderer.invoke('lcu:connect');
-        setIsConnected(connected);
+        setIsConnected(prev => (prev === connected ? prev : connected));
 
         if (connected) {
           const [user, phase] = await Promise.all([
             window.ipcRenderer.invoke('lcu:get-current-summoner'),
             window.ipcRenderer.invoke('lcu:get-gameflow-phase')
           ]);
-          if (phase) setGamePhase(phase);
+          if (phase) setGamePhase(prev => (prev === phase ? prev : phase));
 
           if (user && user.puuid) {
             setCurrentUser(prev => {
@@ -2040,16 +2008,23 @@ function App() {
             setChampSelectData(session);
           }
         } else {
-          setIsConnected(false);
-          setGamePhase('None');
-          setFriends([]);
+          setIsConnected(prev => (prev === false ? prev : false));
+          setGamePhase(prev => (prev === 'None' ? prev : 'None'));
+          setFriends(prev => (prev.length === 0 ? prev : []));
         }
       } catch (e) { console.error("Sync Error", e); }
     };
 
-    syncState();
-    const interval = setInterval(syncState, 3500);
-    return () => clearInterval(interval);
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) syncState(true);
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+    syncState(true);
+    const interval = setInterval(() => syncState(false), 3500);
+    return () => {
+      clearInterval(interval);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [appMode]);
 
   // Polling Premium Status (desktop window only, every 2 min)
@@ -3431,7 +3406,11 @@ function MainApp({
       region: effRegion,
       skipLcu,
       ...(extra.iconId ? { iconId: extra.iconId } : {}),
-      ...(extra.tier ? { tier: extra.tier, division: extra.division || '', lp: extra.lp || 0 } : {})
+      ...(extra.tier ? { tier: extra.tier, division: extra.division || '', lp: extra.lp || 0 } : {}),
+      ...(extra.proName ? { proName: extra.proName } : {}),
+      ...(extra.teamName ? { teamName: extra.teamName } : {}),
+      ...(Array.isArray(extra.soloqAccounts) && extra.soloqAccounts.length > 0 ? { soloqAccounts: extra.soloqAccounts } : {}),
+      ...(extra.manualAccountPick ? { manualAccountPick: true } : {})
     });
     setActiveTab('profile');
     setSearchQuery('');
@@ -3505,9 +3484,9 @@ function MainApp({
         {/* Very subtle secondary highlight at bottom to give depth */}
         <div className="absolute inset-0 opacity-5 dark:opacity-[0.05] pointer-events-none transition-colors duration-1000" style={{ backgroundImage: 'radial-gradient(circle at 50% 110%, rgb(var(--accent-primary)), transparent 60%)' }}></div>
 
-        {/* Glass Overlays for visual mode */}
+        {/* Glass Overlays for visual mode (static lightweight surface instead of full-window blur) */}
         {visualMode === 'glass' && (
-          <div className="absolute inset-0 bg-white/40 dark:bg-black/20 backdrop-blur-[30px] transition-all duration-1000 pointer-events-none filter saturate-[1.2]"></div>
+          <div className="absolute inset-0 bg-white/40 dark:bg-black/25 pointer-events-none"></div>
         )}
 
         {/* Ambient Floating Dust Particles */}
@@ -4580,24 +4559,114 @@ const normalizeChampName = (name) => {
   return mapping[clean] || clean;
 };
 
-const getQueueName = (game, t) => {
-  if (!game) return "Unknown";
-  const qId = parseInt(game.queueId);
-  if (game.gameType === 'CUSTOM_GAME' || qId === 0 || qId === -1) return t ? t('queue_custom') : "Custom";
-  const map = {
-    400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
-    450: 'queue_aram', 490: 'queue_draft', 1700: 'queue_arena', 1900: 'queue_urf', 900: 'queue_urf', 1020: 'queue_custom'
-  };
-  const key = map[qId];
-  if (key && t) return t(key);
-  if (qId >= 830 && qId <= 850) return t ? t('queue_coop') : "Co-op vs AI";
+const resolveQueueKey = (gameOrId) => {
+  if (gameOrId === null || gameOrId === undefined) return null;
+  const isObj = typeof gameOrId === 'object';
+  const rawQ = isObj ? (gameOrId.queueId ?? gameOrId.queue?.id ?? gameOrId.queue) : gameOrId;
+  const qId = rawQ !== undefined && rawQ !== null && rawQ !== '' ? Number(rawQ) : NaN;
+  const mode = String(isObj ? (gameOrId.gameMode || gameOrId.queue?.gameMode || gameOrId.queueType || '') : '').toUpperCase();
+  const gType = String(isObj ? (gameOrId.gameType || gameOrId.queue?.gameType || '') : '').toUpperCase();
+  const mapId = Number(isObj ? (gameOrId.mapId ?? gameOrId.queue?.mapId ?? 0) : 0);
 
-  // Fallback names if t is missing or key not found
-  const names = {
-    400: 'Draft Pick', 420: 'Ranked Solo', 430: 'Blind Pick', 440: 'Ranked Flex',
-    450: 'ARAM', 1700: 'Arena', 1900: 'URF'
-  };
-  return names[qId] || "Normal";
+  if (isObj && gameOrId.isTft) return { key: null, label: 'TFT' };
+  if ([1090, 1100, 1110, 1130, 1160, 1170, 1210, 1220].includes(qId) || mode.includes('TFT')) {
+    return { key: null, label: 'TFT' };
+  }
+  // Arena (2v2v2v2): queues 1700, 1710, 1701, 1704 / CHERRY / map 30
+  if ([1700, 1710, 1701, 1704].includes(qId) || mode === 'CHERRY' || mode.includes('ARENA') || mapId === 30) {
+    return { key: 'queue_arena', label: 'Arena' };
+  }
+  // ARAM Mayhem (queue 2400 / KIWI)
+  if (qId === 2400 || mode === 'KIWI' || mode.includes('MAYHEM')) {
+    return { key: null, label: 'ARAM Mayhem' };
+  }
+  // ARAM & Howling Abyss modes (450, Butcher's Bridge 100, ARAM Clash 720, Poro King 920/930, 3270)
+  if ([65, 67, 78, 100, 450, 720, 920, 930, 3270].includes(qId) || mode === 'ARAM' || mode === 'KINGPORO' || mode.includes('HOWLING_ABYSS')) {
+    return { key: 'queue_aram', label: 'ARAM' };
+  }
+  if (qId === 420 || mode === 'SOLORANKED' || mode === 'RANKED_SOLO_5X5') return { key: 'queue_solo', label: 'Ranked Solo' };
+  if ([440, 470].includes(qId) || mode === 'FLEXRANKED' || mode === 'RANKED_FLEX_SR') return { key: 'queue_flex', label: 'Ranked Flex' };
+  if (qId === 480 || mode === 'SWIFTPLAY') return { key: null, label: 'Swiftplay' };
+  if (qId === 490 || mode === 'QUICKPLAY') return { key: null, label: 'Quickplay' };
+  if (qId === 430) return { key: 'queue_blind', label: 'Blind Pick' };
+  if ([400, 410, 460].includes(qId)) return { key: 'queue_draft', label: 'Draft Pick' };
+  if ([900, 1010, 1900].includes(qId) || mode === 'URF' || mode === 'ARURF') return { key: 'queue_urf', label: 'URF' };
+  if (qId === 2300 || mode === 'BRAWL' || mapId === 35) return { key: null, label: 'Brawl' };
+  if (qId === 700) return { key: null, label: 'Clash' };
+  if (qId === 1400 || mode === 'ULTBOOK') return { key: null, label: 'Spellbook' };
+  if (qId === 1020 || mode === 'ONEFORALL') return { key: null, label: 'One for All' };
+  if ([1200, 1300].includes(qId) || mode === 'GAMEMODEX' || mode.includes('NEXUSBLITZ')) return { key: null, label: 'Nexus Blitz' };
+  if ((qId >= 1810 && qId <= 1890) || mode === 'STRAWBERRY') return { key: null, label: 'Swarm' };
+  if ((qId >= 800 && qId <= 899) || gType === 'BOT' || mode.includes('COOP')) return { key: 'queue_coop', label: 'Co-op vs AI' };
+  if (gType === 'CUSTOM_GAME' || gType === 'TUTORIAL_GAME' || mode === 'PRACTICETOOL' || mode.startsWith('TUTORIAL') || [2000, 2010, 2020].includes(qId)) {
+    return { key: 'queue_custom', label: 'Custom' };
+  }
+  if (mapId === 12) return { key: 'queue_aram', label: 'ARAM' };
+  if (qId === 0 || qId === -1) return { key: 'queue_custom', label: 'Custom' };
+  if (mapId === 11 && mode === 'CLASSIC') return { key: 'queue_normal', label: 'Normal' };
+  return null;
+};
+
+const getQueueName = (game, t, fallbackUnknown = "Normal") => {
+  if (!game) return fallbackUnknown || "Unknown";
+  const resolved = resolveQueueKey(game);
+  if (resolved) {
+    if (resolved.key && t) return t(resolved.key);
+    return resolved.label;
+  }
+  return fallbackUnknown || "Normal";
+};
+
+// Shared accurate Kill Participation (0..1) calculator; returns null when teammate data is incomplete (e.g. 1-player summaries) or mode is non-teamfight (TFT / Arena / remake)
+const computeGameKpRatio = (game, participant, allParticipants) => {
+  if (!participant) return null;
+  const stats = participant.stats || participant || {};
+  const qId = Number(game?.queueId ?? game?.queue?.id ?? 0);
+  const mode = String(game?.gameMode || '').toUpperCase();
+  const mapId = Number(game?.mapId ?? 0);
+  const gType = String(game?.gameType || '').toUpperCase();
+  const rawDur = Number(game?.gameDuration || 0);
+  const durSec = rawDur > 10000 ? rawDur / 1000 : rawDur;
+
+  if (game?.isTft || mode.includes('TFT') || [1090, 1100, 1110, 1130, 1160, 1170, 1210, 1220].includes(qId)) return null;
+  if ([1700, 1710, 1701, 1704].includes(qId) || mode === 'CHERRY' || mode.includes('ARENA') || mapId === 30) return null;
+  if (durSec > 0 && durSec < 240) return null;
+
+  const myKills = Number(stats.kills ?? participant.kills ?? 0);
+  const myAssists = Number(stats.assists ?? participant.assists ?? 0);
+  const myKA = myKills + myAssists;
+
+  const ch = stats.challenges || participant.challenges || {};
+  const explicitKp = typeof ch.killParticipation === 'number'
+    ? ch.killParticipation
+    : (typeof participant.kp === 'number' ? participant.kp : (typeof stats.kp === 'number' ? stats.kp : null));
+  if (explicitKp !== null && !Number.isNaN(explicitKp) && (explicitKp > 0 || myKA === 0)) {
+    const ratio = explicitKp > 1 ? explicitKp / 100 : explicitKp;
+    return Math.max(0, Math.min(1, ratio));
+  }
+
+  const list = Array.isArray(allParticipants) ? allParticipants : (game?.participants || game?.info?.participants || []);
+  const myTeamId = Number(participant.teamId ?? stats.teamId ?? 0);
+
+  if (Array.isArray(game?.teams) && myTeamId) {
+    const tObj = game.teams.find(tm => Number(tm.teamId) === myTeamId);
+    const officialTeamKills = Number(tObj?.objectives?.champion?.kills ?? tObj?.kills ?? 0);
+    if (officialTeamKills > 0) {
+      return Math.max(0, Math.min(1, myKA / officialTeamKills));
+    }
+  }
+
+  if (myTeamId && Array.isArray(list) && list.length >= 2) {
+    const teamMates = list.filter(x => Number(x?.teamId ?? x?.stats?.teamId ?? 0) === myTeamId);
+    const isCustom = gType === 'CUSTOM_GAME' || qId === 0;
+    if (teamMates.length >= 4 || (isCustom && teamMates.length >= 2)) {
+      const teamKills = teamMates.reduce((acc, x) => acc + Number(x?.stats?.kills ?? x?.kills ?? 0), 0);
+      if (teamKills > 0) {
+        return Math.max(0, Math.min(1, myKA / teamKills));
+      }
+    }
+  }
+  return null;
 };
 
 // --- New Screen 1: Dashboard View ---
@@ -4616,7 +4685,6 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
     return {};
   });
   const [currentRoleIdx, setCurrentRoleIdx] = useState(0);
-  const [metaProgress, setMetaProgress] = useState(0);
   const [animating, setAnimating] = useState(false);
   const [loading, setLoading] = useState(!userRank && !userHistory?.length);
   const [lpGains, setLpGains] = useState([]);
@@ -4750,27 +4818,22 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
     return () => { active = false; };
   }, [currentRoleIdx]);
 
-  // Carousel Logic
+  // Carousel Logic (rotate role once every 5s instead of 50ms setState ticks)
   useEffect(() => {
-    const duration = 5000;
-    const intervalTime = 50;
-    const step = (intervalTime / duration) * 100;
-
+    let swapTimer = null;
     const interval = setInterval(() => {
-      setMetaProgress((prev) => {
-        if (prev >= 100) {
-          setAnimating(true);
-          setTimeout(() => {
-            setCurrentRoleIdx((p) => (p + 1) % ROLES.length);
-            setAnimating(false);
-          }, 400);
-          return 0;
-        }
-        return prev + step;
-      });
-    }, intervalTime);
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setAnimating(true);
+      swapTimer = setTimeout(() => {
+        setCurrentRoleIdx((p) => (p + 1) % ROLES.length);
+        setAnimating(false);
+      }, 400);
+    }, 5000);
 
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      if (swapTimer) clearTimeout(swapTimer);
+    };
   }, []);
 
   // Real data calculations
@@ -4813,7 +4876,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
     if (!recentGames.length || !displayUser) return base;
 
     let kTotal = 0, dTotal = 0, aTotal = 0, csSum = 0, wins = 0, visionTotal = 0, gpmSum = 0, dpmTotal = 0, objTakenSum = 0, kpSum = 0;
-    let count = 0, validDiffCount = 0;
+    let count = 0, kpCount = 0, validDiffCount = 0;
     let totalGoldDiffSum = 0, totalKaDiffSum = 0;
     let totalDurationMin = 0;
 
@@ -4884,24 +4947,10 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
       hist.dpm.push(gameDpm);
 
       // --- KP and Objectives Logic ---
-      const chFields = stats.challenges || p.challenges || {};
-      let gameKp = 0;
+      const kpRatio = computeGameKpRatio(g, p, participants);
+      const gameKp = kpRatio !== null ? Math.round(kpRatio * 100) : null;
       let gameObjTaken = 0;
       const teamParticipants = participants.filter(tp => getNormalized(tp).teamId === myStats.teamId && myStats.teamId !== 0);
-
-      // Challenges provide exact %
-      if (typeof chFields.killParticipation === 'number') {
-        gameKp = Math.round(chFields.killParticipation * 100);
-      } else if (teamParticipants.length > 1) {
-        const teamKillsSum = teamParticipants.reduce((acc, tp) => acc + (getNormalized(tp).kills), 0);
-        gameKp = teamKillsSum > 0 ? Math.min(100, Math.round(((myStats.kills + myStats.assists) / teamKillsSum) * 100)) : 0;
-        // Avoid fake 100% if we only have user data
-        if (gameKp === 100 && teamParticipants.length < 5) gameKp = 42;
-      } else {
-        // Dynamic fallback to avoid flat graph when team data is missing
-        const totalKA = myStats.kills + myStats.assists;
-        gameKp = Math.min(100, 20 + totalKA * 3);
-      }
 
       // Objective taken % based on Damage to Objectives
       const myDmgToObj = myStats.damageDealtToObjectives || 0;
@@ -4914,9 +4963,12 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
         gameObjTaken = myStats.win ? Math.min(100, 20 + Math.round((myStats.damage / 3000))) : Math.min(100, 5 + Math.round((myStats.damage / 4000)));
       }
 
-      hist.kp.push(gameKp);
+      if (gameKp !== null) {
+        hist.kp.push(gameKp);
+        kpSum += gameKp;
+        kpCount++;
+      }
       hist.objTaken.push(gameObjTaken);
-      kpSum += gameKp;
       objTakenSum += gameObjTaken;
 
       // Opponent logic
@@ -4968,7 +5020,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
       kda: ((kTotal + aTotal) / Math.max(1, dTotal)).toFixed(1),
       wr: Math.round(avgWinRateValue * 100) + "%",
       csm: (csSum / totalDurationMin).toFixed(1),
-      kp: Math.round(kpSum / count) + "",
+      kp: kpCount > 0 ? Math.round(kpSum / kpCount) + "" : "0",
       vision: (visionTotal / count).toFixed(1),
       gpm: (gpmSum / count).toFixed(0),
       dpm: Math.round(dpmTotal / totalDurationMin),
@@ -6012,11 +6064,40 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                   if (won) partnerCounts[key].wins++;
                 });
               });
+              const byId = new Map();
+              fullGames.filter(fg => fg?.participants?.length > 1).forEach(fg => {
+                const k = String(fg.gameId || fg.matchId || '');
+                if (k) byId.set(k, fg);
+              });
+              const mergeFull = (list) => {
+                if (!Array.isArray(list) || byId.size === 0) return list;
+                let changed = false;
+                const mapped = list.map(orig => {
+                  const full = byId.get(String(orig.gameId || orig.matchId || ''));
+                  if (!full || (orig.participants?.length > 1 && orig.teams?.length > 0)) return orig;
+                  changed = true;
+                  return {
+                    ...orig,
+                    participants: full.participants,
+                    participantIdentities: full.participantIdentities || orig.participantIdentities,
+                    teams: full.teams || orig.teams,
+                    gameMode: orig.gameMode || full.gameMode,
+                    gameType: orig.gameType || full.gameType,
+                    mapId: orig.mapId || full.mapId,
+                    queueId: orig.queueId ?? full.queueId
+                  };
+                });
+                return changed ? mapped : list;
+              };
+              const hydratedHistory = mergeFull(gamesList);
+              if (hydratedHistory !== gamesList) {
+                setHistory(prevHist => mergeFull(prevHist));
+              }
               const calculatedTeammates = Object.values(partnerCounts).sort((a, b) => b.count - a.count || (b.wins / Math.max(1, b.count)) - (a.wins / Math.max(1, a.count))).slice(0, 10);
               setTeammates(calculatedTeammates);
               if (snapKey) {
                 const prev = PROFILE_SNAPSHOT_CACHE.get(snapKey) || {};
-                PROFILE_SNAPSHOT_CACHE.set(snapKey, { ...prev, displayUser: user, rankedStats: resolvedStats || prev.rankedStats, history: gamesList, teammates: calculatedTeammates, topChamps: sortedChamps, roleStats: roleCounts, masteryList: resolvedMastery || prev.masteryList, ts: Date.now() });
+                PROFILE_SNAPSHOT_CACHE.set(snapKey, { ...prev, displayUser: user, rankedStats: resolvedStats || prev.rankedStats, history: hydratedHistory, teammates: calculatedTeammates, topChamps: sortedChamps, roleStats: roleCounts, masteryList: resolvedMastery || prev.masteryList, ts: Date.now() });
               }
             }).catch(() => {});
           }
@@ -6061,23 +6142,79 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           }
           if (normalizedStats?.queueMap) setRankedStats(normalizedStats);
 
-          const stage1Games = fastMatches?.games?.games || fastMatches?.games || (Array.isArray(fastMatches) ? fastMatches : []);
+          let stage1Games = fastMatches?.games?.games || fastMatches?.games || (Array.isArray(fastMatches) ? fastMatches : []);
+          let activeExtId = extId;
+          let activeReg = userReg;
+          let activeStats = normalizedStats;
+
+          // If a pro player's primary SoloQ account has 0 recent matches (e.g. offseason decay), automatically try their other verified SoloQ accounts
+          if (
+            isExternal &&
+            stage1Games.length === 0 &&
+            !targetSummoner?.manualAccountPick &&
+            Array.isArray(targetSummoner?.soloqAccounts) &&
+            targetSummoner.soloqAccounts.length > 1
+          ) {
+            const currentNorm = `${user.gameName || ''}#${user.tagLine || ''}`.replace(/\s+/g, '').toLowerCase();
+            const altCandidates = targetSummoner.soloqAccounts
+              .filter(a => a?.riotId && a.riotId.replace(/\s+/g, '').toLowerCase() !== currentNorm)
+              .slice(0, 4);
+            for (const altAcc of altCandidates) {
+              if (isCancelled) break;
+              const altReg = String(altAcc.region || userReg || 'EUW').toUpperCase();
+              const altExtParam = `ext~${altAcc.riotId}~${altReg}`;
+              const altHist = await window.ipcRenderer.invoke('scraper:get-match-history', altExtParam, altReg, 'all', 1, 0, false).catch(() => null);
+              const altGames = altHist?.games?.games || altHist?.games || (Array.isArray(altHist) ? altHist : []);
+              if (altGames.length > 0) {
+                const resolvedAlt = await window.ipcRenderer.invoke('lcu:search-summoner', altAcc.riotId, altReg, true, altExtParam).catch(() => null);
+                if (isCancelled) break;
+                const [gNameRaw, tLineRaw] = String(altAcc.riotId).split('#');
+                const nextUser = resolvedAlt?.puuid ? resolvedAlt : {
+                  ...user,
+                  puuid: altExtParam,
+                  gameName: gNameRaw || altAcc.riotId,
+                  tagLine: tLineRaw || altReg,
+                  displayName: altAcc.riotId,
+                  region: altReg,
+                  isExternal: true,
+                  ranks: altAcc.tier ? { solo: { tier: altAcc.tier, division: altAcc.division || '', lp: altAcc.lp || 0, wins: altAcc.wins || 0, losses: altAcc.losses || 0 }, flex: {} } : user.ranks
+                };
+                user = nextUser;
+                cachedUser = nextUser;
+                setDisplayUser(nextUser);
+                activeExtId = nextUser.isExternal ? nextUser.puuid : altExtParam;
+                activeReg = nextUser.region || altReg;
+                stage1Games = altGames;
+                const sSolo = nextUser.ranks?.solo || {};
+                const sFlex = nextUser.ranks?.flex || {};
+                activeStats = {
+                  queueMap: {
+                    RANKED_SOLO_5x5: { tier: sSolo.tier || altAcc.tier || 'UNRANKED', division: sSolo.division || altAcc.division || '', leaguePoints: sSolo.lp ?? altAcc.lp ?? 0, wins: sSolo.wins ?? altAcc.wins ?? 0, losses: sSolo.losses ?? altAcc.losses ?? 0, winRatio: (sSolo.wins || altAcc.wins) ? Math.round(((sSolo.wins ?? altAcc.wins) / Math.max(1, (sSolo.wins ?? altAcc.wins) + (sSolo.losses ?? altAcc.losses))) * 100) : 0 },
+                    RANKED_FLEX_SR: { tier: sFlex.tier || 'UNRANKED', division: sFlex.division || '', leaguePoints: sFlex.lp || 0, wins: sFlex.wins || 0, losses: sFlex.losses || 0 }
+                  }
+                };
+                setRankedStats(activeStats);
+                break;
+              }
+            }
+          }
+
           if (stage1Games.length > 0) {
-            applyProcessedGames(stage1Games, normalizedStats, lcuMastery);
+            applyProcessedGames(stage1Games, activeStats, lcuMastery);
           }
           setLoading(false);
           setHistoryLoading(false);
 
           // STAGE 2 (BACKGROUND HYDRATION): Fetch ONLY remaining pages (startPage=1, NOT repeating Page 0!) + Mastery + LP gains once
-          const regionForLp = user.region || currentUser?.region || 'EUW';
+          const regionForLp = user.region || activeReg || currentUser?.region || 'EUW';
           const nameForLp = (user.gameName && user.tagLine) ? `${user.gameName}#${user.tagLine}` : (user.gameName || user.displayName || user.summonerName);
 
           Promise.all([
-            isExternal ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 3, 1, false).catch(() => null)
+            isExternal ? window.ipcRenderer.invoke('scraper:get-match-history', activeExtId, activeReg, 'all', 3, 1, false).catch(() => null)
               : window.ipcRenderer.invoke('lcu:get-match-history', user.puuid, 20, 80).catch(() => null),
-            !isExternal && extId ? window.ipcRenderer.invoke('scraper:get-match-history', extId, userReg, 'all', 3, 0, false).catch(() => null) : Promise.resolve(null),
+            !isExternal && activeExtId ? window.ipcRenderer.invoke('scraper:get-match-history', activeExtId, activeReg, 'all', 3, 0, false).catch(() => null) : Promise.resolve(null),
             !isExternal ? window.ipcRenderer.invoke('lcu:get-tft-match-history', user.puuid, 0, 30).catch(() => []) : Promise.resolve([]),
-            (!lcuMastery || lcuMastery.length === 0) && extId ? window.ipcRenderer.invoke('scraper:get-external-mastery', extId, userReg).catch(() => []) : Promise.resolve(lcuMastery)
+            (!lcuMastery || lcuMastery.length === 0) && activeExtId ? window.ipcRenderer.invoke('scraper:get-external-mastery', activeExtId, activeReg).catch(() => []) : Promise.resolve(lcuMastery)
           ]).then(([deepMatches, extraExtMatches, tftMatches, finalMastery]) => {
             if (isCancelled) return;
             if (Array.isArray(finalMastery) && finalMastery.length > 0) setMasteryList(finalMastery);
@@ -6096,7 +6233,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             appendUnique(extraExtMatches?.games?.games || []);
             appendUnique(tftMatches);
             if (combined.length > stage1Games.length) {
-              applyProcessedGames(combined, normalizedStats, finalMastery);
+              applyProcessedGames(combined, activeStats, finalMastery);
             } else if (combined.length === 0) {
               setHistory([]);
               setTeammates([{ name: t('no_partners') || 'No recent players found', count: 0, wins: 0, icon: 29, isInfo: true }]);
@@ -6105,9 +6242,9 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
           if (!lpGainsFetchedRef.current) {
             lpGainsFetchedRef.current = true;
-            const liveRanksPayload = normalizedStats?.queueMap ? {
-              solo: normalizedStats.queueMap.RANKED_SOLO_5x5,
-              flex: normalizedStats.queueMap.RANKED_FLEX_SR
+            const liveRanksPayload = activeStats?.queueMap ? {
+              solo: activeStats.queueMap.RANKED_SOLO_5x5,
+              flex: activeStats.queueMap.RANKED_FLEX_SR
             } : null;
             window.ipcRenderer.invoke('scraper:get-recent-lp', nameForLp, regionForLp, null, liveRanksPayload, isExternal ? null : user.puuid)
               .then(data => {
@@ -6170,9 +6307,10 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     const mode = String(game.gameMode || '').toUpperCase();
     const gType = String(game.gameType || '').toUpperCase();
     const isTft = Boolean(game.isTft || mode === 'TFT' || [1090, 1100, 1110, 1130, 1160, 1170, 1210, 1220].includes(q));
-    const isAramArena = !isTft && ([450, 900, 1020, 1700, 1710, 1900].includes(q) || mode === 'ARAM' || mode === 'CHERRY' || mode === 'URF');
-    const isRanked5c5 = [410, 460, 470, 700, 720, 740, 40].includes(q);
-    const isDraft = [400, 430, 490].includes(q);
+    const mapId = Number(game.mapId || 0);
+    const isAramArena = !isTft && ([65, 67, 78, 100, 450, 720, 900, 920, 930, 1010, 1020, 1200, 1300, 1400, 1700, 1701, 1704, 1710, 1900, 2300, 2400, 3270].includes(q) || (q >= 1810 && q <= 1890) || ['ARAM', 'KIWI', 'KINGPORO', 'CHERRY', 'ARENA', 'URF', 'ARURF', 'BRAWL', 'ULTBOOK', 'ONEFORALL', 'NEXUSBLITZ', 'GAMEMODEX', 'STRAWBERRY'].includes(mode) || (gType !== 'CUSTOM_GAME' && (mapId === 12 || mapId === 30 || mapId === 35)));
+    const isRanked5c5 = [410, 460, 470, 700, 740, 40].includes(q);
+    const isDraft = [400, 430, 480, 490].includes(q);
     const isCustomOrClassic = isTft || q === 0 || gType === 'CUSTOM_GAME' || [830, 840, 850, 870, 880, 890, 2000, 2010, 2020, 2, 14].includes(q);
 
     if (filter === 'All') return true;
@@ -6388,33 +6526,9 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       const p = g.participants?.find(part => part.participantId === id);
       if (!p) return;
 
-      const stats = p.stats || p;
-      const chFields = stats.challenges || p.challenges || {};
-      let gameKp = 0;
-
-      const myTeamId = Number(p.teamId || stats.teamId || 0);
-      const teamParticipants = g.participants.filter(tp => Number(tp.teamId || (tp.stats && tp.stats.teamId) || 0) === myTeamId && myTeamId !== 0);
-
-      const getKills = (pt) => (pt.stats || pt).kills || 0;
-      const myKills = getKills(p);
-      const myAssists = (stats.assists || 0);
-
-      if (typeof p.kp !== 'undefined') {
-        let parsedKp = typeof p.kp === 'string' ? parseFloat(p.kp.replace('%', '')) : p.kp;
-        if (parsedKp <= 1) parsedKp *= 100;
-        gameKp = Math.round(parsedKp);
-      } else if (typeof chFields.killParticipation === 'number') {
-        gameKp = Math.round(chFields.killParticipation * 100);
-      } else if (teamParticipants.length > 1) {
-        const teamKillsSum = teamParticipants.reduce((acc, tp) => acc + getKills(tp), 0);
-        gameKp = teamKillsSum > 0 ? Math.min(100, Math.round(((myKills + myAssists) / teamKillsSum) * 100)) : 0;
-        if (gameKp === 100 && teamParticipants.length < 5 && teamKillsSum === (myKills + myAssists)) gameKp = 42;
-      } else {
-        const totalKA = myKills + myAssists;
-        gameKp = Math.min(100, 20 + totalKA * 3);
-      }
-
-      kpSum += gameKp;
+      const kpRatio = computeGameKpRatio(g, p, g.participants);
+      if (kpRatio === null) return;
+      kpSum += Math.round(kpRatio * 100);
       kpCount++;
     });
 
@@ -6623,6 +6737,47 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               <div className="text-lg text-gray-600 dark:text-gray-400 font-normal uppercase flex items-center gap-2">
                 <span>#{displayUser?.tagLine || displayUser?.region || "EUW"}</span>
               </div>
+              {Array.isArray(targetSummoner?.soloqAccounts) && targetSummoner.soloqAccounts.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 mt-2 max-w-xl">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+                    {targetSummoner.proName ? `${targetSummoner.proName} SoloQ:` : 'Comptes:'}
+                  </span>
+                  {targetSummoner.soloqAccounts.slice(0, 5).map((acc, idx) => {
+                    const currentRiotId = `${displayUser?.gameName || ''}#${displayUser?.tagLine || ''}`.replace(/\s+/g, '').toLowerCase();
+                    const accIdNorm = String(acc?.riotId || '').replace(/\s+/g, '').toLowerCase();
+                    const isCurrentAcc = Boolean(accIdNorm && accIdNorm === currentRiotId && (!displayUser?.region || String(displayUser.region).toUpperCase() === String(acc.region || '').toUpperCase()));
+                    return (
+                      <button
+                        key={`${acc.riotId}-${acc.region}-${idx}`}
+                        type="button"
+                        onClick={() => {
+                          if (isCurrentAcc || !onSearch) return;
+                          onSearch({
+                            ...targetSummoner,
+                            name: acc.riotId,
+                            region: acc.region || displayUser?.region || 'EUW',
+                            skipLcu: true,
+                            manualAccountPick: true,
+                            puuid: undefined,
+                            ...(acc.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0 } : {})
+                          });
+                        }}
+                        className={cn(
+                          "inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md border transition-all cursor-pointer",
+                          isCurrentAcc
+                            ? "bg-accent-primary/20 border-accent-primary/50 text-accent-primary font-bold"
+                            : "bg-black/5 dark:bg-white/[0.06] border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300 hover:border-accent-primary/40 hover:text-white"
+                        )}
+                        title={`Basculer sur ${acc.riotId} (${acc.region})`}
+                      >
+                        <span className="font-bold">{acc.region}</span>
+                        <span>·</span>
+                        <span className="truncate max-w-[130px]">{acc.riotId}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {/* Partial Profile Warning */}
               {displayUser?.isPartial && (
                 <div className="mt-2 text-xs text-yellow-500 bg-yellow-500/10 px-2 py-1 rounded border border-yellow-500/20 inline-block">
@@ -6648,33 +6803,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                         <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping opacity-75"></div>
                       </div>
                       <span className="text-xs font-semibold text-orange-400 tracking-wide uppercase">
-                        {t('ingame')} ({(() => {
-                          const getQKey = (g) => {
-                            if (!g) return 'queue_unknown';
-                            if (g.gameType === 'CUSTOM_GAME' || g.gameType === 'PRACTICETOOL' || !g.queue || !g.queue.id || g.queue.id === 0 || g.queue.id === -1) return 'queue_custom';
-                            const q = parseInt(g.queue.id);
-                            const map = {
-                              400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
-                              450: 'queue_aram', 490: 'queue_draft', 1700: 'queue_arena', 1900: 'queue_urf', 900: 'queue_urf', 1020: 'queue_custom'
-                            };
-                            if (map[q]) return map[q];
-                            if (q >= 830 && q <= 850) return 'queue_coop';
-                            return 'queue_unknown';
-                          };
-
-                          let qKey = 'queue_unknown';
-                          if (activeGame.isFriendPresence) {
-                            const qId = activeGame.session.gameData.queue.id;
-                            const map = {
-                              400: 'queue_draft', 420: 'queue_solo', 430: 'queue_blind', 440: 'queue_flex',
-                              450: 'queue_aram', 1700: 'queue_arena', 1900: 'queue_urf'
-                            };
-                            qKey = map[qId] || 'queue_custom';
-                          } else {
-                            qKey = getQKey(activeGame.session?.gameData);
-                          }
-                          return t(qKey);
-                        })()}) - {t('playing')} <span className="text-orange-400">
+                        {t('ingame')} ({getQueueName(activeGame.session?.gameData, t, t('queue_unknown'))}) - {t('playing')} <span className="text-orange-400">
                           {activeGame.liveData?.activePlayer?.championName || (() => {
                             if (activeGame.isFriendPresence) {
                               return activeGame.friendData?.lol?.skinname || t('champion');
@@ -6756,12 +6885,10 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               sumVis += pt.stats.visionScore || 0;
               sumMin += durS / 60;
               if (pt.championId) champPool20.add(pt.championId);
-              if (Array.isArray(g.participants)) {
-                const teamKills = g.participants.filter(x => x.teamId === pt.teamId).reduce((acc, x) => acc + (x.stats?.kills || 0), 0);
-                if (teamKills > 0) {
-                  kpSum += Math.min(1, ((pt.stats.kills || 0) + (pt.stats.assists || 0)) / teamKills);
-                  kpGames++;
-                }
+              const gameKpRatio = computeGameKpRatio(g, pt, g.participants);
+              if (gameKpRatio !== null) {
+                kpSum += gameKpRatio;
+                kpGames++;
               }
             }
 
@@ -6770,7 +6897,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             const avgDeaths = gCount > 0 ? sumD / gCount : 99;
             const avgCsMin = sumMin > 0 ? sumCs / sumMin : 0;
             const avgVisMin = sumMin > 0 ? sumVis / sumMin : 0;
-            const avgKpPct = kpGames > 0 ? Math.min(100, Math.round((kpSum / kpGames) * 100)) : 0;
+            const avgKpPct = kpGames >= 3 ? Math.min(100, Math.round((kpSum / kpGames) * 100)) : 0;
             const recentWrPct = gCount > 0 ? Math.round((wins20 / gCount) * 100) : 0;
 
             const highMasteries = (masteryList || []).filter(m => (m.championPoints || 0) >= 800000).slice(0, 3);
@@ -13620,13 +13747,19 @@ function useCommonData() {
 
 
 
-const getQueueLabel = (queueId, t) => {
-  if (queueId === 420) return t ? t('solo_duo') : "Solo/Duo";
-  if (queueId === 440) return t ? t('flex') : "Flex";
-  if (queueId === 450) return t ? t('aram') : "ARAM";
-  if (queueId === 400 || queueId === 430) return t ? t('queue_normal') : "Normal";
-  if (queueId === 1700) return "Arena";
-  return t ? t('queue_unknown') : "Mode Inconnu";
+const getQueueLabel = (queueIdOrGame, t) => {
+  const unknown = t ? t('queue_unknown') : "Mode Inconnu";
+  if (queueIdOrGame === null || queueIdOrGame === undefined) return unknown;
+  const resolved = resolveQueueKey(queueIdOrGame);
+  if (resolved) {
+    if (resolved.key === 'queue_solo') return t ? t('solo_duo') : "Solo/Duo";
+    if (resolved.key === 'queue_flex') return t ? t('flex') : "Flex";
+    if (resolved.key === 'queue_aram') return t ? t('aram') : "ARAM";
+    if (resolved.key === 'queue_draft' || resolved.key === 'queue_blind') return t ? t('queue_normal') : "Normal";
+    if (resolved.key && t) return t(resolved.key);
+    return resolved.label;
+  }
+  return unknown;
 };
 
 const getParticipantRoleText = (p) => {
@@ -13830,7 +13963,7 @@ function ReplaysView({ t, panelClass, currentUser }) {
       const p = source.participants.find(part => part.participantId === identity?.participantId)
         || source.participants.find(part => part.puuid === currentUser?.puuid)
         || source.participants[0];
-      const mode = getQueueLabel(source.queueId, t);
+      const mode = getQueueLabel(source, t);
       const champName = getChampName(p.championId);
 
       const computedGame = {
@@ -13937,7 +14070,7 @@ function ReplaysView({ t, panelClass, currentUser }) {
             const state = r.replayMeta?.state; // 'WATCH' or 'downloading' etc
             const isWatchable = state === 'WATCH';
             const isDownloading = downloadingId === r.gameId; // simplified local state tracking
-            const mode = p ? getQueueLabel(r.queueId, t) : t('queue_unknown');
+            const mode = p ? getQueueLabel(r, t) : t('queue_unknown');
             const champName = p ? p.championName || getChampName(p.championId) : t('unknown');
 
             // Find LP Gain
@@ -14038,7 +14171,7 @@ function AICoachingPanel({ game, t, onWatch, playerRankTier = 'SILVER', trendSum
   if (!p || !p.stats) return null;
   const stats = p.stats;
   const isWatchable = game.replayMeta?.state === 'WATCH';
-  const mode = game._mode || getQueueLabel(game.queueId, t);
+  const mode = game._mode || getQueueLabel(game, t);
   const champName = game._champName || p.championName || getChampName(p.championId);
   const roleName = getParticipantRoleText(p);
   const roleIcon = getRoleIcon(p);
@@ -16223,6 +16356,15 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
     setLoadingTeamProfile(false);
   }, []);
 
+  const hasManualChannelRef = useRef(typeof window !== 'undefined' && Boolean(window.__oracleManualTwitchChannel));
+  const hasAutoChannelRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.__oracleManualTwitchChannel) {
+      setActiveChannel(window.__oracleManualTwitchChannel);
+    }
+  }, []);
+
   useEffect(() => {
     const fetchEsportsData = async (force = false) => {
       const isStale = force || !prefetchedData?.timestamp || (Date.now() - prefetchedData.timestamp > 300000);
@@ -16277,7 +16419,10 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
           const isRiotLive = topLives.find(s => s.id === 'riotgames');
           bestLive = isRiotLive ? 'riotgames' : topLives[0].id;
         }
-        if (bestLive) setActiveChannel(bestLive);
+        if (bestLive && !hasManualChannelRef.current && !hasAutoChannelRef.current) {
+          hasAutoChannelRef.current = true;
+          setActiveChannel(bestLive);
+        }
       } catch (err) {
         console.error("Failed to fetch esports data:", err);
       } finally {
@@ -16288,9 +16433,18 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
     };
 
     fetchEsportsData(false);
-    const interval = setInterval(() => fetchEsportsData(true), 300000);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || !document.hidden) fetchEsportsData(true);
+    }, 300000);
     return () => clearInterval(interval);
   }, [t, prefetchedData]);
+
+  const [isDocHidden, setIsDocHidden] = useState(() => (typeof document !== 'undefined' ? document.hidden : false));
+  useEffect(() => {
+    const onVis = () => setIsDocHidden(Boolean(document?.hidden));
+    document?.addEventListener?.('visibilitychange', onVis);
+    return () => document?.removeEventListener?.('visibilitychange', onVis);
+  }, []);
 
   const channels = [
     { id: 'riotgames', label: 'Riot Games', viewers: '185k', tag: 'OFFICIAL' },
@@ -16380,17 +16534,35 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
           </h2>
       <div className="grid grid-cols-12 gap-6 flex-1 min-h-0 overflow-hidden">
         <div className="col-span-8 flex flex-col gap-6 h-full overflow-y-auto custom-scrollbar pr-2 pb-6">
-          {/* Twitch Embed */}
+          {/* Twitch Embed (pauses when window is minimized/hidden so background video never consumes CPU) */}
           <div className="min-h-[500px] flex-1 bg-black rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden relative shadow-2xl group shrink-0">
-            <webview
-              src={`https://player.twitch.tv/?channel=${activeChannel}&parent=localhost`}
-              className="w-full h-full"
-              allowpopups="true"
-            ></webview>
+            {!isDocHidden ? (
+              <webview
+                key={activeChannel}
+                src={`https://player.twitch.tv/?channel=${activeChannel}&parent=localhost`}
+                className="w-full h-full"
+                allowpopups="true"
+              ></webview>
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-xs font-bold uppercase tracking-widest text-white/40">
+                Stream en pause (fenêtre réduite)
+              </div>
+            )}
 
             {/* Overlay Controls */}
             <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button className="px-3 py-1 bg-black/5 dark:bg-black/80 hover:bg-black text-gray-900 dark:text-gray-100 text-xs font-bold rounded border border-gray-200 dark:border-white/10 backdrop-blur-md flex items-center gap-2" onClick={() => setActiveChannel('riotgames')}>
+              <button
+                className="px-3 py-1 bg-black/5 dark:bg-black/80 hover:bg-black text-gray-900 dark:text-gray-100 text-xs font-bold rounded border border-gray-200 dark:border-white/10 backdrop-blur-md flex items-center gap-2"
+                onClick={() => {
+                  const idx = channels.findIndex(c => c.id === activeChannel);
+                  const nextChannel = channels.length > 0
+                    ? (channels[(idx + 1) % channels.length]?.id || 'riotgames')
+                    : 'riotgames';
+                  hasManualChannelRef.current = true;
+                  if (typeof window !== 'undefined') window.__oracleManualTwitchChannel = nextChannel;
+                  setActiveChannel(nextChannel);
+                }}
+              >
                 <RefreshCw size={12} /> {t('switch_source')}
               </button>
             </div>
@@ -16409,7 +16581,11 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
               {channels.map(c => (
                 <button
                   key={c.id}
-                  onClick={() => setActiveChannel(c.id)}
+                  onClick={() => {
+                    hasManualChannelRef.current = true;
+                    if (typeof window !== 'undefined') window.__oracleManualTwitchChannel = c.id;
+                    setActiveChannel(c.id);
+                  }}
                   className={cn(
                     "h-[70%] min-w-[160px] rounded-xl flex flex-col justify-center px-4 border transition-all relative overflow-hidden shrink-0",
                     activeChannel === c.id ? "bg-white/10 border-accent-primary shadow-[0_0_15px_rgba(var(--accent-primary-rgb),0.3)]" : "bg-white dark:bg-white/5 border-transparent hover:bg-white/10"
@@ -16779,6 +16955,10 @@ function EsportsTeamProfile({
     const directId = acc?.riotId || player.searchFallback?.name || player.id;
     const extraMeta = {
       skipLcu: true,
+      proName: player.id,
+      teamName: displayName,
+      soloqAccounts: Array.isArray(player.soloqAccounts) ? player.soloqAccounts : [],
+      manualAccountPick: Boolean(chosenAccount),
       ...(acc?.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0 } : {})
     };
 
@@ -17045,7 +17225,7 @@ function EsportsTeamProfile({
                     const soloqLabel = primaryAcc?.riotId || player.id;
                     const soloqServer = primaryAcc?.region || data.homeServer || 'EUW';
                     const rankText = formatShortRank(primaryAcc);
-                    const altAccounts = Array.isArray(player.soloqAccounts) ? player.soloqAccounts.slice(1, 3) : [];
+                    const altAccounts = Array.isArray(player.soloqAccounts) ? player.soloqAccounts.slice(1, 4) : [];
                     return (
                       <div
                         key={`${player.id}-${i}`}

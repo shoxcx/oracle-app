@@ -7,11 +7,18 @@ function downsampleTo16k(input, inputRate) {
   const outLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(outLen);
   for (let i = 0; i < outLen; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
-    let sum = 0;
-    for (let j = start; j < end; j++) sum += input[j];
-    out[i] = sum / (end - start);
+    const center = (i + 0.5) * ratio;
+    const start = Math.max(0, Math.floor(center - ratio * 0.75));
+    const end = Math.min(input.length, Math.ceil(center + ratio * 0.75));
+    let weighted = 0;
+    let wSum = 0;
+    for (let j = start; j < end; j++) {
+      const dist = Math.abs(j + 0.5 - center) / (ratio * 0.85);
+      const w = Math.max(0.1, 1 - dist);
+      weighted += input[j] * w;
+      wSum += w;
+    }
+    out[i] = wSum > 0 ? (weighted / wSum) : 0;
   }
   return out;
 }
@@ -34,7 +41,8 @@ function isStopPhrase(norm) {
   if (/\b(?:stop|stope|arrete|arretez|coupe)\s+(?:oracles?|horacles?|auracles?|ora[ck]\w*)\b/i.test(norm)) {
     return true;
   }
-  return words.length <= 4 && /\b(?:stop|stope|arrete|arretez|silence|chut|tais\s*toi|ta\s*gueule|ferme\s*la|coupe|ca\s+suffit)\b/i.test(norm);
+  return (words.length <= 3 && /\b(?:stop|stope|arrete|arretez|silence|chut|tais\s*toi|ta\s*gueule|ferme\s*la|coupe|ca\s+suffit)\b/i.test(norm))
+    || (words.length <= 7 && /^(?:ok\s+|eh\s+|stp\s+|merci\s+)?(?:stop|stope|arrete|arretez|silence|chut|tais\s*toi|ta\s*gueule|ferme\s*la|coupe|ca\s+suffit)\b/i.test(norm));
 }
 
 function editDistAtMostOne(a, b) {
@@ -68,32 +76,52 @@ function phoneticOracleSkeleton(word) {
 const COMMON_NON_WAKE_WORDS = new Set([
   'merci', 'bonjour', 'salut', 'oui', 'non', 'd accord', 'ok', 'allo', 'coucou', 'pardon',
   'alors', 'moral', 'morale', 'royal', 'royale', 'vocal', 'vocale', 'total', 'totale',
-  'local', 'locale', 'normal', 'normale', 'final', 'finale', 'egal', 'ideal', 'canal', 'journal'
+  'local', 'locale', 'normal', 'normale', 'final', 'finale', 'egal', 'ideal', 'canal', 'journal',
+  'oral', 'orale', 'horaire', 'aurore', 'oreille', 'orel', 'aurait', 'aura', 'auras', 'auront'
 ]);
 
-function isPhoneticOracleWake(norm) {
-  const words = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
-  if (words.length === 0 || words.length > 3) return false;
-  if (COMMON_NON_WAKE_WORDS.has(words.join(' '))) return false;
-  for (const w of words) {
+const WAKE_RE = /(?:^|[^a-z0-9])(oracles?|horacles?|auracles?|oracule?s?|orak[el]*s?|oraqu[el]*s?|ora\s*cl\w*|orac\s*l\w*|orac[ea]l\w*|aurac\w*|horac\w*|portacl\w*|pouracl\w*|y?orac\w*|aracl\w*|eracl\w*|iracl\w*|aurale?s?|horale?s?|aur[e]l+e?s?|oaxl\w*|ohak|yorechl\w*|(?:d[iy]s?|dix|et)\s*oracl\w*|o'?\s*ra\s*cl\w*|o[uh]*[,\s]+(?:a[,\s]+)?cl\w*|oh?[,\s]+(?:ra\s*cl\w*|h?acl\w*|rac)|(?:aux?|eau|ou|pour)[,\s]+(?:ra\s*cl\w*|h?acl\w*|racc?[ul]\w*|rac)|(?:d[' ]*y\s*)?aura[,\s]+a?cl\w*|a\s+ra\s*cl\w*|on\s+ra\s*cl\w*|l'?\s*oracl\w*|racc(?:ul|l)\w*)(?=$|[^a-z0-9])/i;
+
+function matchWakePhrase(clean, norm) {
+  const regexMatch = norm.match(WAKE_RE);
+  if (regexMatch) {
+    const token = regexMatch[1];
+    const tokenStart = (regexMatch.index || 0) + regexMatch[0].indexOf(token);
+    const remainder = clean.slice(tokenStart + token.length).replace(/^[\s,.:;!?-]+/, '').trim();
+    return { matched: true, remainder };
+  }
+
+  // Fallback for Whisper phonetic distortions anywhere in the first 2 tokens (even inside long sentences!)
+  const clipped = norm.match(/^\s*(racl[ea]?s?|aurore|orac|ora|aural[es]?|horac\w*|aurac\w*|y?orac\w*|oraqu\w*|oaxl\w*|ohak|yorechl\w*|d\s*y\s*ora\w*|eh?\s+ora\w*|dis\s+racl\w*|hey\s+racl\w*|ok\s+racl\w*)(?:\s*[,.!?-]+\s*|\s+|$)/i);
+  if (clipped) {
+    const remainder = clean.slice((clipped.index || 0) + clipped[0].length).replace(/^[\s,.:;!?-]+/, '').trim();
+    return { matched: true, remainder };
+  }
+
+  // Phonetic skeleton check on word[0..1] OR bigram word[0]+word[1] regardless of sentence length
+  const rawTokens = clean.split(/\s+/).filter(Boolean);
+  const normWords = rawTokens.map(w => normalizeFrench(w).replace(/[^a-z0-9]/g, ''));
+  for (let i = 0; i < Math.min(3, normWords.length); i++) {
+    const w = normWords[i];
     if (w.length < 3 || COMMON_NON_WAKE_WORDS.has(w)) continue;
     const sk = phoneticOracleSkeleton(w);
-    if (editDistAtMostOne(sk, 'orakl') || editDistAtMostOne(sk, 'orak')
-      || (w.length >= 4 && (editDistAtMostOne(sk, 'orel') || editDistAtMostOne(sk, 'oral')))) {
-      return true;
+    if (editDistAtMostOne(sk, 'orakl') || (w.length >= 4 && editDistAtMostOne(sk, 'orak')) || (w.length >= 5 && editDistAtMostOne(sk, 'orel'))) {
+      return { matched: true, remainder: rawTokens.slice(i + 1).join(' ').replace(/^[\s,.:;!?-]+/, '').trim() };
     }
   }
-  if (words.length >= 2) {
-    const joined = phoneticOracleSkeleton(words[0] + words[1]);
-    if (editDistAtMostOne(joined, 'orakl') || editDistAtMostOne(joined, 'orak')) return true;
+  if (normWords.length >= 2) {
+    const joined = phoneticOracleSkeleton(normWords[0] + normWords[1]);
+    if ((normWords[0].length + normWords[1].length) >= 4 && (editDistAtMostOne(joined, 'orakl') || editDistAtMostOne(joined, 'orak'))) {
+      return { matched: true, remainder: rawTokens.slice(2).join(' ').replace(/^[\s,.:;!?-]+/, '').trim() };
+    }
   }
-  return false;
+  return { matched: false, remainder: '' };
 }
 
 function isWhisperNoiseHallucination(norm) {
   const cleanAlpha = norm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleanAlpha || cleanAlpha.length < 3) return true;
-  if (/^(sous titr\w*|merci d avoir|merci beaucoup|merci|je vous remercie|amara|bye bye|au revoir|bon app\w*|bon a bientot|c est parti|oui|non|ah|oh|uh|euh+|hm+|hum+|bip|bon|ben|voila|et voila|d accord|allo|hein)$/i.test(cleanAlpha)) {
+  if (/^(sous titr\w*|merci d avoir|merci pour votre|merci beaucoup|merci|je vous remercie|amara|abonnez vous|n oubliez pas|a bientot|bye bye|au revoir|bon app\w*|bon a bientot|c est parti|musique|applaudissements|rire|oui|non|ah|oh|uh|euh+|hm+|hum+|bip|bon|ben|voila|et voila|d accord|allo|hein)$/i.test(cleanAlpha)) {
     return true;
   }
   return false;
@@ -142,6 +170,8 @@ export function VoiceOverlay() {
   const activeAudioRef = useRef(null);
   const inputDeviceIdRef = useRef('');
   const outputDeviceIdRef = useRef('');
+  const sensitivityRef = useRef(1);
+  const audioCtxRef = useRef(null);
   const heardHintTimerRef = useRef(null);
   const requestSeqRef = useRef(0);
   const jobIdRef = useRef(0);
@@ -152,6 +182,7 @@ export function VoiceOverlay() {
   const pendingFinalIdleAudioRef = useRef(null);
   const inSpeechRef = useRef(false);
   const useNativeSttRef = useRef(false);
+  const nativeEngineRef = useRef('whisper');
   const pendingJobsRef = useRef(new Map());
   const voiceDragRef = useRef({ down: false, dragging: false, moved: false, startX: 0, startY: 0 });
   const inConversationRef = useRef(false);
@@ -205,6 +236,7 @@ export function VoiceOverlay() {
     inSpeechRef.current = false;
     if (listenTimeoutRef.current) clearTimeout(listenTimeoutRef.current);
     if (clearPanelTimerRef.current) clearTimeout(clearPanelTimerRef.current);
+    try { window.ipcRenderer?.send('voice:stt-stream-reset'); } catch {}
     stopAudioPlaybackOnly();
     setMicHearing(false);
     setIsSpeaking(false);
@@ -414,7 +446,7 @@ export function VoiceOverlay() {
           }
         }, { once: true });
 
-        setTimeout(() => { if (!startedAudio) cleanup(false); }, 4500);
+        setTimeout(() => { if (!startedAudio) cleanup(false); }, 1500);
       });
     };
 
@@ -477,7 +509,7 @@ export function VoiceOverlay() {
   }, []);
 
   const askOracleQuestion = useCallback(async (rawQuestion, options = {}) => {
-    const cleanQ = String(rawQuestion || '').trim();
+    let cleanQ = String(rawQuestion || '').trim();
     if (!cleanQ) return;
     const fromBargeIn = Boolean(options?.fromBargeIn);
     const wasConversation = Boolean(options?.wasConversation || inConversationRef.current);
@@ -496,12 +528,35 @@ export function VoiceOverlay() {
 
     try {
       if (!window.ipcRenderer) throw new Error('IPC indisponible');
+
+      // When wake detector (whisper-base) caught "Oracle + full question", upgrade question accuracy with whisper-small before answering
+      if (options?.upgradeWithSmall && options?.audioMerged && useNativeSttRef.current) {
+        const merged = options.audioMerged;
+        const audioBytes = new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
+        const hqRes = await window.ipcRenderer.invoke('voice:stt-transcribe', {
+          id: ++jobIdRef.current,
+          audioBytes,
+          mode: 'question'
+        }).catch(() => null);
+        if (seq !== requestSeqRef.current) return;
+        const hqRaw = String(hqRes?.text || '').trim();
+        if (hqRes?.ok && hqRaw) {
+          const hqWake = matchWakePhrase(hqRaw, normalizeFrench(hqRaw));
+          const refined = (hqWake.matched && hqWake.remainder ? hqWake.remainder : hqRaw.replace(/^(?:dis\s+|hey\s+)?(?:oracles?|horacles?|auracles?)[\s,.:;!?-]*/i, '')).trim();
+          const refinedAlpha = normalizeFrench(refined).replace(/[^a-z0-9\s]/g, '').trim();
+          if (refinedAlpha.length >= 4) {
+            cleanQ = refined;
+            setTranscript(cleanQ);
+          }
+        }
+      }
+
       const res = await window.ipcRenderer.invoke('voice:ask-lol', cleanQ);
       if (seq !== requestSeqRef.current) return;
       if (res?.inScope === false) {
         const wordCount = normalizeFrench(cleanQ).replace(/[^a-z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean).length;
-        // Transparent whisper-small rescue when fast whisper-base missed an unfamiliar term
-        if (!options?.hqRetried && !fromBargeIn && options?.audioMerged && useNativeSttRef.current && wordCount >= 2) {
+        // Transparent whisper-small rescue if fallback hasn't run yet
+        if (!options?.upgradeWithSmall && !options?.hqRetried && !fromBargeIn && options?.audioMerged && useNativeSttRef.current && wordCount >= 2) {
           const merged = options.audioMerged;
           const audioBytes = new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength);
           const hqRes = await window.ipcRenderer.invoke('voice:stt-transcribe', {
@@ -561,6 +616,7 @@ export function VoiceOverlay() {
       resetVadRef.current = true;
       pendingFinalIdleAudioRef.current = null;
       ignoreMicUntilRef.current = Date.now() + 260;
+      try { window.ipcRenderer?.send('voice:stt-stream-reset'); } catch {}
     } else {
       if (!inSpeechRef.current) {
         resetVadRef.current = true;
@@ -606,30 +662,31 @@ export function VoiceOverlay() {
       return;
     }
 
-    // Wake-word "Oracle" (covers French Whisper phonetic variants)
-    const wakeRe = /(?:^|[^a-z0-9])(oracles?|horacles?|auracles?|oracule?s?|orak[el]*s?|oraqu[el]*s?|ora\s*cl\w*|orac\s*l\w*|orac[ea]l\w*|orac|aurac\w*|horac\w*|y?orac\w*|aracl\w*|eracl\w*|iracl\w*|aurale?s?|horale?s?|aur[e]l+e?s?|oaxl\w*|ohak|yorechl\w*|d[iy]s?\s*oracl\w*|o'?\s*ra\s*cl\w*|o[uh]*[,\s]+(?:a[,\s]+)?cl\w*|oh?[,\s]+(?:ra\s*cl\w*|h?acl\w*|rac)|(?:aux?|eau|ou|pour)[,\s]+(?:ra\s*cl\w*|h?acl\w*|racc?[ul]\w*|rac)|(?:d[' ]*y\s*)?aura[,\s]+a?cl\w*|a\s+ra\s*cl\w*|on\s+ra\s*cl\w*|l'?\s*oracl\w*|oral[es]?|orel+|oreille|oreal|au\s*rale|racc(?:ul|l)\w*)(?=$|[^a-z0-9])/i;
-    let wakeMatch = norm.match(wakeRe);
-    if (!wakeMatch && !awaitingQuestionRef.current) {
-      // Catch standalone clipped/phonetic Whisper French transcriptions of "Oracle"
-      const clipped = norm.match(/^\s*(racl[ea]?s?|aurore|orac|ora|aura|oha|aural[es]?|horac\w*|aurac\w*|y?orac\w*|oraqu\w*|oaxl\w*|ohak|yorechl\w*|d\s*y\s*ora\w*|eh?\s+ora\w*|t\s*aura(?:\s+ete)?|d\s*y\s*aura(?:\s*t\s*il)?|aura\s*t\s*il|bon\s+a\s+t\s*y|bonne\s+hauteur|bon\s+hop|dehors\s+a\s+ti|dehors\s+tiens|dis\s+racl\w*|hey\s+racl\w*|ok\s+racl\w*)\s*[.!?]*$/i);
-      if (clipped) wakeMatch = clipped;
-      else if (isPhoneticOracleWake(norm)) {
-        activateListeningMode({ fromVoice: true });
-        return;
-      }
-    }
-    if (wakeMatch) {
-      const token = wakeMatch[1];
-      const tokenStart = (wakeMatch.index || 0) + wakeMatch[0].indexOf(token);
-      const remainder = clean.slice(tokenStart + token.length).replace(/^[\s,.:;!?-]+/, '').trim();
+    // Wake-word "Oracle" (regex + French phonetic skeleton matcher across any length sentence)
+    const wakeInfo = matchWakePhrase(clean, norm);
+    if (wakeInfo.matched) {
+      const remainder = wakeInfo.remainder;
       const remAlpha = normalizeFrench(remainder).replace(/[^a-z0-9\s]/g, '').trim();
-      // Never submit a truncated mid-speech question while the user is still talking; wait for the full utterance
-      if (meta?.isMidCheck && (inSpeechRef.current || remAlpha.length >= 3)) {
+      // If she was speaking TTS and heard "Oracle" mid-speech, cut her audio immediately so she hears the rest cleanly
+      if (meta?.isMidCheck) {
+        if (isSpeakingRef.current) {
+          requestSeqRef.current += 1;
+          isSpeakingRef.current = false;
+          setIsSpeaking(false);
+          stopAudioPlaybackOnly();
+          awaitingQuestionRef.current = true;
+          inConversationRef.current = true;
+          setStatus('listening');
+        }
         return;
       }
       if (remAlpha.length >= 5) {
         queuedQuestionsRef.current = [];
-        askOracleQuestion(remainder, { audioMerged: meta?.audioMerged, wasConversation: inConversationRef.current });
+        askOracleQuestion(remainder, {
+          audioMerged: meta?.audioMerged,
+          wasConversation: inConversationRef.current,
+          upgradeWithSmall: meta?.mode === 'wake'
+        });
       } else {
         queuedQuestionsRef.current = [];
         activateListeningMode({ fromVoice: true });
@@ -661,7 +718,7 @@ export function VoiceOverlay() {
     } else if (alpha.length >= 4) {
       showHeardHint(clean);
     }
-  }, [activateListeningMode, askOracleQuestion, showHeardHint, stopEverythingNow]);
+  }, [activateListeningMode, askOracleQuestion, showHeardHint, stopAudioPlaybackOnly, stopEverythingNow]);
 
   useEffect(() => {
     document.body.style.backgroundColor = 'transparent';
@@ -678,7 +735,7 @@ export function VoiceOverlay() {
     publishRects();
     const mo = new MutationObserver(() => publishRects());
     mo.observe(document.body, { childList: true, subtree: true, attributes: true });
-    const rectIv = setInterval(publishRects, 250);
+    window.addEventListener('resize', publishRects);
     let lastIgnoring = null;
     const syncMouseIgnore = (e) => {
       if (voiceDragRef.current.dragging) return;
@@ -728,7 +785,7 @@ export function VoiceOverlay() {
     window.ipcRenderer.on('overlay:force-end-drag', endVoiceDrag);
     return () => {
       mo.disconnect();
-      clearInterval(rectIv);
+      window.removeEventListener('resize', publishRects);
       window.removeEventListener('pointermove', syncMouseIgnore, true);
       window.removeEventListener('mousemove', syncMouseIgnore, true);
       window.removeEventListener('pointerover', syncMouseIgnore, true);
@@ -827,9 +884,10 @@ export function VoiceOverlay() {
       worker.postMessage({ type: 'init', wasmBaseUrl });
     };
 
-    const onNativeReady = () => {
+    const onNativeReady = (_ev, data) => {
       if (cancelled) return;
       useNativeSttRef.current = true;
+      nativeEngineRef.current = data?.engine || 'whisper';
       setModelReady(true);
       if (statusRef.current === 'error') {
         setErrorMsg('');
@@ -840,7 +898,54 @@ export function VoiceOverlay() {
     const onNativeError = () => {
       if (cancelled) return;
       useNativeSttRef.current = false;
+      nativeEngineRef.current = 'wasm';
       initWasmWorker();
+    };
+
+    const onNativeStreamEvent = (_ev, msg) => {
+      if (cancelled || mutedRef.current || !msg) return;
+      if (msg.type === 'vad') {
+        setMicHearing(Boolean(msg.active));
+        if (msg.active && awaitingQuestionRef.current && listenTimeoutRef.current) {
+          clearTimeout(listenTimeoutRef.current);
+          listenTimeoutRef.current = setTimeout(() => {
+            if (awaitingQuestionRef.current) {
+              awaitingQuestionRef.current = false;
+              inConversationRef.current = false;
+              setStatus('idle');
+              scheduleClearPanel(1500);
+            }
+          }, 9000);
+        }
+        return;
+      }
+      if (msg.type === 'partial' && msg.text) {
+        const clean = String(msg.text).normalize('NFC').trim();
+        const norm = normalizeFrench(clean);
+        if (isStopPhrase(norm)) {
+          try { window.ipcRenderer?.send('voice:stt-stream-reset'); } catch {}
+          stopEverythingNow();
+          return;
+        }
+        if (isSpeakingRef.current && matchWakePhrase(clean, norm).matched) {
+          requestSeqRef.current += 1;
+          isSpeakingRef.current = false;
+          setIsSpeaking(false);
+          stopAudioPlaybackOnly();
+          awaitingQuestionRef.current = true;
+          inConversationRef.current = true;
+          setStatus('listening');
+          return;
+        }
+        if (awaitingQuestionRef.current && clean.length >= 2) {
+          setTranscript(clean);
+        }
+        return;
+      }
+      if (msg.type === 'final' && msg.text) {
+        if (Date.now() < ignoreMicUntilRef.current) return;
+        handleTranscriptText(msg.text, { mode: 'sherpa', isBargeIn: isSpeakingRef.current });
+      }
     };
 
     const initSttEngine = async () => {
@@ -851,7 +956,8 @@ export function VoiceOverlay() {
           if (cancelled) return;
           if (res?.ok) {
             useNativeSttRef.current = true;
-            if (res.ready) onNativeReady();
+            if (res.engine) nativeEngineRef.current = res.engine;
+            if (res.ready) onNativeReady(null, { engine: res.engine });
             return;
           }
         } catch {}
@@ -870,6 +976,7 @@ export function VoiceOverlay() {
       try { muteGain?.disconnect(); } catch {}
       try { audioCtx?.close(); } catch {}
       try { stream?.getTracks().forEach(tr => tr.stop()); } catch {}
+      audioCtxRef.current = null;
       processor = null; highpassFilter = null; source = null; muteGain = null; audioCtx = null; stream = null;
     };
 
@@ -882,14 +989,18 @@ export function VoiceOverlay() {
           scheduleClearPanel(5000);
           return;
         }
-        // Disable WebRTC AEC/NS so Windows gaming/USB headsets aren't attenuated before saying "Oracle"; keyboard clicks are rejected by sustainedFrames
-        const baseConstraints = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: true };
+        // WebRTC AEC + NS isolate the user's voice from speakers (TTS) and background PC/room noise
+        const baseConstraints = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: preferredMicId ? { ...baseConstraints, deviceId: { exact: preferredMicId } } : baseConstraints
           });
         } catch {
-          stream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: baseConstraints });
+          } catch {
+            stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, autoGainControl: true } });
+          }
         }
         if (cancelled) {
           stream.getTracks().forEach(tr => tr.stop());
@@ -905,7 +1016,10 @@ export function VoiceOverlay() {
         }
         const Ctx = window.AudioContext || window.webkitAudioContext;
         audioCtx = new Ctx();
-        if (audioCtx.state === 'suspended') {
+        audioCtxRef.current = audioCtx;
+        if (mutedRef.current) {
+          await audioCtx.suspend().catch(() => {});
+        } else if (audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => {});
         }
         lastAudioCbAt = Date.now();
@@ -923,9 +1037,16 @@ export function VoiceOverlay() {
         source = audioCtx.createMediaStreamSource(stream);
         highpassFilter = audioCtx.createBiquadFilter();
         highpassFilter.type = 'highpass';
-        highpassFilter.frequency.value = 85;
+        highpassFilter.frequency.value = 95;
         highpassFilter.Q.value = 0.7;
-        processor = audioCtx.createScriptProcessor(4096, 1, 1);
+        // 2048 samples (~42ms at 48kHz) halves voice-onset latency compared to 4096 while keeping low CPU load
+        processor = audioCtx.createScriptProcessor(2048, 1, 1);
+
+        // Simple 1-pole speech-band filter coefficients (~280Hz..3300Hz) for crisp VAD without coloring Whisper audio
+        const sr = audioCtx.sampleRate || 48000;
+        const hpAlpha = Math.exp(-2 * Math.PI * 280 / sr);
+        const lpAlpha = Math.exp(-2 * Math.PI * 3300 / sr);
+        let vadHpPrevX = 0, vadHpPrevY = 0, vadLpPrev = 0;
 
         let preRoll = [];
         let speechChunks = [];
@@ -936,13 +1057,44 @@ export function VoiceOverlay() {
         let speechStartAt = 0;
         let lastMidCheckAt = 0;
         let lastMeterUiAt = 0;
-        let noiseFloor = 0.0012;
-        const calibrateUntil = Date.now() + 450;
+        let noiseFloor = 0.0009;
+        const calibrateUntil = Date.now() + 420;
+        let streamBatch = [];
+        let streamBatchSamples = 0;
 
         processor.onaudioprocess = (e) => {
           if (cancelled || mutedRef.current) return;
           lastAudioCbAt = Date.now();
           const now = lastAudioCbAt;
+          const raw = e.inputBuffer.getChannelData(0);
+
+          // Fast path when Sherpa-ONNX streaming + Silero VAD is active: stream raw 16kHz batches directly with <0.5% CPU
+          if (useNativeSttRef.current && nativeEngineRef.current === 'sherpa' && window.ipcRenderer) {
+            if ((hoveredRef.current || awaitingQuestionRef.current) && now - lastMeterUiAt > 90) {
+              lastMeterUiAt = now;
+              let s = 0;
+              for (let i = 0; i < raw.length; i += 4) s += raw[i] * raw[i];
+              const mRms = Math.sqrt(s / Math.max(1, Math.ceil(raw.length / 4)));
+              setMicLevel(Math.min(100, Math.round(mRms * 2400)));
+            }
+            if (now < ignoreMicUntilRef.current) return;
+            const c16 = downsampleTo16k(raw, sr);
+            streamBatch.push(c16);
+            streamBatchSamples += c16.length;
+            if (streamBatchSamples >= 1280) {
+              const out = new Float32Array(streamBatchSamples);
+              let off = 0;
+              for (const part of streamBatch) {
+                out.set(part, off);
+                off += part.length;
+              }
+              streamBatch = [];
+              streamBatchSamples = 0;
+              const u8 = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+              window.ipcRenderer.send('voice:stt-stream-chunk', { audioBytes: u8 });
+            }
+            return;
+          }
 
           if (resetVadRef.current) {
             resetVadRef.current = false;
@@ -955,52 +1107,60 @@ export function VoiceOverlay() {
             setMicHearing(false);
           }
 
-          const raw = e.inputBuffer.getChannelData(0);
           let sumSq = 0;
+          let bandSumSq = 0;
           let peakAbs = 0;
           for (let i = 0; i < raw.length; i++) {
             const v = raw[i];
             const a = v < 0 ? -v : v;
             if (a > peakAbs) peakAbs = a;
             sumSq += v * v;
+            const hp = hpAlpha * (vadHpPrevY + v - vadHpPrevX);
+            vadHpPrevX = v;
+            vadHpPrevY = hp;
+            const bp = lpAlpha * vadLpPrev + (1 - lpAlpha) * hp;
+            vadLpPrev = bp;
+            bandSumSq += bp * bp;
           }
           const rms = Math.sqrt(sumSq / Math.max(1, raw.length));
-          if ((hoveredRef.current || awaitingQuestionRef.current) && now - lastMeterUiAt > 100) {
+          const bandRms = Math.sqrt(bandSumSq / Math.max(1, raw.length));
+          if ((hoveredRef.current || awaitingQuestionRef.current) && now - lastMeterUiAt > 90) {
             lastMeterUiAt = now;
             setMicLevel(Math.min(100, Math.round(rms * 2400)));
           }
 
-          const chunk16 = downsampleTo16k(new Float32Array(raw), audioCtx.sampleRate);
+          const chunk16 = downsampleTo16k(raw, sr);
 
           if (now < ignoreMicUntilRef.current) {
             return;
           }
 
-          // Warm calibration at stream start so constant room/PC noise sets noiseFloor instead of latching inSpeech
+          // Warm calibration at stream start using speech-band energy
           if (now < calibrateUntil && !isSpeakingRef.current && !awaitingQuestionRef.current) {
-            noiseFloor = Math.max(0.0005, Math.min(0.015, noiseFloor * 0.65 + rms * 0.35));
+            noiseFloor = Math.max(0.0004, Math.min(0.012, noiseFloor * 0.65 + bandRms * 0.35));
             preRoll.push(chunk16);
-            if (preRoll.length > 3) preRoll.shift();
+            if (preRoll.length > 12) preRoll.shift();
             return;
           }
 
-          // Continuous adaptive noise floor: drops immediately on quiet frames, and unsticks quickly if ambient hiss held inSpeech open
+          // Continuous adaptive speech-band noise floor
           if (!isSpeakingRef.current) {
-            if (rms < noiseFloor) {
-              noiseFloor = Math.max(0.0005, noiseFloor * 0.85 + rms * 0.15);
+            if (bandRms < noiseFloor) {
+              noiseFloor = Math.max(0.0004, noiseFloor * 0.85 + bandRms * 0.15);
             } else if (!inSpeech) {
-              noiseFloor = Math.max(0.0005, Math.min(0.010, noiseFloor * 0.94 + Math.min(rms, 0.015) * 0.06));
-            } else if ((now - speechStartAt) > 2000) {
-              noiseFloor = Math.max(0.0005, Math.min(0.015, noiseFloor * 0.94 + Math.min(rms, 0.02) * 0.06));
+              noiseFloor = Math.max(0.0004, Math.min(0.009, noiseFloor * 0.94 + Math.min(bandRms, 0.012) * 0.06));
+            } else if ((now - speechStartAt) > 2200) {
+              noiseFloor = Math.max(0.0004, Math.min(0.012, noiseFloor * 0.94 + Math.min(bandRms, 0.016) * 0.06));
             }
           }
 
-          const rmsThresh = isSpeakingRef.current
-            ? Math.max(0.0085, noiseFloor * 3.5)
-            : Math.max(0.0042, Math.min(0.020, noiseFloor * 2.6));
+          const sensScale = Math.max(0.45, Math.min(1.9, Number(sensitivityRef.current) || 1));
+          const baseFloor = (isSpeakingRef.current
+            ? Math.max(0.0055, noiseFloor * 3.1)
+            : Math.max(0.0024, Math.min(0.016, noiseFloor * 2.4))) * sensScale;
           const crest = rms > 0.0001 ? (peakAbs / rms) : 99;
-          const voiced = rms > rmsThresh;
-          const isSustainedVowel = voiced && crest < 8.0;
+          const voiced = bandRms > baseFloor || (rms > baseFloor * 1.45 && crest < 6.5);
+          const isSustainedVowel = voiced && crest < 7.5;
 
           const dispatchAudio = (arrList, options = {}) => {
             const stopCheckOnly = Boolean(options?.stopCheckOnly);
@@ -1023,7 +1183,7 @@ export function VoiceOverlay() {
               offset += c.length;
             }
             const id = ++jobIdRef.current;
-            const mode = stopCheckOnly ? 'stop' : (isIdleJob ? 'wake' : 'question');
+            const mode = stopCheckOnly ? 'stop' : ((isIdleJob || isMidCheck) ? 'wake' : 'question');
             const meta = {
               stopCheckOnly,
               isIdleJob,
@@ -1102,18 +1262,18 @@ export function VoiceOverlay() {
               }, 9000);
             }
 
-            // Rolling stop-phrase check during TTS playback
-            if (isSpeakingRef.current && voicedFramesTotal >= 3 && sustainedFrames >= 1 && (now - lastMidCheckAt) > 1050) {
+            // Rolling stop & "Oracle" wake barge-in check during TTS playback
+            if (isSpeakingRef.current && voicedFramesTotal >= 4 && sustainedFrames >= 2 && (now - lastMidCheckAt) > 780) {
               lastMidCheckAt = now;
-              dispatchAudio(speechChunks.slice(-20), { stopCheckOnly: true, isMidCheck: true });
+              dispatchAudio(speechChunks.slice(-36), { stopCheckOnly: false, isMidCheck: true, isBargeIn: true });
             }
-            const maxUtteranceMs = awaitingQuestionRef.current ? 9000 : 5000;
+            const maxUtteranceMs = awaitingQuestionRef.current ? 9500 : 6000;
             if ((now - speechStartAt) > maxUtteranceMs) {
               inSpeech = false;
               inSpeechRef.current = false;
               const okFrames = awaitingQuestionRef.current
-                ? (voicedFramesTotal >= 2 && sustainedFrames >= 1)
-                : (voicedFramesTotal >= 3 && sustainedFrames >= 2);
+                ? (voicedFramesTotal >= 3 && sustainedFrames >= 2)
+                : (voicedFramesTotal >= 4 && sustainedFrames >= 2);
               voicedFramesTotal = 0;
               sustainedFrames = 0;
               setMicHearing(false);
@@ -1123,15 +1283,15 @@ export function VoiceOverlay() {
             }
           } else if (inSpeech) {
             speechChunks.push(chunk16);
-            // Fast 300ms commit on brief idle wake calls ("Oracle"), slightly longer once asking full multi-clause questions
+            // Snappy 240ms commit on brief wake calls ("Oracle"), longer once asking full multi-clause questions
             const spokenSoFarMs = now - speechStartAt;
-            const silenceCommitMs = awaitingQuestionRef.current ? 600 : (spokenSoFarMs > 1200 ? 520 : 300);
+            const silenceCommitMs = awaitingQuestionRef.current ? 520 : (spokenSoFarMs > 1050 ? 480 : 240);
             if ((now - lastVoiceAt) >= silenceCommitMs) {
               inSpeech = false;
               inSpeechRef.current = false;
               const okFrames = awaitingQuestionRef.current
-                ? (voicedFramesTotal >= 2 && sustainedFrames >= 1)
-                : (voicedFramesTotal >= 3 && sustainedFrames >= 2);
+                ? (voicedFramesTotal >= 3 && sustainedFrames >= 2)
+                : (voicedFramesTotal >= 4 && sustainedFrames >= 2);
               voicedFramesTotal = 0;
               sustainedFrames = 0;
               setMicHearing(false);
@@ -1141,7 +1301,7 @@ export function VoiceOverlay() {
             }
           } else {
             preRoll.push(chunk16);
-            if (preRoll.length > 3) preRoll.shift();
+            if (preRoll.length > 12) preRoll.shift();
           }
         };
 
@@ -1170,6 +1330,7 @@ export function VoiceOverlay() {
           if (cancelled) return;
           if (s?.voiceInputDeviceId) inputDeviceIdRef.current = s.voiceInputDeviceId;
           if (s?.voiceOutputDeviceId) outputDeviceIdRef.current = s.voiceOutputDeviceId;
+          if (s?.voiceSensitivity !== undefined) sensitivityRef.current = Number(s.voiceSensitivity) || 1;
         } catch {}
       }
       if (!cancelled) await startAudio(inputDeviceIdRef.current);
@@ -1188,6 +1349,7 @@ export function VoiceOverlay() {
       const nextIn = data.voiceInputDeviceId || '';
       const nextOut = data.voiceOutputDeviceId || '';
       outputDeviceIdRef.current = nextOut;
+      if (data.voiceSensitivity !== undefined) sensitivityRef.current = Number(data.voiceSensitivity) || 1;
       if (nextIn !== inputDeviceIdRef.current) {
         inputDeviceIdRef.current = nextIn;
         startAudio(nextIn);
@@ -1197,6 +1359,7 @@ export function VoiceOverlay() {
       window.ipcRenderer.on('voice:settings-updated', onSettingsUpdated);
       window.ipcRenderer.on('voice:stt-ready', onNativeReady);
       window.ipcRenderer.on('voice:stt-error', onNativeError);
+      window.ipcRenderer.on('voice:stt-stream-event', onNativeStreamEvent);
     }
 
     return () => {
@@ -1208,12 +1371,23 @@ export function VoiceOverlay() {
         window.ipcRenderer.removeListener('voice:settings-updated', onSettingsUpdated);
         window.ipcRenderer.removeListener('voice:stt-ready', onNativeReady);
         window.ipcRenderer.removeListener('voice:stt-error', onNativeError);
+        window.ipcRenderer.removeListener('voice:stt-stream-event', onNativeStreamEvent);
       }
       teardownAudio();
       try { worker?.terminate(); } catch {}
       stopAudioPlaybackOnly();
     };
   }, [handleTranscriptText, scheduleClearPanel, stopAudioPlaybackOnly, stopEverythingNow]);
+
+  useEffect(() => {
+    const ctx = audioCtxRef.current;
+    if (muted) {
+      try { window.ipcRenderer?.send('voice:stt-stream-reset'); } catch {}
+      if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {});
+    } else if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  }, [muted]);
 
   const diodeColorClass = status === 'error'
     ? 'bg-rose-500 shadow-[0_0_12px_rgba(239,68,68,0.95)]'
@@ -1267,7 +1441,7 @@ export function VoiceOverlay() {
             activateListeningMode();
           }
         }}
-        className="oracle-voice-interactive pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#090c14]/85 backdrop-blur-md border border-white/15 shadow-lg transition-all cursor-grab active:cursor-grabbing"
+        className="oracle-voice-interactive pointer-events-auto flex items-center gap-2 px-2.5 py-1.5 rounded-full bg-[#090c14]/95 border border-white/15 shadow-lg transition-all cursor-grab active:cursor-grabbing"
         onClick={() => {
           if (voiceDragRef.current.moved) return;
           if (isSpeaking || status === 'thinking' || status === 'listening') {
@@ -1307,7 +1481,7 @@ export function VoiceOverlay() {
         <div
           onMouseDown={beginVoicePointerDown}
           onPointerDown={beginVoicePointerDown}
-          className="oracle-voice-interactive pointer-events-auto w-[340px] bg-[#080b12]/90 backdrop-blur-md border border-white/15 rounded-2xl px-3.5 py-2.5 shadow-2xl flex flex-col gap-1.5 animate-in fade-in slide-in-from-top-2 duration-200 cursor-grab active:cursor-grabbing"
+          className="oracle-voice-interactive pointer-events-auto w-[340px] bg-[#080b12]/95 border border-white/15 rounded-2xl px-3.5 py-2.5 shadow-2xl flex flex-col gap-1.5 animate-in fade-in slide-in-from-top-2 duration-200 cursor-grab active:cursor-grabbing"
         >
           {transcript && (
             <div className="text-[11px] text-white/65 italic leading-snug line-clamp-2 flex items-center justify-between gap-2">

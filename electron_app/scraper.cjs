@@ -3349,8 +3349,10 @@ class Scraper {
                         platformId: basic.region || resolved.platformId,
                         gameCreation: cTime,
                         gameDuration,
-                        queueId: basic.queue_id || 420,
-                        mapId: basic.map_id || 11,
+                        queueId: (basic.queue_id !== undefined && basic.queue_id !== null && basic.queue_id !== '') ? Number(basic.queue_id) : 420,
+                        gameMode: basic.game_mode || m?.game_mode || '',
+                        gameType: basic.game_type || m?.game_type || '',
+                        mapId: (basic.map_id !== undefined && basic.map_id !== null) ? Number(basic.map_id) : 11,
                         gameVersion: basic.game_version || '',
                         avgTier: basic.avg_tier || '',
                         isRemake: !!basic.is_remake,
@@ -3381,11 +3383,41 @@ class Scraper {
             if (opGames.length > 0) {
                 const maps2 = await this.getDDragonMaps();
                 const posMapOp = { TOP: 'TOP', JUNGLE: 'JUNGLE', MID: 'MIDDLE', ADC: 'BOTTOM', SUPPORT: 'UTILITY' };
-                const qMapOp = { SOLORANKED: 420, FLEXRANKED: 440, NORMAL: 400, ARAM: 450, CHERRY: 1700 };
+                const qMapOp = {
+                    SOLORANKED: 420, RANKED_SOLO_5X5: 420,
+                    FLEXRANKED: 440, RANKED_FLEX_SR: 440,
+                    NORMAL: 400, DRAFT: 400,
+                    SWIFTPLAY: 480, QUICKPLAY: 490,
+                    ARAM: 450, HOWLING_ABYSS: 450,
+                    ARAM_MAYHEM: 2400, MAYHEM: 2400, KIWI: 2400,
+                    CHERRY: 1700, ARENA: 1700,
+                    URF: 900, ARURF: 900,
+                    BRAWL: 2300, CLASH: 700,
+                    ULTBOOK: 1400, ONEFORALL: 1020, BOT: 830
+                };
+                const resolveOpggQueue = (rawType, explicitQId) => {
+                    if (explicitQId !== undefined && explicitQId !== null && explicitQId !== '') return Number(explicitQId);
+                    const up = String(rawType || '').toUpperCase().trim();
+                    if (qMapOp[up] !== undefined) return qMapOp[up];
+                    if (up.includes('ARENA') || up.includes('CHERRY')) return 1700;
+                    if (up.includes('MAYHEM') || up === 'KIWI') return 2400;
+                    if (up.includes('ARAM')) return 450;
+                    if (up.includes('URF')) return 900;
+                    if (up.includes('BRAWL')) return 2300;
+                    if (up.includes('SOLO')) return 420;
+                    if (up.includes('FLEX')) return 440;
+                    if (up.includes('BOT') || up.includes('AI')) return 830;
+                    if (up.includes('CUSTOM')) return 0;
+                    return 400;
+                };
                 const mappedOp = opGames.map((g, idx) => {
                     const champ = this.resolveChampionSlug(g.championKey || g.champion, maps2);
                     const isWin = String(g.result || '').toUpperCase() === 'WIN';
                     const pos = posMapOp[String(g.position || '').toUpperCase()] || '';
+                    const opQId = resolveOpggQueue(g.queueType || g.queue_type || g.gameType, g.queueId);
+                    const opKp = typeof g.killParticipation === 'number'
+                        ? g.killParticipation
+                        : (typeof g.kp === 'number' ? g.kp : undefined);
                     const part = {
                         participantId: 1,
                         teamId: 100,
@@ -3397,6 +3429,7 @@ class Scraper {
                         timeline: { lane: pos || 'NONE', role: pos === 'UTILITY' ? 'DUO_SUPPORT' : 'NONE' },
                         spell1Id: 4,
                         spell2Id: pos === 'JUNGLE' ? 11 : 12,
+                        ...(opKp !== undefined ? { kp: opKp } : {}),
                         stats: {
                             win: isWin,
                             kills: g.kills || 0,
@@ -3414,7 +3447,8 @@ class Scraper {
                         gameId: Date.now() - idx,
                         gameCreation: g.playedAt ? new Date(g.playedAt).getTime() : (Date.now() - idx * 3600000),
                         gameDuration: 1680,
-                        queueId: qMapOp[String(g.queueType || '').toUpperCase()] || 420,
+                        queueId: opQId,
+                        gameMode: String(g.queueType || g.queue_type || '').toUpperCase(),
                         isExternal: true,
                         participants: [part],
                         participantIdentities: [{ participantId: 1, player: { puuid: expectedUserPuuid, summonerName: name } }]
@@ -4761,6 +4795,73 @@ class Scraper {
         return { accounts, primary };
     }
 
+    _normalizeCountryCode(rawCountry = '') {
+        const s = String(rawCountry || '').trim().toUpperCase();
+        if (!s) return '';
+        if (/^[A-Z]{2}$/.test(s)) return s === 'UK' ? 'GB' : s;
+        const map = {
+            FRA: 'FR', FRANCE: 'FR',
+            USA: 'US', 'UNITED STATES': 'US', 'UNITED STATES OF AMERICA': 'US',
+            KOR: 'KR', KOREA: 'KR', 'SOUTH KOREA': 'KR', 'REPUBLIC OF KOREA': 'KR',
+            CHN: 'CN', CHINA: 'CN',
+            GBR: 'GB', 'UNITED KINGDOM': 'GB', ENGLAND: 'GB',
+            DEU: 'DE', GER: 'DE', GERMANY: 'DE',
+            ESP: 'ES', SPAIN: 'ES',
+            DNK: 'DK', DENMARK: 'DK',
+            SWE: 'SE', SWEDEN: 'SE',
+            POL: 'PL', POLAND: 'PL',
+            TUR: 'TR', TURKEY: 'TR', 'TÜRKIYE': 'TR',
+            BRA: 'BR', BRAZIL: 'BR',
+            CAN: 'CA', CANADA: 'CA',
+            TWN: 'TW', TAIWAN: 'TW', 'CHINESE TAIPEI': 'TW',
+            VNM: 'VN', VIETNAM: 'VN',
+            JPN: 'JP', JAPAN: 'JP',
+            BEL: 'BE', BELGIUM: 'BE',
+            NLD: 'NL', NETHERLANDS: 'NL',
+            CZE: 'CZ', CZECHIA: 'CZ', 'CZECH REPUBLIC': 'CZ',
+            NOR: 'NO', NORWAY: 'NO',
+            AUS: 'AU', AUSTRALIA: 'AU',
+            MEX: 'MX', MEXICO: 'MX',
+            ARG: 'AR', ARGENTINA: 'AR',
+            CHL: 'CL', CHILE: 'CL',
+            PER: 'PE', PERU: 'PE'
+        };
+        return map[s] || s;
+    }
+
+    async _fetchLolProsProfileSafe(lpSlug) {
+        if (!lpSlug) return null;
+        const key = String(lpSlug).toLowerCase().trim();
+        if (!this._lolProsMemCache) this._lolProsMemCache = new Map();
+        const cached = this._lolProsMemCache.get(key);
+        if (cached && (Date.now() - cached.ts < 15 * 60 * 1000)) {
+            return cached.data;
+        }
+        if (!this._lolProsQueue) this._lolProsQueue = Promise.resolve();
+        const task = this._lolProsQueue.then(async () => {
+            const headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'Accept': 'application/json',
+                Origin: 'https://lolpros.gg',
+                Referer: 'https://lolpros.gg/'
+            };
+            let res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 5000).catch((e) => ({ _err: e?.message || 'err' }));
+            if (res?._err && String(res._err).includes('429')) {
+                await new Promise(r => setTimeout(r, 950));
+                res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 5000).catch(() => null);
+            }
+            const clean = (res && !res._err && res.name) ? res : null;
+            if (this._lolProsMemCache.size > 250) {
+                this._lolProsMemCache.delete(this._lolProsMemCache.keys().next().value);
+            }
+            if (clean) this._lolProsMemCache.set(key, { data: clean, ts: Date.now() });
+            await new Promise(r => setTimeout(r, 260));
+            return clean;
+        });
+        this._lolProsQueue = task.catch(() => null);
+        return task;
+    }
+
     _scoreSoloqAccount(acc, homeServer = 'EUW') {
         const tierWeights = {
             CHALLENGER: 90000,
@@ -4783,8 +4884,11 @@ class Scraper {
         const lp = Math.max(0, Number(acc?.lp) || 0);
         const homeBonus = (base > 0 && String(acc?.region || '').toUpperCase() === String(homeServer || '').toUpperCase()) ? 2500 : 0;
         const playedBonus = ((Number(acc?.wins) || 0) + (Number(acc?.losses) || 0) > 0) ? 150 : 0;
+        const latestActivity = Math.max(Number(acc?.lastGameTs) || 0, Number(acc?.rankUpdatedAt) || 0);
+        const ageDays = latestActivity > 0 ? (Date.now() - latestActivity) / 86400000 : 999;
+        const recencyBonus = (base > 0 && ageDays <= 5) ? 650 : (base > 0 && ageDays <= 14 ? 250 : 0);
         const tagBonus = acc?.hasTag ? 100 : 0;
-        return base + div + lp + homeBonus + playedBonus + tagBonus;
+        return base + div + lp + homeBonus + playedBonus + recencyBonus + tagBonus;
     }
 
     async _fetchLiveProAccounts(playerId, { wikiSlug = '', teamTokens = [], homeServer = 'EUW', playerCountry = '' } = {}) {
@@ -4795,12 +4899,11 @@ class Scraper {
         const tokenSet = new Set(teamTokens.map(t => String(t || '').toLowerCase().trim()).filter(Boolean));
         const normWikiSlug = decodeURIComponent(String(wikiSlug || '')).replace(/^\/wiki\//, '').replace(/ /g, '_').toLowerCase();
 
-        const [deepProRes, lolProsRes] = await Promise.all([
-            this.fetchJson(`https://b2c-api-cdn.deeplol.gg/summoner/pro-search-auto-complete?search_string=${encodeURIComponent(cleanId)}&riot_id_tag_line=`, {}, 4500).catch(() => null),
-            lpSlug
-                ? this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(lpSlug)}`, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 4500).catch(() => null)
-                : Promise.resolve(null)
-        ]);
+        const deepProRes = await this.fetchJson(
+            `https://b2c-api-cdn.deeplol.gg/summoner/pro-search-auto-complete?search_string=${encodeURIComponent(cleanId)}&riot_id_tag_line=`,
+            {},
+            4500
+        ).catch(() => null);
 
         const collected = [];
 
@@ -4825,7 +4928,7 @@ class Scraper {
         let deepNation = '';
         if (bestPro?.url_name) {
             const info = await this.fetchJson(`https://b2c-api-cdn.deeplol.gg/summoner/strm_pro_info?name=${encodeURIComponent(bestPro.url_name)}&status=pro`, {}, 5000).catch(() => null);
-            deepNation = String(info?.nation || '').trim().toUpperCase();
+            deepNation = this._normalizeCountryCode(info?.nation || '');
             const accList = Array.isArray(info?.account_list) ? info.account_list : [];
             accList.forEach(a => {
                 const riotIdName = String(a.riot_id || '').trim();
@@ -4836,6 +4939,8 @@ class Scraper {
                 const rawTierStr = String(a.tier || 'UNRANKED').trim();
                 const parts = rawTierStr.split(/\s+/);
                 const normRank = this.normalizeRankObj(parts[0], parts[1] || '', Number(a.lp) || 0, 0, 0);
+                const rawTs = Number(a.last_game_date) || 0;
+                const lastGameTs = rawTs > 0 && rawTs < 1e11 ? rawTs * 1000 : rawTs;
                 collected.push({
                     region,
                     riotId: `${riotIdName}#${riotTag}`,
@@ -4845,17 +4950,23 @@ class Scraper {
                     lp: normRank.lp,
                     wins: 0,
                     losses: 0,
-                    lastGameTs: Number(a.last_game_date) || 0,
+                    lastGameTs,
+                    rankUpdatedAt: 0,
                     source: 'DeepLoL'
                 });
             });
         }
 
-        // 2. LoLPros (verified live EUW/Western pro accounts with exact casing & W/L)
-        const lpCountry = String(lolProsRes?.country || '').trim().toUpperCase();
-        const isKoreanTeamAndNonKrLolPros = String(homeServer).toUpperCase() === 'KR' && lpCountry && lpCountry !== 'KR';
+        // 2. LoLPros (queued + cached Western tracker; skip native KR/CN home-server players when DeepLoL already succeeded so we don't trip 429)
+        const homeUpper = String(homeServer || '').toUpperCase();
+        const shouldQueryLolPros = Boolean(lpSlug) && (!['KR', 'CN'].includes(homeUpper) || collected.length === 0);
+        const lolProsRes = shouldQueryLolPros ? await this._fetchLolProsProfileSafe(lpSlug) : null;
+
+        const lpCountry = this._normalizeCountryCode(lolProsRes?.country || '');
+        const wikiCountry = this._normalizeCountryCode(playerCountry);
+        const isKoreanTeamAndNonKrLolPros = homeUpper === 'KR' && lpCountry && lpCountry !== 'KR';
         const countryMismatchWithDeep = deepNation && lpCountry && deepNation !== lpCountry;
-        const countryMismatchWithWiki = /south korea|korea/i.test(playerCountry) && lpCountry && lpCountry !== 'KR';
+        const countryMismatchWithWiki = wikiCountry === 'KR' && lpCountry && lpCountry !== 'KR';
         if (lolProsRes?.name && lolProsRes.name.toLowerCase() === cleanId.toLowerCase() && !countryMismatchWithDeep && !countryMismatchWithWiki && !isKoreanTeamAndNonKrLolPros) {
             const lpAccounts = Array.isArray(lolProsRes?.league_player?.accounts) ? lolProsRes.league_player.accounts : [];
             lpAccounts.forEach(a => {
@@ -4871,6 +4982,7 @@ class Scraper {
                 const wins = Number(a.rank?.wins) || 0;
                 const losses = Number(a.rank?.losses) || 0;
                 const normRank = this.normalizeRankObj(rawTier, rawDiv, lp, wins, losses);
+                const parsedUpd = a.rank?.created_at ? Date.parse(a.rank.created_at) : 0;
                 collected.push({
                     region: server,
                     riotId: `${sName}#${sTag}`,
@@ -4881,20 +4993,21 @@ class Scraper {
                     wins: normRank.wins,
                     losses: normRank.losses,
                     lastGameTs: 0,
+                    rankUpdatedAt: Number.isFinite(parsedUpd) ? parsedUpd : 0,
                     source: 'LoLPros'
                 });
             });
         }
 
-        // 3. Leaguepedia player infobox parse fallback (0 Cargo quota) if neither tracker found an account
-        if (collected.length === 0) {
+        // 3. Leaguepedia player infobox parse fallback if no ranked accounts found yet
+        if (collected.length === 0 || (collected.every(a => a.tier === 'UNRANKED') && collected.length < 2)) {
             const targetPage = normWikiSlug || cleanId;
             const parsed = await this.fetchJson(`https://lol.fandom.com/api.php?action=parse&format=json&redirects=1&page=${encodeURIComponent(targetPage)}&prop=wikitext&section=0`, { headers: { 'User-Agent': 'OracleDesktopApp/1.0' } }, 5000).catch(() => null);
             const wt = parsed?.parse?.wikitext?.['*'] || '';
             const idsMatch = wt.match(/^\s*\|?\s*ids\s*=\s*(.+)$/im);
             if (idsMatch?.[1]) {
                 const parsedIds = this._parseSoloqueueAccounts(idsMatch[1], homeServer);
-                parsedIds.accounts.forEach(a => collected.push({ ...a, tier: 'UNRANKED', division: '', lp: 0, wins: 0, losses: 0, lastGameTs: 0, source: 'Leaguepedia' }));
+                parsedIds.accounts.forEach(a => collected.push({ ...a, tier: 'UNRANKED', division: '', lp: 0, wins: 0, losses: 0, lastGameTs: 0, rankUpdatedAt: 0, source: 'Leaguepedia' }));
             }
         }
 
@@ -4919,10 +5032,10 @@ class Scraper {
                     wins: Number(raw.wins) || 0,
                     losses: Number(raw.losses) || 0,
                     lastGameTs: Number(raw.lastGameTs) || 0,
+                    rankUpdatedAt: Number(raw.rankUpdatedAt) || 0,
                     source: raw.source || 'Leaguepedia'
                 });
             } else {
-                // Prefer mixed-case Riot ID display from LoLPros/Leaguepedia over all-lowercase, while keeping live DeepLoL tier/division/LP
                 const existingLower = existing.riotId === existing.riotId.toLowerCase();
                 const incomingMixed = raw.riotId !== raw.riotId.toLowerCase();
                 if ((raw.source === 'LoLPros' || raw.source === 'Leaguepedia') && existingLower && incomingMixed) {
@@ -4941,6 +5054,7 @@ class Scraper {
                 existing.wins = Math.max(existing.wins, Number(raw.wins) || 0);
                 existing.losses = Math.max(existing.losses, Number(raw.losses) || 0);
                 existing.lastGameTs = Math.max(existing.lastGameTs, Number(raw.lastGameTs) || 0);
+                existing.rankUpdatedAt = Math.max(existing.rankUpdatedAt, Number(raw.rankUpdatedAt) || 0);
             }
         }
 
@@ -4963,7 +5077,7 @@ class Scraper {
         const rawCode = String(teamInfo?.name && teamInfo.name.length <= 6 ? teamInfo.name : '').trim();
         if (!rawName && !rawSlug) return null;
 
-        const cacheKey = `esports_team_profile_v8_${(rawSlug || rawName).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+        const cacheKey = `esports_team_profile_v10_${(rawSlug || rawName).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
         const cached = this.getCachedData(cacheKey, 900 * 1000);
         if (cached) return cached;
 
@@ -4992,11 +5106,72 @@ class Scraper {
             rawName.toLowerCase().replace(/\./g, '-').replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '')
         ].filter(Boolean))];
 
-        // 1. Fetch official LoL Esports team in parallel with full Leaguepedia page parse (zero Cargo quota!)
+        // 1. Fetch official LoL Esports team in parallel with validated Leaguepedia page parse (full names before short codes!)
+        const fullSource = String(teamInfo?.fullName || rawName || '').trim();
+        const spacedFull = fullSource.replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+        const cleanedFull = spacedFull
+            .replace(/^(?:Shenzhen|Beijing|Hangzhou|Suzhou|Shanghai|Xi'an)\s+/i, '')
+            .replace(/\s+(?:Alienware|Kia|Esports|Gaming Team|Club)$/i, '')
+            .trim();
+        const cleanedNoEsports = spacedFull.replace(/\s+Esports$/i, '').trim();
+        const leagueHint = String(teamInfo?.league || '').toUpperCase();
+
+        const isTeamWikitext = (wt) => /\{\{\s*Infobox Team\b/i.test(String(wt || ''));
+        const isCnLeagueMismatch = (wt, title) => {
+            if (leagueHint !== 'LPL' && leagueHint !== 'CN') return false;
+            if (/\.CN$/i.test(String(title || ''))) return false;
+            return /\|\s*(?:orgcountry|country|region)\s*=\s*(?:sweden|europe|eu|emea|germany|france|united states|na)\b/i.test(String(wt || ''));
+        };
+
+        const parseValidWikiTeamPage = async (candidate, depth = 0) => {
+            if (!candidate || depth > 2) return null;
+            const p = await this.fetchJson(`https://lol.fandom.com/api.php?action=parse&format=json&redirects=1&page=${encodeURIComponent(candidate)}&prop=wikitext|text`, { headers: lpHeaders }, 8000).catch(() => null);
+            const wt = p?.parse?.wikitext?.['*'] || '';
+            const title = p?.parse?.title || candidate;
+            if (!wt || !p?.parse?.text?.['*']) return null;
+
+            if (/\{\{\s*DisambigPage/i.test(wt)) {
+                const subLinks = [];
+                const teamParamMatches = wt.match(/\|team\d*\s*=\s*([^\n|}]+)/gi) || [];
+                for (const m of teamParamMatches) {
+                    const val = m.split('=')[1]?.replace(/[\[\]]/g, '').trim();
+                    if (val) subLinks.push(val);
+                }
+                const wikiLinkMatches = wt.match(/\[\[([^|\]]+)/g) || [];
+                for (const m of wikiLinkMatches) {
+                    const val = m.slice(2).trim();
+                    if (val && !subLinks.includes(val)) subLinks.push(val);
+                }
+                const rankedLinks = subLinks
+                    .filter(t => !/academy|challengers|youth|female|player|\(Player\)/i.test(t) && !t.includes('/'))
+                    .sort((a, b) => (/202\d/.test(b) ? 1 : 0) - (/202\d/.test(a) ? 1 : 0));
+                for (const sub of rankedLinks.slice(0, 4)) {
+                    const res = await parseValidWikiTeamPage(sub, depth + 1);
+                    if (res) return res;
+                }
+                return null;
+            }
+
+            if (!isTeamWikitext(wt)) return null;
+            const isDisbanded = /\|\s*isdisbanded\s*=\s*yes\b/i.test(wt);
+            if (isDisbanded || isCnLeagueMismatch(wt, title)) {
+                if ((leagueHint === 'LPL' || leagueHint === 'CN') && !/\.CN$/i.test(title)) {
+                    const cnTry = await parseValidWikiTeamPage(`${title}.CN`, depth + 1);
+                    if (cnTry) return cnTry;
+                }
+                return null;
+            }
+            return p.parse;
+        };
+
         const pageCandidates = [...new Set([
-            teamInfo?.name,
+            ...(leagueHint === 'LPL' ? [`${cleanedFull}.CN`, `${spacedFull}.CN`] : []),
+            cleanedFull,
+            cleanedNoEsports,
+            spacedFull,
             teamInfo?.fullName,
-            rawName
+            rawName,
+            teamInfo?.name
         ].filter(Boolean))];
 
         const [esportsTeam, wikiParse] = await Promise.all([
@@ -5010,17 +5185,36 @@ class Scraper {
             })(),
             (async () => {
                 for (const pg of pageCandidates) {
-                    const p = await this.fetchJson(`https://lol.fandom.com/api.php?action=parse&format=json&redirects=1&page=${encodeURIComponent(pg)}&prop=wikitext|text`, { headers: lpHeaders }, 8000).catch(() => null);
-                    if (p?.parse?.text?.['*']) return p.parse;
+                    const valid = await parseValidWikiTeamPage(pg);
+                    if (valid) return valid;
                 }
                 return null;
             })()
         ]);
 
         let parsedPage = wikiParse;
-        if (!parsedPage && esportsTeam?.name && !pageCandidates.includes(esportsTeam.name)) {
-            const p = await this.fetchJson(`https://lol.fandom.com/api.php?action=parse&format=json&redirects=1&page=${encodeURIComponent(esportsTeam.name)}&prop=wikitext|text`, { headers: lpHeaders }, 8000).catch(() => null);
-            if (p?.parse?.text?.['*']) parsedPage = p.parse;
+        if (!parsedPage && esportsTeam?.name) {
+            const officialCandidates = [...new Set([
+                esportsTeam.name.replace(/\s+(?:Alienware|Kia|Esports)$/i, '').trim(),
+                esportsTeam.name
+            ].filter(Boolean))];
+            for (const pg of officialCandidates) {
+                if (pageCandidates.includes(pg)) continue;
+                const valid = await parseValidWikiTeamPage(pg);
+                if (valid) { parsedPage = valid; break; }
+            }
+        }
+        if (!parsedPage) {
+            for (const searchQ of [...new Set([spacedFull, cleanedFull, fullSource, esportsTeam?.name].filter(Boolean))]) {
+                const os = await this.fetchJson(`https://lol.fandom.com/api.php?action=opensearch&search=${encodeURIComponent(searchQ)}&limit=6&format=json`, { headers: lpHeaders }, 5500).catch(() => null);
+                const titles = Array.isArray(os?.[1]) ? os[1] : [];
+                for (const t of titles) {
+                    if (!t || t.includes('/') || /\(Organization\)|Academy|Challengers|Youth|Showmatch/i.test(t)) continue;
+                    const valid = await parseValidWikiTeamPage(t);
+                    if (valid) { parsedPage = valid; break; }
+                }
+                if (parsedPage) break;
+            }
         }
 
         const canonicalName = parsedPage?.title || esportsTeam?.name || rawName;
@@ -5031,9 +5225,21 @@ class Scraper {
         const wikitext = parsedPage?.wikitext?.['*'] || '';
         const createdLine = (wikitext.match(/^\s*\|?\s*(?:created|founded)\s*=\s*(.+)$/im) || [])[1] || '';
         const yearMatch = createdLine.match(/(?:19|20)\d{2}/);
-        const formedYear = yearMatch ? yearMatch[0] : null;
+        let formedYear = yearMatch ? yearMatch[0] : null;
         const fullDateMatch = createdLine.match(/\b((?:19|20)\d{2}-\d{2}-\d{2})\b/);
-        const formedDate = fullDateMatch ? fullDateMatch[1] : formedYear;
+        let formedDate = fullDateMatch ? fullDateMatch[1] : formedYear;
+        if (!formedYear && wikitext) {
+            const histStart = wikitext.search(/==\s*History\s*==/i);
+            const histChunk = histStart >= 0 ? wikitext.slice(histStart, histStart + 1800) : wikitext.slice(0, 1800);
+            const titleYear = String(canonicalName || '').match(/\(((?:19|20)\d{2})\b/);
+            const seasonHdr = histChunk.match(/===\s*((?:19|20)\d{2})\s+(?:Preseason|Season)/i);
+            const proseYear = histChunk.match(/(?:founded|formed|established|acquired|signed|entered|created|renamed|rebranded)[^.\n]{0,80}\b((?:19|20)\d{2})\b/i);
+            const fallbackY = proseYear?.[1] || seasonHdr?.[1] || titleYear?.[1] || null;
+            if (fallbackY) {
+                formedYear = fallbackY;
+                formedDate = fallbackY;
+            }
+        }
         const orgCountry = ((wikitext.match(/^\s*\|?\s*(?:orgcountry|country|location)\s*=\s*([^\n|<]+)/im) || [])[1] || '').trim();
         const orgRegion = ((wikitext.match(/^\s*\|?\s*(?:region)\s*=\s*([^\n|<]+)/im) || [])[1] || esportsTeam?.homeLeague?.region || '').trim();
         const infoboxImage = ((wikitext.match(/^\s*\|?\s*(?:image)\s*=\s*([^\n|<]+)/im) || [])[1] || '').trim();
@@ -5044,7 +5250,9 @@ class Scraper {
         const $ = cheerio.load(parsedPage?.text?.['*'] || '');
         const htmlActiveRoster = [];
         const activeTbl = $('.team-members').first();
-        if (activeTbl.length) {
+        const activeHdrText = activeTbl.length ? activeTbl.find('tr').first().text().replace(/\s+/g, ' ').trim() : '';
+        const activeColCount = activeTbl.length ? activeTbl.find('tr').eq(1).find('td').length : 0;
+        if (activeTbl.length && !/Next Team|Left\b/i.test(activeHdrText) && activeColCount >= 5 && activeColCount < 8) {
             activeTbl.find('tr').slice(1).each((_, tr) => {
                 const tds = $(tr).find('td');
                 if (tds.length < 5) return;
@@ -5245,11 +5453,7 @@ class Scraper {
             const k = hs.id.toLowerCase();
             addRosterEntry(hs.id, lpById[k] || {}, officialById[k] || {}, hs);
         });
-        lpPlayersRaw.forEach(lp => {
-            const pid = String(lp.ID || '').trim();
-            addRosterEntry(pid, lp, officialById[pid.toLowerCase()] || {}, {});
-        });
-        // Priority 3: Official LoL Esports fallback if active roster still short
+        // Priority 3: Official LoL Esports fallback if active roster short/empty (e.g. offseason free agency)
         if (roster.length < 5) {
             const filledRoles = new Set(roster.filter(m => !m.isSubstitute).map(m => m.role));
             officialPlayers.forEach(op => {
@@ -5257,9 +5461,20 @@ class Scraper {
                 const normR = normalizeRole(op.role);
                 if (!pid || seenMemberIds.has(pid.toLowerCase()) || filledRoles.has(normR)) return;
                 filledRoles.add(normR);
-                addRosterEntry(pid, {}, op, {});
+                addRosterEntry(pid, lpById[pid.toLowerCase()] || {}, op, {});
             });
         }
+        // Priority 4: Cargo coach/staff + legacy roster fallback ONLY if still missing players
+        lpPlayersRaw.forEach(lp => {
+            const pid = String(lp.ID || '').trim();
+            if (!pid) return;
+            const roleRaw = String(lp.Role || '').trim();
+            const isCoachOrMgmt = /^(owner|part-owner|founder|chief|ceo|coach|head coach|interim head coach|assistant coach|manager|general manager|analyst)/i.test(roleRaw);
+            if (!isCoachOrMgmt && (htmlActiveRoster.length >= 5 || roster.length >= 5)) {
+                return;
+            }
+            addRosterEntry(pid, lp, officialById[pid.toLowerCase()] || {}, {});
+        });
 
         // 3. Enrich every active roster player in parallel from live pro SoloQ trackers (DeepLoL Pro + LoLPros + wiki parse fallback)
         const teamTokens = [...new Set([canonicalName, displayName, rawName, shortCode, rawCode, esportsTeam?.name, esportsTeam?.code].filter(Boolean))];
@@ -5365,6 +5580,16 @@ class Scraper {
                 competitions.push({ name: m.competition, place: 'Participant', date: m.date, prize: '' });
             }
         });
+        if (!formedYear && competitions.length > 0) {
+            const years = competitions
+                .map(c => String(c.date || c.name || '').match(/\b((?:19|20)\d{2})\b/)?.[1])
+                .filter(Boolean)
+                .sort();
+            if (years[0]) {
+                formedYear = years[0];
+                if (!formedDate) formedDate = years[0];
+            }
+        }
 
         const seasonWins = Number(teamInfo?.wins ?? 0);
         const seasonLosses = Number(teamInfo?.losses ?? 0);

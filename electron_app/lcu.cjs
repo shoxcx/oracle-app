@@ -1,21 +1,93 @@
 const { authenticate, DEPRECATED_request: request } = require('league-connect');
+const fs = require('fs');
+const path = require('path');
 
 class LCUConnector {
     constructor() {
         this.credentials = null;
         this.connecting = null;
         this.lastConnectAttemptAt = 0;
+        this.lastHeavyAuthAt = Date.now();
+        this.lastHealthCheckAt = 0;
         this.lastConnectResult = false;
         this.hasLoggedMissingClient = false;
         this.lastLoggedErrorMsg = null;
+        this.cachedLockfilePath = null;
+        this.clientProcessHint = false;
+    }
+
+    setClientDetected(detected) {
+        const next = Boolean(detected);
+        if (next && !this.clientProcessHint) {
+            // Allow immediate fast reconnect as soon as LeagueClientUx starts
+            this.lastConnectAttemptAt = 0;
+            this.lastHeavyAuthAt = 0;
+        }
+        this.clientProcessHint = next;
+    }
+
+    _candidateLockfiles() {
+        const set = new Set();
+        if (this.cachedLockfilePath) set.add(this.cachedLockfilePath);
+        try {
+            const installsPath = 'C:/ProgramData/Riot Games/RiotClientInstalls.json';
+            if (fs.existsSync(installsPath)) {
+                const raw = JSON.parse(fs.readFileSync(installsPath, 'utf8'));
+                if (raw?.associated_client && typeof raw.associated_client === 'object') {
+                    for (const key of Object.keys(raw.associated_client)) {
+                        if (/league/i.test(key)) set.add(path.join(key, 'lockfile'));
+                    }
+                }
+            }
+        } catch { }
+        for (const p of [
+            'C:/Riot Games/League of Legends/lockfile',
+            'D:/Riot Games/League of Legends/lockfile',
+            'E:/Riot Games/League of Legends/lockfile',
+            'C:/Program Files/Riot Games/League of Legends/lockfile',
+            'D:/Program Files/Riot Games/League of Legends/lockfile'
+        ]) {
+            set.add(p);
+        }
+        return Array.from(set);
+    }
+
+    _tryReadLockfile() {
+        for (const lfPath of this._candidateLockfiles()) {
+            try {
+                if (!fs.existsSync(lfPath)) continue;
+                const txt = fs.readFileSync(lfPath, 'utf8').trim();
+                const parts = txt.split(':');
+                if (parts.length < 5) continue;
+                const pid = parseInt(parts[1], 10);
+                const port = parseInt(parts[2], 10);
+                const password = parts[3];
+                if (!pid || !port || !password) continue;
+                try {
+                    process.kill(pid, 0);
+                } catch (killErr) {
+                    if (killErr && killErr.code === 'ESRCH') continue;
+                }
+                this.cachedLockfilePath = lfPath;
+                return { port, pid, password, certificate: undefined };
+            } catch { }
+        }
+        return null;
     }
 
     async connect() {
         if (this.credentials) {
+            const now = Date.now();
+            if ((now - this.lastHealthCheckAt) < 1500) {
+                return true;
+            }
             // Verify connection is still alive with a lightweight request
             try {
                 const res = await request({ method: 'GET', url: '/lol-summoner/v1/current-summoner' }, this.credentials);
-                if (res.ok) return true;
+                if (res.ok) {
+                    this.lastHealthCheckAt = now;
+                    return true;
+                }
                 this.credentials = null; // Stale credentials
             } catch (e) {
                 this.credentials = null;
@@ -24,16 +96,34 @@ class LCUConnector {
         if (this.connecting) return this.connecting;
 
         const now = Date.now();
-        // Throttle bursts across background pollers so retries happen cleanly at most once per ~2s tick
-        if ((now - this.lastConnectAttemptAt) < 1600) {
+        // Fast zero-CPU lockfile check first (sub-millisecond, zero PowerShell spawns)
+        const lfCreds = this._tryReadLockfile();
+        if (lfCreds) {
+            this.credentials = lfCreds;
+            this.lastConnectResult = true;
+            this.lastHealthCheckAt = now;
+            this.hasLoggedMissingClient = false;
+            this.lastLoggedErrorMsg = null;
+            console.log('[LCU] Connected to League Client (lockfile)');
+            return true;
+        }
+
+        // Throttle bursts across background pollers; avoid spawning PowerShell/CIM when no LoL client process is running
+        if ((now - this.lastConnectAttemptAt) < 2500) {
             return this.lastConnectResult;
         }
+        const allowHeavyAuth = this.clientProcessHint || (now - this.lastHeavyAuthAt) >= 30000;
+        if (!allowHeavyAuth) {
+            return false;
+        }
         this.lastConnectAttemptAt = now;
+        this.lastHeavyAuthAt = now;
 
         this.connecting = (async () => {
             try {
-                this.credentials = await authenticate();
+                this.credentials = await authenticate({ unsafe: true });
                 this.lastConnectResult = true;
+                this.lastHealthCheckAt = Date.now();
                 this.hasLoggedMissingClient = false;
                 this.lastLoggedErrorMsg = null;
                 console.log('[LCU] Connected to League Client');
@@ -46,12 +136,12 @@ class LCUConnector {
                     if (!this.hasLoggedMissingClient) {
                         this.hasLoggedMissingClient = true;
                         this.lastLoggedErrorMsg = null;
-                        console.log('[LCU] League Client not detected yet — retrying every 2s...');
+                        console.log('[LCU] League Client not detected yet — waiting silently via lockfile...');
                     }
                 } else if (this.lastLoggedErrorMsg !== errMsg) {
                     this.lastLoggedErrorMsg = errMsg;
                     this.hasLoggedMissingClient = false;
-                    console.warn(`[LCU] Connection failed (${errMsg}) — retrying every 2s...`);
+                    console.warn(`[LCU] Connection failed (${errMsg})`);
                 }
                 return false;
             } finally {

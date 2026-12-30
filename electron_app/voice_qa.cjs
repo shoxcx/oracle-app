@@ -65,15 +65,15 @@ const LOL_KEYWORDS = new Set([
     'build', 'builds', 'bille', 'bild', 'bilde', 'stuff', 'stuf', 'objet', 'objets', 'item', 'items', 'botte', 'bottes',
     'rune', 'runes', 'maitrise', 'keystone', 'summoner', 'invocateur', 'flash', 'saut eclair', 'smite', 'chatiment', 'ignite',
     'embrasement', 'tp', 'teleport', 'teleportation', 'purge', 'cleanse', 'barriere', 'barrier', 'fatigue', 'exhaust', 'fantome', 'ghost',
-    'matchup', 'match up', 'synergie', 'counter', 'counterpick', 'blind pick', 'contrer', 'contre', 'comptez', 'compter', 'countez', 'conter', 'contez', 'canter', 'faiblesse', 'faiblesses', 'lane', 'laine', 'top', 'toplaner', 'jungle', 'jungler', 'jgl', 'mid', 'midlaner', 'adc', 'tireur', 'marksman', 'carry',
+    'matchup', 'match up', 'synergie', 'counter', 'counterpick', 'blind pick', 'contrer', 'contre', 'comptez', 'compter', 'countez', 'conter', 'contez', 'canter', 'kunter', 'kounter', 'cunter', 'contraher', 'faiblesse', 'faiblesses', 'lane', 'laine', 'lame', 'lan', 'top', 'toplaner', 'jungle', 'jungler', 'jgl', 'mid', 'midlaner', 'adc', 'tireur', 'marksman', 'carry',
     'bot', 'botlaner', 'support', 'sup', 'tank', 'bruiser', 'combattant', 'mage', 'assassin', 'enchanteur',
     'drake', 'dragon', 'ancestral', 'elder', 'ame', 'baron', 'nashor', 'nash', 'heraut', 'herald',
-    'larves', 'larve', 'voidgrub', 'voidgrubs', 'grubs', 'atakhan', 'atakan', 'carapateur', 'scuttle', 'gromp',
+    'larves', 'larve', 'voidgrub', 'voidgrubs', 'grubs', 'atakhan', 'atakan', 'attaquant', 'carapateur', 'scuttle', 'gromp',
     'krugs', 'raptors', 'wolves', 'loups', 'bleu', 'rouge', 'buff', 'nerf', 'patch', 'meta', 'invade', 'leash', 'counter jungle',
     'sbire', 'sbires', 'sbire canon', 'vague canon', 'minion', 'minions', 'creep', 'creeps',
-    'cs', 'last hit', 'lasthit', 'farm', 'farmer', 'wave', 'vague', 'freeze', 'freezer', 'frise', 'friser', 'geler', 'slowpush', 'slow push', 'fastpush', 'fast push', 'hardpush', 'hard push', 'splitpush', 'split push', 'split', 'shove', 'crash', 'bounce', 'rebond', 'push', 'proxy', 'cheater recall', 'cheater back',
-    'prio', 'priore', 'priorite', 'recall', 'back', 'reset', 'tempo', 'tower', 'tour', 'tourelle', 'dive', 'tower dive', 'plonger', 'plaque', 'plaques',
-    'ward', 'deward', 'balise', 'vision', 'pink', 'control ward', 'brouilleur', 'trinket', 'sweeper', 'facecheck', 'face check',
+    'cs', 'last hit', 'lasthit', 'farm', 'farmer', 'wave', 'vague', 'freeze', 'freezer', 'frise', 'friser', 'geler', 'slowpush', 'slow push', 'slowpus', 'fastpush', 'fast push', 'splitpush', 'split push', 'split', 'shove', 'crash', 'bounce', 'rebond', 'push', 'proxy', 'cheater recall', 'cheater back', 'chiter vocal',
+    'prio', 'priore', 'priorite', 'recall', 'back', 'reset', 'tempo', 'tower', 'tour', 'tourelle', 'dive', 'tower dive', 'tower deev', 'plonger', 'plaque', 'plaques',
+    'ward', 'deward', 'balise', 'vision', 'pink', 'control ward', 'brouilleur', 'trinket', 'sweeper', 'facecheck', 'face check', 'fash cheque', 'fastheque', 'fasteche',
     'gank', 'roam', 'roaming', 'decaler', 'flank', 'front to back', 'macro', 'micro', 'teamfight', 'team fight', 'penta', 'pentakill', 'quadra', 'ace', 'first blood', 'premier sang', 'shutdown', 'bounty',
     'kda', 'lp', 'elo', 'mmr', 'rank', 'ranked', 'soloq', 'flex', 'draft', 'ban', 'bannir', 'pick', 'autofill', 'remake', 'ff', 'surrender', 'classe', 'classee', 'aram', 'faille', 'nexus', 'inhib', 'inhibiteur'
 ]);
@@ -145,6 +145,8 @@ const CHAMP_ALIASES = {
     yassuo: 'Yasuo',
     yassus: 'Yasuo',
     yasio: 'Yasuo',
+    yasi: 'Yasuo',
+    surviao: 'Yasuo',
     yazure: 'Yasuo',
     zilean: 'Zilean',
     jacks: 'Jax',
@@ -163,6 +165,8 @@ const CHAMP_ALIASES = {
     ary: 'Ahri',
     arhi: 'Ahri',
     ahris: 'Ahri',
+    har: 'Ahri',
+    harr: 'Ahri',
     harry: 'Ahri',
     hary: 'Ahri',
     hari: 'Ahri',
@@ -217,7 +221,71 @@ const CHAMP_ALIASES = {
     smoldeur: 'Smolder',
     orora: 'Aurora',
     ambesa: 'Ambessa',
-    set: 'Sett'
+    set: 'Sett',
+    quiana: 'Qiyana',
+    kiyana: 'Qiyana',
+    kiana: 'Qiyana',
+    qiana: 'Qiyana',
+    houei: 'Hwei',
+    hway: 'Hwei',
+    way: 'Hwei',
+    brie: 'Briar',
+    bryar: 'Briar',
+    briard: 'Briar',
+    nafiri: 'Naafiri',
+    nafir: 'Naafiri',
+    caissa: 'Kaisa',
+    kaissa: 'Kaisa',
+    aurelione: 'AurelionSol',
+    sejouani: 'Sejuani',
+    sejuany: 'Sejuani',
+    xaya: 'Xayah',
+    zaya: 'Xayah',
+    zeri: 'Zeri',
+    zery: 'Zeri',
+    vaygar: 'Veigar',
+    vegar: 'Veigar',
+    sila: 'Sylas',
+    cila: 'Sylas',
+    mordekayser: 'Mordekaiser',
+    mordecaiser: 'Mordekaiser',
+    taresh: 'Thresh',
+    trech: 'Thresh',
+    nautiluce: 'Nautilus',
+    nidali: 'Nidalee',
+    nidaly: 'Nidalee',
+    cassiopea: 'Cassiopeia',
+    oriana: 'Orianna',
+    orianne: 'Orianna',
+    fidelsticks: 'Fiddlesticks',
+    fidel: 'Fiddlesticks',
+    maokai: 'Maokai',
+    maocai: 'Maokai',
+    aphelios: 'Aphelios',
+    afelios: 'Aphelios',
+    hecarime: 'Hecarim',
+    hecarym: 'Hecarim',
+    camile: 'Camille',
+    camil: 'Camille',
+    irelya: 'Irelia',
+    yrelia: 'Irelia',
+    rivene: 'Riven',
+    dravenne: 'Draven',
+    lucianne: 'Lucian',
+    lucienne: 'Lucian',
+    samira: 'Samira',
+    triche: 'Thresh',
+    tresh: 'Thresh',
+    jaques: 'Jax',
+    jaxe: 'Jax',
+    leona: 'Leona',
+    vayne: 'Vayne',
+    veine: 'Vayne',
+    vaine: 'Vayne',
+    zaira: 'Zyra',
+    zira: 'Zyra',
+    yunara: 'Yunara',
+    melle: 'Mel'
 };
 
 const BEGINNER_GLOSSARY = [
@@ -285,7 +353,7 @@ const BEGINNER_GLOSSARY = [
 
     // Wave management, Farm, Vision & Macro
     {
-        patterns: [/\b(slow\s*push|slo\s*push|slob?\s*pu?che?|slow\s*pouche)\b/],
+        patterns: [/\b(slow\s*push|slo\s*push|slow\s*pus|slowpus|slob?\s*pu?che?|slow\s*pouche)\b/],
         answer: "Le slowpush consiste à tuer seulement les sbires nécessaires pour laisser une grosse vague alliée s'accumuler avant de toucher la tour ennemie, idéal pour prendre des plaques ou plonger."
     },
     {
@@ -301,7 +369,7 @@ const BEGINNER_GLOSSARY = [
         answer: "Un bounce arrive quand tu envoies ta vague s'écraser sous la tour ennemie : les vagues suivantes vont naturellement revenir vers ta propre tour, ce qui te permet de freeze."
     },
     {
-        patterns: [/\b(cheater\s*recall|cheater\s*back|chite\s*(?:recall|rical|local))\b/],
+        patterns: [/\b(cheater\s*recall|cheater\s*back|chite\s*(?:recall|rical|local)|chit(?:er|e)\s*(?:recall|rical|vocal|local))\b/],
         answer: "Un cheater recall consiste à pousser les trois premières vagues sous la tour adverse, souvent sur la vague canon, pour rentrer acheter un petit objet et revenir sans perdre de sbires."
     },
     {
@@ -345,7 +413,7 @@ const BEGINNER_GLOSSARY = [
         answer: "Leash consiste à mettre quelques coups sur le premier camp de ton jungler en début de partie sans prendre le dernier coup, puis de rejoindre vite ta lane."
     },
     {
-        patterns: [/\b(face\s*check|facecheck|fast\s*check|fesse\s*check)\b/],
+        patterns: [/\b(face\s*check|facecheck|fast\s*check|fesse\s*check|fash\s*cheque|fasth?eque)\b/],
         answer: "Un facecheck est le fait d'entrer à pied dans un buisson sans vision préalable. Utilise plutôt un sort à distance ou une balise pour éviter une embuscade."
     },
     {
@@ -487,7 +555,7 @@ const BEGINNER_GLOSSARY = [
         answer: "Le scaling mesure à quel point un champion devient fort avec l'or, les niveaux et le temps de jeu. Un champion qui scale fort domine souvent en fin de partie."
     },
     {
-        patterns: [/\b(dive|daive|diver|r\s*dive|tower\s*dive|plonger)\b/],
+        patterns: [/\b(dive|daive|deev|diver|r\s*dive|tower\s*dive|tower\s*deev|plonger)\b/],
         answer: "Un dive consiste à attaquer et tuer un ennemi directement sous sa propre tourelle, idéalement après avoir empilé une grosse vague de sbires."
     },
     {
@@ -588,6 +656,22 @@ function editDistanceAtMostOne(a, b) {
     return edits <= 1;
 }
 
+function frenchPhoneticSkeleton(str) {
+    return normText(str)
+        .replace(/qu|ck|k|c(?=[aou])/g, 'k')
+        .replace(/c(?=[eiy])/g, 's')
+        .replace(/ph/g, 'f')
+        .replace(/ch/g, 'sh')
+        .replace(/eau|au/g, 'o')
+        .replace(/ou/g, 'u')
+        .replace(/ai|ei/g, 'e')
+        .replace(/y/g, 'i')
+        .replace(/th/g, 't')
+        .replace(/^h+/g, '')
+        .replace(/([a-z])\1+/g, '$1')
+        .replace(/\s+/g, '');
+}
+
 const STOP_TOKENS = new Set([
     'cest', 'quoi', 'quel', 'quels', 'quelle', 'quelles', 'comment', 'explique', 'skillshot', 'skillshots',
     'passif', 'passive', 'pasif', 'pacif', 'pacifique', 'build', 'oracle', 'contre', 'contrer', 'counter',
@@ -658,16 +742,30 @@ function findAllChampionsInQuery(qNorm, champsById) {
         }
     }
 
-    // 4. Fuzzy 1-edit match on remaining tokens (>= 4 chars)
+    // 4. Fuzzy 1-edit & French phonetic skeleton match on remaining tokens (>= 4 chars)
     for (const { tok, pos } of tokenPositions) {
         if (tok.length < 4 || STOP_TOKENS.has(tok)) continue;
+        const tokPh = frenchPhoneticSkeleton(tok);
+        let matched = false;
         for (const c of sorted) {
             const nName = normText(c.name);
             const nId = normText(c.id);
             if ((nName.length >= 4 && editDistanceAtMostOne(tok, nName))
                 || (nId.length >= 4 && editDistanceAtMostOne(tok, nId))) {
                 addHit(c, pos);
+                matched = true;
                 break;
+            }
+        }
+        if (!matched && tokPh.length >= 4) {
+            for (const c of sorted) {
+                const phName = frenchPhoneticSkeleton(c.name);
+                const phId = frenchPhoneticSkeleton(c.id);
+                if ((phName.length >= 4 && editDistanceAtMostOne(tokPh, phName))
+                    || (phId.length >= 4 && editDistanceAtMostOne(tokPh, phId))) {
+                    addHit(c, pos);
+                    break;
+                }
             }
         }
     }
@@ -689,7 +787,7 @@ function parseMatchupQuery(qNorm, foundHits) {
     const beforeSecond = qNorm.slice(Math.max(0, second.idx - 22), second.idx);
 
     const withRe = /\b(avec|en jouant|quand je joue|moi)\s*$/i;
-    const againstRe = /\b(counter|contrer|comptez|compter|compte|countez|counte|conter|contez|canter|battre|contre|vs|versus|face a)\s*$/i;
+    const againstRe = /\b(counter|contrer|comptez|compter|compte|countez|counte|conter|contez|canter|kunter|kounter|cunter|contraher|battre|contre|vs|versus|face a)\s*$/i;
 
     if (withRe.test(beforeSecond)) {
         return { myChamp: second.champ, targetChamp: first.champ };
@@ -991,7 +1089,7 @@ function answerObjectiveOrLiveTimers(qNorm, liveData) {
     };
     const asksEffect = /\b(donne|sert|servent|fait|effet|effets|bonus|pourquoi|c est quoi|quoi)\b/.test(qNorm);
 
-    if (/\b(atakhan|atakan|a ta corne)\b/.test(qNorm)) {
+    if (/\b(atakhan|atakan|attaquant|a ta corne)\b/.test(qNorm)) {
         const timerStr = gt > 0 && gt < 1200 ? ` Il apparaît ${fmt(1200 - gt)}.` : ' Il apparaît à vingt minutes de jeu du côté où il y a eu le plus d\'action.';
         return `Atakhan est un monstre épique qui offre soit une réanimation temporaire en combat, soit des bonus permanents sur vos monstres épiques et vos pétales de sang.${timerStr}`;
     }
@@ -1062,7 +1160,7 @@ function isFollowupContextQuestion(qNorm, lastChamp = null) {
         || /\b(plus de details|detail|details|detaille|specifi|explique mieux|c est a dire|comment ca marche|comment il marche|comment elle marche)\b/.test(qNorm);
 }
 
-const TACTICAL_CONCEPT_WITH_CHAMP_RE = /\b(freeze|freez|freezer|frise|friser|frize|friz|geler|gel de vague|slow\s*push|slo\s*push|slob?\s*pu?che?|slow\s*pouche|fast\s*push|hard\s*push|shove|chove|crash|crasher|pousser la vague|pousse la vague|bounce|rebond|rebondir|cheater\s*recall|cheater\s*back|chite\s*(?:recall|rical|local)|split\s*push|split\s*pouche|proxy|proxying|proxi|wave\s*management|gerer sa vague|gestion de vague|prio|priore|priorite|kite|kiter|kiting|caite|caiter|kait|orb\s*walk|hit\s*and\s*run|bien quitter|spacing|specing|espacement|tethering|zoning|zoner|zone de danger|dive|daive|diver|r\s*dive|tower\s*dive|plonger|trade|trader|treid|echange|gank|ganker|gang|ganguer|contre gank|counter gank|roam|roamer|roaming|rome|roumer|decaler|invade|invader|inveid|avade|peel|piler|pilan\w*\s*(?:fight|fete)|pile\s+en\s+team\s*fight|proteger son carry|engage|engager|initier|all\s*in|oline|wave\s*clear|depush|nettoyer la vague|recall|rical|quand back|tempo de back|rentrer a la base|reset)\b/;
+const TACTICAL_CONCEPT_WITH_CHAMP_RE = /\b(freeze|freez|freezer|frise|friser|frize|friz|geler|gel de vague|slow\s*push|slo\s*push|slob?\s*pu?che?|slow\s*pus|slowpus|slow\s*pouche|fast\s*push|hard\s*push|shove|chove|crash|crasher|pousser la vague|pousse la vague|bounce|rebond|rebondir|cheater\s*recall|cheater\s*back|chite\s*(?:recall|rical|local)|chit(?:er|e)\s*(?:recall|rical|vocal|local)|split\s*push|split\s*pouche|proxy|proxying|proxi|wave\s*management|gerer sa vague|gestion de vague|prio|priore|priorite|kite|kiter|kiting|caite|caiter|kait|orb\s*walk|hit\s*and\s*run|bien quitter|spacing|specing|espacement|tethering|zoning|zoner|zone de danger|dive|daive|deev|diver|r\s*dive|tower\s*dive|tower\s*deev|plonger|trade|trader|treid|echange|gank|ganker|gang|ganguer|contre gank|counter gank|roam|roamer|roaming|rome|roumer|decaler|invade|invader|inveid|avade|peel|piler|pilan\w*\s*(?:fight|fete)|pile\s+en\s+team\s*fight|proteger son carry|engage|engager|initier|all\s*in|oline|wave\s*clear|depush|nettoyer la vague|recall|rical|quand back|tempo de back|rentrer a la base|reset)\b/;
 
 function combineGlossaryWithChampion(glossaryAnswer, targetChamp, myChamp, qNorm) {
     const firstSentence = String(glossaryAnswer || '').split(/(?<=[.!?])\s+/).filter(Boolean)[0] || glossaryAnswer;
@@ -1097,7 +1195,7 @@ function combineGlossaryWithChampion(glossaryAnswer, targetChamp, myChamp, qNorm
             champAdvice = `Avec ${targetChamp.name}, reste vigilant sur les délais de tes sorts pour imposer ton rythme sur la lane.`;
         }
     } else if (targetChamp) {
-        if (/\b(dive|daive|diver|r\s*dive|tower\s*dive|plonger)\b/.test(qNorm) && ccSpell) {
+        if (/\b(dive|daive|deev|diver|r\s*dive|tower\s*dive|tower\s*deev|plonger)\b/.test(qNorm) && ccSpell) {
             champAdvice = `Avant de dive ${targetChamp.name}, attends absolument qu'il dépense son ${ccSpell.key}, ${ccSpell.sp.name}, sous peine de te faire bloquer sous sa tour.`;
         } else if (/\b(kite|kiter|kiting|caite|caiter|kait|orb\s*walk|hit\s*and\s*run|bien quitter|spacing|specing|espacement|tethering)\b/.test(qNorm) && (dashSpell || ccSpell)) {
             if (dashSpell && ccSpell && dashSpell !== ccSpell) {
@@ -1174,7 +1272,7 @@ async function askSingleLolQuestion({ question, scraper, liveApi, settings = {} 
     const glossaryAnswer = answerBeginnerGlossary(qNorm);
     const hasAliasMention = Object.keys(CHAMP_ALIASES).some(alias => new RegExp(`\\b${alias.replace(/\s+/g, '\\s+')}\\b`, 'i').test(qNorm));
     const hasKeyword = Array.from(LOL_KEYWORDS).some(kw => new RegExp(`\\b${kw.replace(/\s+/g, '\\s+')}\\b`, 'i').test(qNorm))
-        || /\b(skill\s*shots?|skill\s*shoots?|skil\s*shots?|skill\s*chot+e?s?|skill\s*chaudes?|qu il shott?e?|wave\s*clear|tower\s*dive|r\s*dive|one\s*shot|slob?\s*pu?che?|face\s*check|fast\s*check|chite\s*(?:recall|local)|a\s+ta\s+corne|pilan\w*\s*(?:fight|fete)|pile\s+en\s+team\s*fight|bien\s+quitter)\b/i.test(qNorm);
+        || /\b(skill\s*shots?|skill\s*shoots?|skil\s*shots?|skill\s*chot+e?s?|skill\s*chaudes?|qu il shott?e?|wave\s*clear|tower\s*dive|tower\s*deev|r\s*dive|one\s*shot|slob?\s*pu?che?|slow\s*pus|face\s*check|fast\s*check|fash\s*cheque|fasth?eque|chite\s*(?:recall|local)|chit(?:er|e)\s*(?:vocal|local)|a\s+ta\s+corne|pilan\w*\s*(?:fight|fete)|pile\s+en\s+team\s*fight|bien\s+quitter)\b/i.test(qNorm);
     const hasLiveIntent = Boolean(liveData?.activePlayer?.championName && /\b(mon|ma|moi|je|actuel|partie|ennemi|ennemis|adverse|adversaire|face)\b/.test(qNorm));
     const inScope = Boolean(champ || hasAliasMention || objectiveAnswer || glossaryAnswer || hasKeyword || hasLiveIntent);
 
@@ -1269,7 +1367,7 @@ async function askSingleLolQuestion({ question, scraper, liveApi, settings = {} 
             const style = mag >= atk + 2 ? 'de la puissance (AP) et hâte de compétence' : (atk >= mag + 2 ? 'des dégâts d\'attaque (AD)' : 'des dégâts mixtes');
             return rememberAndReturn(`Les stats live de build pour ${activeChamp.name} sont indisponibles à l'instant ; oriente ton build vers ${style}.`, activeChamp);
         }
-        if (/\b(counter|contrer|comptez|compter|compte|countez|counte|conter|contez|canter|jouer contre|jouer face a|battre|faiblesse|faiblesses|point faible|astuce contre|comment gerer)\b/.test(qNorm)
+        if (/\b(counter|contrer|comptez|compter|compte|countez|counte|conter|contez|canter|kunter|kounter|cunter|contraher|jouer contre|jouer face a|battre|faiblesse|faiblesses|point faible|astuce contre|comment gerer)\b/.test(qNorm)
             || /\b(contre|face a)\b/.test(qNorm) && !/\b(a quoi|comment ca marche)\b/.test(qNorm)) {
             return rememberAndReturn(answerChampionCounter(activeChamp), activeChamp);
         }
@@ -1395,7 +1493,7 @@ async function getEdgeClient(voiceName, forceNew = false) {
     const wsOpen = persistentEdge.client?._ws?.readyState === 1;
     if (forceNew || !persistentEdge.client || persistentEdge.voiceName !== voiceName || !wsOpen || stale) {
         resetPersistentEdgeClient();
-        const client = new MsEdgeTTS({ connectionTimeoutMs: 4500, synthesisTimeoutMs: 8500 });
+        const client = new MsEdgeTTS({ connectionTimeoutMs: 2500, synthesisTimeoutMs: 5500 });
         await client.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
         persistentEdge.client = client;
         persistentEdge.voiceName = voiceName;
@@ -1551,4 +1649,9 @@ async function synthesizeFrenchSpeechWav(rawText, settings = {}) {
     return await synthesizeWinRtFallbackWav(clean, preferMale);
 }
 
-module.exports = { askLolAssistant, synthesizeFrenchSpeechWav, streamFrenchSpeechMp3, warmVoiceEngine };
+async function getVoiceChampionNames(scraper) {
+    const champs = await getChampionFullData(scraper).catch(() => ({}));
+    return Object.values(champs || {}).map(c => c?.name).filter(Boolean);
+}
+
+module.exports = { askLolAssistant, synthesizeFrenchSpeechWav, streamFrenchSpeechMp3, warmVoiceEngine, getVoiceChampionNames };

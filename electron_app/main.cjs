@@ -34,17 +34,13 @@ app.setAppUserModelId("com.oracle.app");
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // Allow self-signed certs for LCU
 app.commandLine.appendSwitch('ignore-certificate-errors');
-// Prevent Chromium from throttling the React LCU loop when the window is behind the full-screen game or on another monitor
-app.commandLine.appendSwitch('disable-background-timer-throttling');
-app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('disable-renderer-backgrounding');
-app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// Note: per-overlay windows already set backgroundThrottling: false individually, while mainWindow keeps backgroundThrottling: true so minimized/occluded UI consumes near-zero CPU
 // Add local relative imports
 const lcu = require('./lcu.cjs');
 const liveApi = require('./live_api.cjs');
 const scraper = require('./scraper.cjs');
 const riotApi = require('./riot_api.cjs');
-const { askLolAssistant, synthesizeFrenchSpeechWav, streamFrenchSpeechMp3, warmVoiceEngine } = require('./voice_qa.cjs');
+const { askLolAssistant, synthesizeFrenchSpeechWav, streamFrenchSpeechMp3, warmVoiceEngine, getVoiceChampionNames } = require('./voice_qa.cjs');
 
 let tray = null;
 let isAppQuitting = false;
@@ -419,6 +415,7 @@ ipcMain.handle('window:toggle-voice', (_e, enable) => {
 
 let voiceSttProcess = null;
 let voiceSttReady = false;
+let voiceSttEngine = null;
 let voiceSttError = null;
 const pendingSttJobs = new Map();
 
@@ -428,6 +425,7 @@ function stopVoiceSttWorker() {
         voiceSttProcess = null;
     }
     voiceSttReady = false;
+    voiceSttEngine = null;
     for (const [, pending] of pendingSttJobs) {
         try { clearTimeout(pending.timer); } catch { }
         try { pending.resolve({ ok: false, error: 'STT worker stopped' }); } catch { }
@@ -440,6 +438,7 @@ function ensureVoiceSttWorker() {
     const workerPath = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'voice_stt_worker.cjs');
     const cacheDir = path.join(app.getPath('userData'), 'whisper-models');
     voiceSttReady = false;
+    voiceSttEngine = null;
     voiceSttError = null;
 
     const proc = utilityProcess.fork(workerPath);
@@ -449,9 +448,17 @@ function ensureVoiceSttWorker() {
         if (!msg) return;
         if (msg.type === 'ready') {
             voiceSttReady = true;
+            voiceSttEngine = msg.engine || 'whisper';
             voiceSttError = null;
             if (voiceWindow && !voiceWindow.isDestroyed()) {
-                try { voiceWindow.webContents.send('voice:stt-ready'); } catch { }
+                try { voiceWindow.webContents.send('voice:stt-ready', { engine: voiceSttEngine }); } catch { }
+            }
+            if (voiceSttEngine === 'sherpa') {
+                getVoiceChampionNames(scraper).then((championNames) => {
+                    if (Array.isArray(championNames) && championNames.length && voiceSttProcess === proc) {
+                        try { proc.postMessage({ type: 'update_hotwords', cacheDir, championNames }); } catch { }
+                    }
+                }).catch(() => { });
             }
             return;
         }
@@ -459,6 +466,12 @@ function ensureVoiceSttWorker() {
             voiceSttError = msg.message || 'STT init error';
             if (voiceWindow && !voiceWindow.isDestroyed()) {
                 try { voiceWindow.webContents.send('voice:stt-error', voiceSttError); } catch { }
+            }
+            return;
+        }
+        if (msg.type === 'vad' || msg.type === 'partial' || msg.type === 'final') {
+            if (voiceWindow && !voiceWindow.isDestroyed()) {
+                try { voiceWindow.webContents.send('voice:stt-stream-event', msg); } catch { }
             }
             return;
         }
@@ -480,6 +493,7 @@ function ensureVoiceSttWorker() {
         if (voiceSttProcess === proc) {
             voiceSttProcess = null;
             voiceSttReady = false;
+            voiceSttEngine = null;
         }
         for (const [, pending] of pendingSttJobs) {
             clearTimeout(pending.timer);
@@ -496,10 +510,30 @@ ipcMain.handle('voice:stt-init', async () => {
     try {
         ensureVoiceSttWorker();
         warmVoiceEngine(scraper, getSettings()).catch(() => { });
-        return { ok: true, ready: voiceSttReady, error: voiceSttError };
+        return { ok: true, ready: voiceSttReady, engine: voiceSttEngine, error: voiceSttError };
     } catch (e) {
         return { ok: false, ready: false, error: e?.message || 'Native STT unavailable' };
     }
+});
+
+ipcMain.on('voice:stt-stream-chunk', (_e, payload) => {
+    try {
+        if (!voiceSttProcess || !voiceSttReady || voiceSttEngine !== 'sherpa') return;
+        const audioBytes = payload?.audioBytes;
+        if (!audioBytes) return;
+        const u8 = Buffer.isBuffer(audioBytes)
+            ? audioBytes
+            : (audioBytes instanceof Uint8Array
+                ? Buffer.from(audioBytes.buffer, audioBytes.byteOffset, audioBytes.byteLength)
+                : Buffer.from(audioBytes));
+        voiceSttProcess.postMessage({ type: 'stream_audio', audioBytes: u8 });
+    } catch { }
+});
+
+ipcMain.on('voice:stt-stream-reset', () => {
+    try {
+        if (voiceSttProcess) voiceSttProcess.postMessage({ type: 'stream_reset' });
+    } catch { }
 });
 
 ipcMain.handle('voice:stt-transcribe', async (_e, payload) => {
@@ -974,17 +1008,25 @@ ipcMain.on('voice:drag-end', () => {
 });
 
 let overlayHitTestInterval = null;
+let lastHitTestCursorKey = '';
 function startOverlayHitTestLoop() {
     if (overlayHitTestInterval) return;
     overlayHitTestInterval = setInterval(() => {
-        const pt = screen.getCursorScreenPoint();
         const candidates = [
             { win: musicWindow, pad: 4, useWholeBounds: true },
             { win: voiceWindow, pad: 8, useWholeBounds: false },
             { win: ingameWindow, pad: 8, useWholeBounds: false }
-        ];
+        ].filter(c => c.win && !c.win.isDestroyed() && c.win.isVisible());
+        if (candidates.length === 0) {
+            lastHitTestCursorKey = '';
+            return;
+        }
+        const pt = screen.getCursorScreenPoint();
+        const cursorKey = `${pt.x},${pt.y},${candidates.length},${dragLockedWinIds.size}`;
+        if (cursorKey === lastHitTestCursorKey) return;
+        lastHitTestCursorKey = cursorKey;
+
         for (const { win, pad, useWholeBounds } of candidates) {
-            if (!win || win.isDestroyed() || !win.isVisible()) continue;
             if (dragLockedWinIds.has(win.id)) {
                 if (lastIgnoreStateByWinId.get(win.id) !== false) applyWindowIgnoreMouse(win, false);
                 continue;
@@ -1010,7 +1052,7 @@ function startOverlayHitTestLoop() {
                 applyWindowIgnoreMouse(win, nextIgnore, { forward: true });
             }
         }
-    }, 35);
+    }, 85);
 }
 
 ipcMain.handle('window:set-ignore-mouse-events', (event, ignore, options) => {
@@ -1979,11 +2021,18 @@ async function monitorGameLoop() {
 }
 
 // Start loops
-setInterval(monitorGameLoop, 2000); // Optimized polling rate (auto-accept + phase tracking)
+let monitorTickCount = 0;
+setInterval(() => {
+    monitorTickCount++;
+    // When LoL isn't running, check every ~4s instead of 2s (via zero-spawn lockfile)
+    if (!lcu.credentials && !lcu.clientProcessHint && (monitorTickCount % 2 !== 0)) return;
+    monitorGameLoop();
+}, 2000); // Optimized polling rate (auto-accept + phase tracking)
 
 let prevFriendsMap = {};
 async function monitorSocialLoop() {
     try {
+        if (!lcu.credentials) return;
         const settings = getSettings();
         if (settings.socialOverlayEnabled === false) return;
 
@@ -2131,7 +2180,11 @@ function startActiveWindowTracker() {
             let statusLine = null;
             for (const rawLine of nonEmpty) {
                 const trimmed = rawLine.trim();
-                if (trimmed === 'KEY|LOADING' || trimmed === 'KEY|B') {
+                if (trimmed === 'CLIENT|1') {
+                    lcu.setClientDetected(true);
+                } else if (trimmed === 'CLIENT|0') {
+                    lcu.setClientDetected(false);
+                } else if (trimmed === 'KEY|LOADING' || trimmed === 'KEY|B') {
                     handleToggleLoadingOverlay();
                 } else if (trimmed === 'KEY|WINRATE') {
                     handleTriggerWinrateShortcut();
@@ -2254,8 +2307,9 @@ function startActiveWindowTracker() {
     setInterval(async () => {
         const settings = getSettings();
         if (settings.autoShowOnLolStart === false) return;
+        if (!mainWindow || mainWindow.isVisible() || isAppQuitting) return;
 
-        const isLcuConnected = await lcu.connect();
+        const isLcuConnected = Boolean(lcu.credentials) || await lcu.connect();
         if (isLcuConnected && mainWindow && !mainWindow.isVisible() && !isAppQuitting) {
             console.log("[Main] LoL detected and app hidden. Showing app...");
             mainWindow.show();
@@ -2264,7 +2318,7 @@ function startActiveWindowTracker() {
     }, 5000);
 }
 
-setInterval(monitorSocialLoop, 6000);
+setInterval(monitorSocialLoop, 8000);
 
 app.whenReady().then(() => {
     const { session } = require('electron');
