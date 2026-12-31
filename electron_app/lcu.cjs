@@ -14,6 +14,7 @@ class LCUConnector {
         this.lastLoggedErrorMsg = null;
         this.cachedLockfilePath = null;
         this.clientProcessHint = false;
+        this.heavyAuthFailCount = 0;
     }
 
     setClientDetected(detected) {
@@ -22,8 +23,19 @@ class LCUConnector {
             // Allow immediate fast reconnect as soon as LeagueClientUx starts
             this.lastConnectAttemptAt = 0;
             this.lastHeavyAuthAt = 0;
+            this.heavyAuthFailCount = 0;
+        } else if (!next) {
+            this.heavyAuthFailCount = 0;
         }
         this.clientProcessHint = next;
+    }
+
+    setLockfileHint(lfPath) {
+        const clean = String(lfPath || '').trim();
+        if (clean) {
+            this.cachedLockfilePath = clean;
+            this.lastConnectAttemptAt = 0;
+        }
     }
 
     _candidateLockfiles() {
@@ -108,13 +120,13 @@ class LCUConnector {
             return true;
         }
 
-        // Throttle bursts across background pollers; avoid spawning PowerShell/CIM when no LoL client process is running
-        if ((now - this.lastConnectAttemptAt) < 2500) {
-            return this.lastConnectResult;
-        }
-        const allowHeavyAuth = this.clientProcessHint || (now - this.lastHeavyAuthAt) >= 30000;
-        if (!allowHeavyAuth) {
+        // Throttle bursts across background pollers; NEVER spawn PowerShell/CIM when LeagueClientUx is not running
+        if (!this.clientProcessHint) {
             return false;
+        }
+        const backoffMs = Math.min(180000, 5000 * Math.pow(3, Math.min(3, this.heavyAuthFailCount)));
+        if ((now - this.lastHeavyAuthAt) < backoffMs) {
+            return this.lastConnectResult;
         }
         this.lastConnectAttemptAt = now;
         this.lastHeavyAuthAt = now;
@@ -123,6 +135,7 @@ class LCUConnector {
             try {
                 this.credentials = await authenticate({ unsafe: true });
                 this.lastConnectResult = true;
+                this.heavyAuthFailCount = 0;
                 this.lastHealthCheckAt = Date.now();
                 this.hasLoggedMissingClient = false;
                 this.lastLoggedErrorMsg = null;
@@ -130,6 +143,7 @@ class LCUConnector {
                 return true;
             } catch (e) {
                 this.lastConnectResult = false;
+                this.heavyAuthFailCount = Math.min(4, this.heavyAuthFailCount + 1);
                 const errMsg = e?.message || String(e);
                 const isNotFound = e?.name === 'ClientNotFoundError' || /League Client process could not be located/i.test(errMsg);
                 if (isNotFound) {

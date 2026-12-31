@@ -47,49 +47,58 @@ Add-Type -TypeDefinition $code;
 }
 
 function ensurePsLoopScript() {
-    const psPath = path.join(os.tmpdir(), 'oracle_media_daemon_v2.ps1');
+    const psPath = path.join(os.tmpdir(), 'oracle_media_daemon_v3.ps1');
     if (fs.existsSync(psPath)) return psPath;
     const psCode = `
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $winRtReady = $false
+$mgr = $null
+$asTaskMgr = $null
+$asTaskProps = $null
 try {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     $asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' })[0]
-    Function AwaitOp($WinRtTask, $ResultType) {
-        $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-        $netTask = $asTask.Invoke($null, @($WinRtTask))
-        $netTask.Wait(1200) | Out-Null
-        return $netTask.Result
-    }
     [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime] | Out-Null
-    $winRtReady = $true
+    $asTaskMgr = $asTaskGeneric.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+    $asTaskProps = $asTaskGeneric.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+    $t0 = $asTaskMgr.Invoke($null, @([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()))
+    if ($t0.Wait(1500)) { $mgr = $t0.Result }
+    $winRtReady = ($null -ne $mgr)
 } catch {}
 
+$tick = 0
 while ($true) {
     $line = [Console]::In.ReadLine()
     if ($null -eq $line -or $line -eq 'EXIT') { break }
+    $tick++
     $emitted = $false
     if ($winRtReady) {
         try {
-            $mgr = AwaitOp ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-            $sess = $mgr.GetCurrentSession()
+            if ($null -eq $mgr) {
+                $t0 = $asTaskMgr.Invoke($null, @([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()))
+                if ($t0.Wait(1200)) { $mgr = $t0.Result }
+            }
+            $sess = if ($null -ne $mgr) { $mgr.GetCurrentSession() } else { $null }
             if ($sess) {
-                $props = AwaitOp ($sess.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-                $pb = $sess.GetPlaybackInfo()
-                $tl = $sess.GetTimelineProperties()
-                $isPlaying = ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
-                $posMs = [int]($tl.Position.TotalMilliseconds)
-                $durMs = [int]($tl.EndTime.TotalMilliseconds)
-                if ($props.Title) {
-                    Write-Output (@{ artist = [string]$props.Artist; title = [string]$props.Title; isPlaying = $isPlaying; positionMs = $posMs; durationMs = $durMs } | ConvertTo-Json -Compress)
-                    [Console]::Out.Flush()
-                    $emitted = $true
+                $tp = $asTaskProps.Invoke($null, @($sess.TryGetMediaPropertiesAsync()))
+                if ($tp.Wait(1200)) {
+                    $props = $tp.Result
+                    $pb = $sess.GetPlaybackInfo()
+                    $tl = $sess.GetTimelineProperties()
+                    $isPlaying = ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
+                    $posMs = [int]($tl.Position.TotalMilliseconds)
+                    $durMs = [int]($tl.EndTime.TotalMilliseconds)
+                    if ($props.Title) {
+                        Write-Output (@{ artist = [string]$props.Artist; title = [string]$props.Title; isPlaying = $isPlaying; positionMs = $posMs; durationMs = $durMs } | ConvertTo-Json -Compress)
+                        [Console]::Out.Flush()
+                        $emitted = $true
+                    }
                 }
             }
-        } catch {}
+        } catch { $mgr = $null }
     }
-    if (-not $emitted) {
+    if (-not $emitted -and ($tick -eq 1 -or ($tick % 5 -eq 0))) {
         $sp = [System.Diagnostics.Process]::GetProcessesByName("Spotify") | Where-Object { $_.MainWindowTitle -and $_.MainWindowTitle -ne "Spotify Free" -and $_.MainWindowTitle -ne "Spotify Premium" -and $_.MainWindowTitle -ne "Spotify" } | Select-Object -First 1
         if ($sp) {
             $parts = $sp.MainWindowTitle -split ' - ', 2
@@ -208,31 +217,11 @@ async function enrichCover(data) {
 }
 
 async function getSpotifyTrack() {
-    if (Date.now() - lastTrackAt < 1200 && lastTrackResult) {
+    if (Date.now() - lastTrackAt < 2500 && lastTrackResult) {
         return lastTrackResult;
     }
 
-    if (!pythonFailed) {
-        const pyRes = await new Promise((resolve) => {
-            const scriptPath = path.join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'media_info.py');
-            exec(`python "${scriptPath}"`, { encoding: 'utf8', timeout: 2000 }, async (err, stdout) => {
-                if (!err && stdout) {
-                    try {
-                        const data = JSON.parse(stdout.trim());
-                        if (data && !data.error && data.title) return resolve(await enrichCover(data));
-                    } catch (e) {}
-                }
-                if (err) pythonFailed = true;
-                resolve(null);
-            });
-        });
-        if (pyRes) {
-            lastTrackResult = pyRes;
-            lastTrackAt = Date.now();
-            return pyRes;
-        }
-    }
-
+    // Use the single persistent WinRT PowerShell daemon directly (avoid spawning a new python.exe every 2s)
     const psData = await getTrackViaPowerShell();
     const out = (psData && psData.title)
         ? await enrichCover(psData)

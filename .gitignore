@@ -25,3 +25,16 @@ dist-ssr
 
 # Exclude compiled releases
 release/
+
+# Secrets & local environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local caches & sensitive debug dumps
+scraper_cache*.json
+global_data_cache*.json
+pb_strings*.txt
+test_api.py

@@ -1998,8 +1998,12 @@ function App() {
           if (friendsTick === 1 || friendsTick % 4 === 0) {
             const friendsList = await window.ipcRenderer.invoke('lcu:get-friends');
             if (Array.isArray(friendsList)) {
-              setFriends(friendsList);
-              prevFriendsRef.current = friendsList;
+              const prevList = prevFriendsRef.current || [];
+              const sigOf = (arr) => arr.map(f => `${f.puuid || f.id}:${f.availability || ''}:${f.lol?.gameStatus || ''}:${f.lol?.championId || ''}`).join('|');
+              if (sigOf(friendsList) !== sigOf(prevList)) {
+                setFriends(friendsList);
+                prevFriendsRef.current = friendsList;
+              }
             }
           }
 
@@ -2589,7 +2593,10 @@ function MusicOverlay() {
     };
 
     fetchTrack();
-    const iv = setInterval(fetchTrack, 2000);
+    const iv = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchTrack();
+    }, 3500);
     return () => clearInterval(iv);
   }, []);
 
@@ -3093,6 +3100,7 @@ function MainApp({
   const [isMinimizing, setIsMinimizing] = useState(false);
   const panelClass = visualMode === 'glass' ? 'glass-panel' : 'opaque-panel';
   const [showSplash, setShowSplash] = useState(true);
+  const [splashMounted, setSplashMounted] = useState(true);
   const [splashMessage, setSplashMessage] = useState(t('welcome'));
 
   useEffect(() => {
@@ -3103,7 +3111,8 @@ function MainApp({
       sessionStorage.setItem('oracle_has_visited', 'true');
     }
     const timer = setTimeout(() => setShowSplash(false), 2800);
-    return () => clearTimeout(timer);
+    const unmountTimer = setTimeout(() => setSplashMounted(false), 3600);
+    return () => { clearTimeout(timer); clearTimeout(unmountTimer); };
   }, []);
 
   const [navHistory, setNavHistory] = useState([]);
@@ -3493,7 +3502,8 @@ function MainApp({
         <FloatingParticles />
       </div>
 
-      {/* SPLASH SCREEN OVERLAY */}
+      {/* SPLASH SCREEN OVERLAY (unmounted after fade-out to keep GPU compositor idle) */}
+      {splashMounted && (
       <div className={cn(
         "fixed inset-0 z-[200] flex flex-col items-center justify-center transition-opacity duration-700 pointer-events-none",
         showSplash ? "opacity-100" : "opacity-0"
@@ -3569,6 +3579,7 @@ function MainApp({
           </motion.p>
         </div>
       </div>
+      )}
 
       {/* Sidebar */}
       <aside className="w-20 lg:w-[300px] h-full z-10 p-4 flex flex-col gap-4 no-drag">
@@ -3626,7 +3637,6 @@ function MainApp({
                 <div className="flex items-center justify-between relative z-10 w-full mb-1">
                   <div className="flex items-center gap-2">
                     <div className="relative flex items-center justify-center">
-                      <span className="absolute inline-flex h-full w-full rounded-full bg-accent-primary opacity-50 animate-ping"></span>
                       <span className="relative inline-flex rounded-full h-2 bg-accent-primary shadow-[0_0_10px_rgba(59,130,246,1)] w-2"></span>
                     </div>
                     <span className="text-[10px] font-black text-white uppercase tracking-[0.2em] leading-none mt-0.5">{gamePhase === 'ChampSelect' ? "Draft Live" : "Match Live"}</span>
@@ -3695,7 +3705,7 @@ function MainApp({
               </div>
 
               <div className="relative">
-                <div className="flex items-center gap-4 text-gray-900 dark:text-gray-100/50 bg-white dark:bg-white/5 px-4 py-2 rounded-xl border border-gray-200 dark:border-white/10 focus-within:border-accent-primary/50 transition-all no-drag backdrop-blur-md">
+                <div className="flex items-center gap-4 text-gray-900 dark:text-gray-100/50 bg-white dark:bg-[#141720]/90 px-4 py-2 rounded-xl border border-gray-200 dark:border-white/10 focus-within:border-accent-primary/50 transition-all no-drag">
                   <Search size={16} />
                   <CustomSelect
                     value={searchRegion}
@@ -3941,7 +3951,6 @@ function MainApp({
                 <Bell size={18} />
                 {hasUnreadNotifs && (
                   <span className="absolute -top-1 -right-1 flex h-3 w-3">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500 border-2 border-[#1C1C21]"></span>
                   </span>
                 )}
@@ -3956,7 +3965,7 @@ function MainApp({
                 )}
                 title={t('settings')}
               >
-                <Settings size={18} className={cn(activeTab === 'settings' && "animate-[spin_3s_linear_infinite]")} />
+                <Settings size={18} />
               </button>
               <div className="w-px h-4 bg-gray-200/20 dark:bg-white/10 mx-1"></div>
               <WindowControls />
@@ -3984,7 +3993,7 @@ function MainApp({
                   isPremium={isPremium}
                   onSearch={(sum) => {
                     const isObj = typeof sum === 'object' && sum !== null;
-                    const extReg = isObj && typeof sum.puuid === 'string' && sum.puuid.startsWith('ext~') ? sum.puuid.split('~')[2] : null;
+                    const extReg = isObj ? parseExtPuuidSafe(sum.puuid).region : null;
                     const finalObj = isObj ? { ...sum, region: sum.region || extReg || searchRegion } : { name: sum, region: searchRegion, skipLcu: false, puuid: null };
                     setTargetSummoner(finalObj);
                     setActiveTab('profile');
@@ -3998,7 +4007,7 @@ function MainApp({
                   t={t}
                   onSearch={(sum) => {
                     const isObj = typeof sum === 'object' && sum !== null;
-                    const extReg = isObj && typeof sum.puuid === 'string' && sum.puuid.startsWith('ext~') ? sum.puuid.split('~')[2] : null;
+                    const extReg = isObj ? parseExtPuuidSafe(sum.puuid).region : null;
                     setTargetSummoner(isObj ? { ...sum, region: sum.region || extReg || searchRegion } : { name: sum, region: searchRegion });
                   }}
                   onChampClick={(c) => { setTargetChamp(c); setActiveTab('tierlist'); }}
@@ -4342,9 +4351,9 @@ function SidebarProfile({ currentUser, rankedStats, history, isConnected, appMod
   if (!currentUser) {
     return (
       <div className="flex items-center gap-3 px-2 py-2 rounded-xl bg-white dark:bg-white/5 border border-gray-200 dark:border-white/5">
-        <div className="w-10 h-10 rounded-lg bg-gray-600/50 animate-pulse"></div>
+        <div className="w-10 h-10 rounded-lg bg-gray-600/35"></div>
         <div>
-          <div className="h-3 w-20 bg-gray-600/50 rounded animate-pulse mb-1"></div>
+          <div className="h-3 w-20 bg-gray-600/35 rounded mb-1"></div>
           <div className="text-[10px] text-gray-500">{t('disconnected')}</div>
         </div>
       </div>
@@ -4736,7 +4745,8 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
 
       const fetchFull = async () => {
         const updates = [];
-        for (let i = 0; i < userHistory.length; i++) {
+        const maxHydrate = Math.min(15, userHistory.length);
+        for (let i = 0; i < maxHydrate; i++) {
           if (!active) break;
           const g = userHistory[i];
           if (g.participants?.length < 5) {
@@ -4818,7 +4828,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
     return () => { active = false; };
   }, [currentRoleIdx]);
 
-  // Carousel Logic (rotate role once every 5s instead of 50ms setState ticks)
+  // Carousel Logic (rotate role once every 12s to minimize Dashboard re-renders)
   useEffect(() => {
     let swapTimer = null;
     const interval = setInterval(() => {
@@ -4828,7 +4838,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
         setCurrentRoleIdx((p) => (p + 1) % ROLES.length);
         setAnimating(false);
       }, 400);
-    }, 5000);
+    }, 12000);
 
     return () => {
       clearInterval(interval);
@@ -5163,7 +5173,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
             <div className="flex items-center justify-between mb-8">
               <div>
                 <h3 className="text-lg font-black text-gray-900 dark:text-gray-100 uppercase tracking-tighter flex items-center gap-3">
-                  <Swords size={18} className="text-blue-500 animate-pulse" />
+                  <Swords size={18} className="text-blue-500" />
                   {t ? t('metaTierList') : t('meta_current')} • <span className="text-blue-400 capitalize">{ROLES[currentRoleIdx] || "Top"}</span>
                 </h3>
               </div>
@@ -5186,7 +5196,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
                         setActiveTab('tierlist');
                       }
                     }}
-                    className="flex flex-col items-center justify-between p-4 rounded-[20px] bg-white dark:bg-white/5 dark:bg-white/[0.02] backdrop-blur-xl border border-gray-200 dark:border-white/10 shadow-lg hover:border-accent-primary/50 hover:shadow-accent-primary/20 hover:-translate-y-1 transition-all cursor-pointer group/champ h-[140px]"
+                    className="flex flex-col items-center justify-between p-4 rounded-[20px] bg-white dark:bg-[#11141d]/90 border border-gray-200 dark:border-white/10 shadow-lg hover:border-accent-primary/50 hover:shadow-accent-primary/20 hover:-translate-y-1 transition-all cursor-pointer group/champ h-[140px]"
                   >
                     <img
                       src={`https://ddragon.leagueoflegends.com/cdn/${version}/img/champion/${normalizeChampName(c.name)}.png`}
@@ -5360,7 +5370,7 @@ function DashboardView({ t, panelClass, currentUser, targetSummoner, ddragonVers
 }
 
 // COMPONENT: Dashboard Stat Card with Interactive Sparkline
-function DashboardStatCard({ label, value, trend, trendDown, color, data = [] }) {
+const DashboardStatCard = React.memo(function DashboardStatCard({ label, value, trend, trendDown, color, data = [] }) {
   const [hoverIndex, setHoverIndex] = useState(null);
 
   // Dynamic scaling: find the real range of data
@@ -5391,7 +5401,7 @@ function DashboardStatCard({ label, value, trend, trendDown, color, data = [] })
     : "";
 
   return (
-    <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-[24px] p-5 border border-gray-200 dark:border-white/10 flex flex-col justify-between h-[115px] group hover:border-accent-primary/30 transition-all relative overflow-hidden shadow-2xl">
+    <div className="bg-white dark:bg-[#0e121b]/90 rounded-[24px] p-5 border border-gray-200 dark:border-white/10 flex flex-col justify-between h-[115px] group hover:border-accent-primary/30 transition-all relative overflow-hidden shadow-2xl">
       {/* Background Glow */}
       <div
         className="absolute -right-4 -bottom-4 w-16 h-16 blur-2xl opacity-0 group-hover:opacity-20 transition-opacity duration-500"
@@ -5475,7 +5485,6 @@ function DashboardStatCard({ label, value, trend, trendDown, color, data = [] })
                   stroke={color}
                   strokeWidth="1.5"
                   strokeOpacity="0.2"
-                  className="animate-ping"
                 />
               </g>
             )}
@@ -5484,7 +5493,7 @@ function DashboardStatCard({ label, value, trend, trendDown, color, data = [] })
       </div>
     </div>
   );
-}
+});
 
 // COMPONENT: Sidebar Match History Item
 function HistorySidebarCard({ game, t }) {
@@ -5583,6 +5592,101 @@ function getPlaystyleKey(str) {
     "Unknown": "playstyle_passive"
   };
   return map[str] || "playstyle_passive";
+}
+
+function parseExtPuuidSafe(rawPuuid) {
+  const str = String(rawPuuid || '').trim();
+  if (!str.startsWith('ext~')) return { isExt: false, name: '', region: null };
+  const parts = str.split('~');
+  const region = parts.length >= 3 ? (parts[parts.length - 1] || null) : null;
+  const rawName = parts.length >= 3 ? parts.slice(1, -1).join('~') : (parts[1] || '');
+  let name = rawName;
+  try { name = decodeURIComponent(rawName); } catch { name = rawName; }
+  return { isExt: true, name: String(name || '').trim(), region };
+}
+
+function buildExtPuuidSafe(name, region = 'EUW') {
+  const reg = String(region || 'EUW').toUpperCase().trim() || 'EUW';
+  return `ext~${encodeURIComponent(String(name || '').trim()).replace(/~/g, '%7E')}~${reg}`;
+}
+
+function normalizeRiotIdCompact(str) {
+  return String(str || '').replace(/\s+/g, '').toLowerCase();
+}
+
+function findSelfIdentityAndParticipant(game, userOrPuuid) {
+  if (!game) return { identity: null, participant: null };
+  const identities = Array.isArray(game.participantIdentities) ? game.participantIdentities : [];
+  const participants = Array.isArray(game.participants) ? game.participants : [];
+  if (identities.length === 0 && participants.length === 0) return { identity: null, participant: null };
+
+  const targetPuuid = typeof userOrPuuid === 'string' ? userOrPuuid : (userOrPuuid?.puuid || '');
+  const isExtTarget = String(targetPuuid).startsWith('ext~') || Boolean(userOrPuuid?.isExternal);
+  const parsedTarget = parseExtPuuidSafe(targetPuuid);
+  const targetNames = new Set();
+  const addName = (v) => {
+    const c = normalizeRiotIdCompact(v);
+    if (c) targetNames.add(c);
+  };
+  if (parsedTarget.name) addName(parsedTarget.name);
+  if (typeof userOrPuuid === 'object' && userOrPuuid) {
+    if (userOrPuuid.gameName && userOrPuuid.tagLine) addName(`${userOrPuuid.gameName}#${userOrPuuid.tagLine}`);
+    addName(userOrPuuid.displayName);
+    addName(userOrPuuid.summonerName);
+    if (userOrPuuid.gameName) addName(userOrPuuid.gameName);
+  }
+  const targetBaseNames = new Set(Array.from(targetNames).map(n => n.split('#')[0]).filter(Boolean));
+
+  const matchesIdentity = (iden) => {
+    const p = iden?.player;
+    if (!p) return false;
+    if (targetPuuid && p.puuid === targetPuuid) return true;
+    if (isExtTarget && p.puuid === 'CURRENT_USER') return true;
+    if (isExtTarget && typeof p.puuid === 'string' && p.puuid.startsWith('ext~')) {
+      const parsedP = parseExtPuuidSafe(p.puuid);
+      const normP = normalizeRiotIdCompact(parsedP.name);
+      if (normP && targetNames.has(normP)) return true;
+    }
+    const candFull = p.gameName && p.tagLine ? normalizeRiotIdCompact(`${p.gameName}#${p.tagLine}`) : '';
+    const candSum = normalizeRiotIdCompact(p.summonerName);
+    if (candFull && targetNames.has(candFull)) return true;
+    if (candSum && targetNames.has(candSum)) return true;
+    const candBase = (candFull || candSum).split('#')[0];
+    if (candBase && targetBaseNames.has(candBase) && (game.isExternal || isExtTarget)) return true;
+    return false;
+  };
+
+  let identity = identities.find(matchesIdentity) || null;
+  let participant = identity
+    ? (participants.find(pt => pt.participantId === identity.participantId) || null)
+    : null;
+
+  if (!participant) {
+    participant = participants.find(pt => {
+      if (targetPuuid && pt.puuid === targetPuuid) return true;
+      if (isExtTarget && pt.puuid === 'CURRENT_USER') return true;
+      if (isExtTarget && typeof pt.puuid === 'string' && pt.puuid.startsWith('ext~')) {
+        const normP = normalizeRiotIdCompact(parseExtPuuidSafe(pt.puuid).name);
+        if (normP && targetNames.has(normP)) return true;
+      }
+      const candFull = pt.riotIdGameName && pt.riotIdTagLine ? normalizeRiotIdCompact(`${pt.riotIdGameName}#${pt.riotIdTagLine}`) : '';
+      const candSum = normalizeRiotIdCompact(pt.summonerName);
+      if (candFull && targetNames.has(candFull)) return true;
+      if (candSum && targetNames.has(candSum)) return true;
+      const candBase = (candFull || candSum).split('#')[0];
+      return Boolean(candBase && targetBaseNames.has(candBase) && (game.isExternal || isExtTarget));
+    }) || null;
+    if (participant && !identity) {
+      identity = identities.find(i => i.participantId === participant.participantId) || { participantId: participant.participantId, player: { puuid: participant.puuid || targetPuuid, summonerName: participant.summonerName } };
+    }
+  }
+
+  if (!participant && game.isExternal && participants.length === 1) {
+    participant = participants[0];
+    identity = identities[0] || { participantId: participant.participantId, player: { puuid: targetPuuid, summonerName: participant.summonerName } };
+  }
+
+  return { identity, participant };
 }
 
 function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onChampClick, onBack, overlaySettings, ddragonVersion, isPremium, onSubscribe, serverGoldUsers }) {
@@ -5764,7 +5868,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
   }, []);
 
   const targetKey = targetSummoner
-    ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.puuid || targetSummoner.name || targetSummoner).toLowerCase()}`
+    ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.puuid || targetSummoner.name || targetSummoner).toLowerCase()}:${targetSummoner.manualAccountPick ? '1' : '0'}:${targetSummoner._switchSeq || 0}`
     : (currentUser?.puuid ? `self:${currentUser.puuid}` : '');
 
   useEffect(() => {
@@ -5772,8 +5876,8 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     let isFetching = false;
     let isCancelled = false;
     let cachedUser = null;
-    const snapKey = targetSummoner
-      ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.name || targetSummoner.puuid || targetSummoner).toLowerCase()}`
+    let activeSnapKey = targetSummoner
+      ? `${(targetSummoner.region || currentUser?.region || 'EUW').toUpperCase()}:${String(targetSummoner.name || targetSummoner.puuid || targetSummoner).replace(/\s+/g, '').toLowerCase()}`
       : (currentUser?.puuid ? `self:${currentUser.puuid}` : null);
 
     async function fetchData(isInitial = false) {
@@ -5783,8 +5887,8 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       try {
         // Instant 0ms restore from snapshot cache if visited recently
         let hadSnapshot = false;
-        if (isInitial && snapKey && PROFILE_SNAPSHOT_CACHE.has(snapKey)) {
-          const snap = PROFILE_SNAPSHOT_CACHE.get(snapKey);
+        if (isInitial && activeSnapKey && PROFILE_SNAPSHOT_CACHE.has(activeSnapKey)) {
+          const snap = PROFILE_SNAPSHOT_CACHE.get(activeSnapKey);
           if (Date.now() - snap.ts < 600000) {
             hadSnapshot = true;
             setDisplayUser(snap.displayUser);
@@ -5805,7 +5909,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
         let user = null;
         let localTarget = targetSummoner;
         if (localTarget && !localTarget.puuid && localTarget.name) {
-          localTarget = { ...localTarget, puuid: `ext~${localTarget.name}~${localTarget.region || 'EUW'}`, isExternal: true };
+          localTarget = { ...localTarget, puuid: buildExtPuuidSafe(localTarget.name, localTarget.region || 'EUW'), isExternal: true };
         }
 
         if (localTarget) {
@@ -5818,8 +5922,8 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             const currentRegion = currentUser?.region || 'EUW';
             let parsedRegion = region;
             if (!parsedRegion && puuid && puuid.startsWith('ext~')) {
-              const parts = puuid.split('~');
-              if (parts.length >= 3) parsedRegion = parts[2];
+              const extParsed = parseExtPuuidSafe(puuid);
+              if (extParsed.region) parsedRegion = extParsed.region;
             }
             const finalRegion = parsedRegion || currentRegion;
             const skipLcuFinal = skipLcu || (puuid && puuid.startsWith('ext~')) || (finalRegion !== currentRegion);
@@ -5831,7 +5935,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                 gameName: String(name).split('#')[0],
                 tagLine: String(name).includes('#') ? String(name).split('#')[1] : finalRegion,
                 region: finalRegion,
-                puuid: puuid || `ext~${name}~${finalRegion}`,
+                puuid: puuid || buildExtPuuidSafe(name, finalRegion),
                 profileIconId: localTarget.iconId || 29,
                 summonerLevel: localTarget.level || 0,
                 isExternal: true
@@ -5968,8 +6072,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
           if (gamesList.length > 0) {
             const lastGame = gamesList[0];
-            const identity = lastGame.participantIdentities?.find(i => i.player.puuid === user.puuid);
-            const part = identity ? lastGame.participants?.find(p => p.participantId === identity.participantId) : null;
+            const { participant: part } = findSelfIdentityAndParticipant(lastGame, user);
             if (part) {
               setLastChampId(part.championId || 157);
               setLastChampName(part.championName || CHAMP_ID_TO_NAME[part.championId] || "Yasuo");
@@ -5978,8 +6081,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             const champStats = {};
             const roleCounts = { TOP: 0, JUNGLE: 0, MIDDLE: 0, BOTTOM: 0, SUPPORT: 0, total: 0 };
             gamesList.slice(0, 50).forEach(g => {
-              const iden = g.participantIdentities?.find(i => i.player.puuid === user.puuid);
-              const pt = iden ? g.participants?.find(p => p.participantId === iden.participantId) : null;
+              const { participant: pt } = findSelfIdentityAndParticipant(g, user);
               if (!pt) return;
               const cName = pt.championName && pt.championName !== "Unknown" ? pt.championName : (championMap[pt.championId] || CHAMP_ID_TO_NAME[pt.championId] || "Unknown");
               if (!champStats[cName]) champStats[cName] = { name: cName, count: 0, wins: 0, k: 0, d: 0, a: 0 };
@@ -6095,9 +6197,9 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               }
               const calculatedTeammates = Object.values(partnerCounts).sort((a, b) => b.count - a.count || (b.wins / Math.max(1, b.count)) - (a.wins / Math.max(1, a.count))).slice(0, 10);
               setTeammates(calculatedTeammates);
-              if (snapKey) {
-                const prev = PROFILE_SNAPSHOT_CACHE.get(snapKey) || {};
-                PROFILE_SNAPSHOT_CACHE.set(snapKey, { ...prev, displayUser: user, rankedStats: resolvedStats || prev.rankedStats, history: hydratedHistory, teammates: calculatedTeammates, topChamps: sortedChamps, roleStats: roleCounts, masteryList: resolvedMastery || prev.masteryList, ts: Date.now() });
+              if (activeSnapKey) {
+                const prev = PROFILE_SNAPSHOT_CACHE.get(activeSnapKey) || {};
+                PROFILE_SNAPSHOT_CACHE.set(activeSnapKey, { ...prev, displayUser: user, rankedStats: resolvedStats || prev.rankedStats, history: hydratedHistory, teammates: calculatedTeammates, topChamps: sortedChamps, roleStats: roleCounts, masteryList: resolvedMastery || prev.masteryList, ts: Date.now() });
               }
             }).catch(() => {});
           }
@@ -6162,11 +6264,13 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             for (const altAcc of altCandidates) {
               if (isCancelled) break;
               const altReg = String(altAcc.region || userReg || 'EUW').toUpperCase();
-              const altExtParam = `ext~${altAcc.riotId}~${altReg}`;
-              const altHist = await window.ipcRenderer.invoke('scraper:get-match-history', altExtParam, altReg, 'all', 1, 0, false).catch(() => null);
+              const altExtParam = buildExtPuuidSafe(altAcc.riotId, altReg);
+              const [altHist, resolvedAlt] = await Promise.all([
+                window.ipcRenderer.invoke('scraper:get-match-history', altExtParam, altReg, 'all', 1, 0, false).catch(() => null),
+                window.ipcRenderer.invoke('lcu:search-summoner', altAcc.riotId, altReg, true, altExtParam).catch(() => null)
+              ]);
               const altGames = altHist?.games?.games || altHist?.games || (Array.isArray(altHist) ? altHist : []);
               if (altGames.length > 0) {
-                const resolvedAlt = await window.ipcRenderer.invoke('lcu:search-summoner', altAcc.riotId, altReg, true, altExtParam).catch(() => null);
                 if (isCancelled) break;
                 const [gNameRaw, tLineRaw] = String(altAcc.riotId).split('#');
                 const nextUser = resolvedAlt?.puuid ? resolvedAlt : {
@@ -6181,6 +6285,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                 };
                 user = nextUser;
                 cachedUser = nextUser;
+                activeSnapKey = `${String(nextUser.region || altReg).toUpperCase()}:${String(nextUser.displayName || altAcc.riotId).replace(/\s+/g, '').toLowerCase()}`;
                 setDisplayUser(nextUser);
                 activeExtId = nextUser.isExternal ? nextUser.puuid : altExtParam;
                 activeReg = nextUser.region || altReg;
@@ -6266,8 +6371,10 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
       }
     }
 
+    // Reset filter whenever switching profiles/accounts so alt accounts without SoloQ games don't appear empty
+    setFilter('All');
     // Only reset if we have no instant cached snapshot — wipe ALL previous user state cleanly to prevent flicker
-    const hasFreshSnap = snapKey && PROFILE_SNAPSHOT_CACHE.has(snapKey) && (Date.now() - PROFILE_SNAPSHOT_CACHE.get(snapKey).ts < 600000);
+    const hasFreshSnap = activeSnapKey && PROFILE_SNAPSHOT_CACHE.has(activeSnapKey) && (Date.now() - PROFILE_SNAPSHOT_CACHE.get(activeSnapKey).ts < 600000);
     if (!hasFreshSnap) {
       if (targetSummoner) setDisplayUser(null);
       setRankedStats(null);
@@ -6327,8 +6434,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     if (!history || history.length === 0) return { kills: 0, damage: 0, vision: 0, csm: 0 };
     let mk = 0, md = 0, mv = 0, mc = 0;
     history.forEach(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       if (p && p.stats) {
         if (p.stats.kills > mk) mk = p.stats.kills;
         if (p.stats.totalDamageDealtToChampions > md) md = p.stats.totalDamageDealtToChampions;
@@ -6362,11 +6468,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     const cleanTargetName = (displayUser?.gameName || displayUser?.displayName || '').toLowerCase().replace(/\s+/g, '').split('#')[0];
 
     history.forEach(g => {
-      const id = g.participantIdentities?.find(i => i.player?.puuid === displayUser?.puuid)?.participantId;
-      let p = g.participants?.find(part => part.participantId === id || part.puuid === displayUser?.puuid);
-      if (!p && cleanTargetName) {
-        p = g.participants?.find(part => (part.summonerName || '').toLowerCase().replace(/\s+/g, '').split('#')[0] === cleanTargetName);
-      }
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       if (p && p.stats) {
         gameCount++;
         if (p.stats.win) winsCount++;
@@ -6476,8 +6578,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
     // 1. Consistency: Variance in C.S./Min (Real Stat)
     const csmList = history.map(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       let durationSec = g.gameDuration || 1200;
       if (durationSec > 10000) durationSec = durationSec / 1000; // handle milliseconds
       const min = Math.max(1, durationSec) / 60;
@@ -6501,14 +6602,12 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     // If history[i+1] (older) was a loss, did history[i] (newer) win?
     for (let i = 0; i < history.length - 1; i++) {
       const olderGame = history[i + 1];
-      const olderId = olderGame.participantIdentities?.find(id => id.player.puuid === displayUser?.puuid)?.participantId;
-      const olderWin = olderGame.participants?.find(p => p.participantId === olderId)?.stats.win;
+      const olderWin = findSelfIdentityAndParticipant(olderGame, displayUser).participant?.stats?.win;
 
       if (!olderWin) {
         lossEvents++;
         const newerGame = history[i];
-        const newerId = newerGame.participantIdentities?.find(id => id.player.puuid === displayUser?.puuid)?.participantId;
-        const newerWin = newerGame.participants?.find(p => p.participantId === newerId)?.stats.win;
+        const newerWin = findSelfIdentityAndParticipant(newerGame, displayUser).participant?.stats?.win;
         if (newerWin) redeemed++;
       }
     }
@@ -6522,8 +6621,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
     let kpCount = 0;
 
     history.forEach(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       if (!p) return;
 
       const kpRatio = computeGameKpRatio(g, p, g.participants);
@@ -6536,9 +6634,8 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
     // 5. Survival: Avg Deaths
     const deathsList = history.map(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
-      return p?.stats.deaths || 0;
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
+      return p?.stats?.deaths || 0;
     });
     const avgDeaths = deathsList.reduce((a, b) => a + b, 0) / (deathsList.length || 1);
 
@@ -6550,10 +6647,9 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
 
     // 6. Aggression: (K+A)/Min
     const aggroList = history.map(g => {
-      const id = g.participantIdentities?.find(i => i.player.puuid === displayUser?.puuid)?.participantId;
-      const p = g.participants?.find(part => part.participantId === id);
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       const min = g.gameDuration / 60;
-      return ((p?.stats.kills || 0) + (p?.stats.assists || 0)) / (min || 20);
+      return ((p?.stats?.kills || 0) + (p?.stats?.assists || 0)) / (min || 20);
     });
     const avgAggro = aggroList.reduce((a, b) => a + b, 0) / (aggroList.length || 1);
     let aggression = "Passive";
@@ -6584,9 +6680,9 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
         </div>
 
         {/* Glass Card */}
-        <div className="relative z-10 flex flex-col items-center p-10 rounded-3xl border border-gray-200 dark:border-white/10 bg-black/5 dark:bg-black/40 backdrop-blur-md shadow-2xl max-w-sm w-full mx-6">
+        <div className="relative z-10 flex flex-col items-center p-10 rounded-3xl border border-gray-200 dark:border-white/10 bg-[#10131c]/95 shadow-2xl max-w-md w-full mx-6">
           <div className="relative w-20 h-20 flex items-center justify-center mb-6">
-            <div className="absolute inset-0 bg-red-500/20 blur-2xl rounded-full animate-pulse-slow"></div>
+            <div className="absolute inset-0 bg-red-500/20 rounded-full"></div>
             <Ghost className="text-red-400 drop-shadow-[0_0_15px_rgba(239,68,68,0.5)] relative z-10" size={48} strokeWidth={1.5} />
           </div>
 
@@ -6596,9 +6692,41 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
               DEBUG: {error}
             </div>
           )}
-          <p className="text-gray-600 dark:text-gray-400 text-center text-sm mb-8 leading-relaxed font-medium">
+          <p className="text-gray-600 dark:text-gray-400 text-center text-sm mb-6 leading-relaxed font-medium">
             {t('profile_not_found_desc')}
           </p>
+
+          {Array.isArray(targetSummoner?.soloqAccounts) && targetSummoner.soloqAccounts.length > 1 && onSearch && (
+            <div className="w-full mb-5 flex flex-col gap-2">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-gray-400 text-center">
+                Autres comptes de {targetSummoner.proName || 'ce joueur'}
+              </div>
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {targetSummoner.soloqAccounts.slice(0, 5).map((acc, idx) => (
+                  <button
+                    key={`${acc.riotId}-${acc.region}-${idx}`}
+                    type="button"
+                    onClick={() => onSearch({
+                      proName: targetSummoner.proName,
+                      teamName: targetSummoner.teamName,
+                      soloqAccounts: targetSummoner.soloqAccounts,
+                      name: acc.riotId,
+                      region: acc.region || 'EUW',
+                      skipLcu: true,
+                      manualAccountPick: true,
+                      _switchSeq: Date.now(),
+                      ...(acc.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0, wins: acc.wins || 0, losses: acc.losses || 0 } : {})
+                    })}
+                    className="inline-flex items-center gap-1 text-[10px] font-mono px-2.5 py-1 rounded-md border bg-white/[0.06] border-white/10 text-gray-200 hover:border-accent-primary/50 hover:text-white transition-all cursor-pointer"
+                  >
+                    <span className="font-bold text-accent-primary">{acc.region}</span>
+                    <span>·</span>
+                    <span className="truncate max-w-[140px]">{acc.riotId}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <button
             onClick={() => onBack ? onBack() : (onSearch && onSearch(""))}
@@ -6753,13 +6881,16 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                         onClick={() => {
                           if (isCurrentAcc || !onSearch) return;
                           onSearch({
-                            ...targetSummoner,
+                            proName: targetSummoner.proName,
+                            teamName: targetSummoner.teamName,
+                            soloqAccounts: targetSummoner.soloqAccounts,
                             name: acc.riotId,
                             region: acc.region || displayUser?.region || 'EUW',
                             skipLcu: true,
                             manualAccountPick: true,
                             puuid: undefined,
-                            ...(acc.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0 } : {})
+                            _switchSeq: Date.now(),
+                            ...(acc.tier && acc.tier !== 'UNRANKED' ? { tier: acc.tier, division: acc.division || '', lp: acc.lp || 0, wins: acc.wins || 0, losses: acc.losses || 0 } : {})
                           });
                         }}
                         className={cn(
@@ -6800,7 +6931,6 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                     >
                       <div className="relative">
                         <div className="w-2.5 h-2.5 rounded-full bg-orange-500 shadow-[0_0_8px_rgba(249,115,22,0.6)] z-10 relative"></div>
-                        <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-orange-500 animate-ping opacity-75"></div>
                       </div>
                       <span className="text-xs font-semibold text-orange-400 tracking-wide uppercase">
                         {t('ingame')} ({getQueueName(activeGame.session?.gameData, t, t('queue_unknown'))}) - {t('playing')} <span className="text-orange-400">
@@ -6831,7 +6961,6 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
                     <>
                       <div className="relative">
                         <div className="w-2.5 h-2.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)] z-10 relative"></div>
-                        <div className="absolute inset-0 w-2.5 h-2.5 rounded-full bg-green-500 animate-ping opacity-75"></div>
                       </div>
                       <span className="text-xs font-semibold text-gray-600 dark:text-gray-400 tracking-wide uppercase">{t('connected')}</span>
                     </>
@@ -7143,7 +7272,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           </div>
 
           {/* Match History Container - Exact fixed height matching top blocks */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-4 flex flex-col gap-3 h-[560px] shrink-0 overflow-hidden shadow-lg shadow-black/35">
+          <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-4 flex flex-col gap-3 h-[560px] shrink-0 overflow-hidden shadow-lg shadow-black/35">
             <div className="shrink-0 flex items-center justify-between">
               <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2">
                 <Clock size={12} /> {t('recent_matches')}
@@ -7254,7 +7383,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           </div>
 
           {/* Records Card (Modern Style) */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden group shadow-lg shadow-black/35 min-h-[350px] hover:border-yellow-500/20 transition-all duration-500" >
+          <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden group shadow-lg shadow-black/35 min-h-[350px] hover:border-yellow-500/20 transition-all duration-500" >
             {/* Background Glow */}
             <div className="absolute top-0 right-0 w-64 h-64 bg-yellow-500/5 rounded-full blur-[100px] pointer-events-none group-hover:bg-yellow-500/10 transition-all duration-700"></div>
 
@@ -7329,7 +7458,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
             const seasonWr = totalRanked > 0 ? Math.round(((qData.wins || 0) / totalRanked) * 100) : Math.round((lensData?.recentWinRate || 0.5) * 100);
             const recentWr = Math.round((lensData?.recentWinRate ?? 0.5) * 100);
             return (
-              <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl">
+              <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[10px] font-black uppercase tracking-widest text-gray-500 flex items-center gap-1.5">
                     <TrendingUp size={12} className="text-accent-primary" /> {t('global_winrate_lbl')}
@@ -7358,7 +7487,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           })()}
 
           {/* Teammates Card (Most Played Together) */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 max-h-[280px] overflow-hidden flex flex-col shadow-2xl" >
+          <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-5 max-h-[280px] overflow-hidden flex flex-col shadow-2xl" >
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2">
                 <Users size={12} /> {t('recent_players')}
@@ -7398,7 +7527,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           </div>
 
           {/* Top Champions Card */}
-          <div className="flex-1 bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 flex flex-col shadow-2xl overflow-hidden min-h-[260px]" >
+          <div className="flex-1 bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-5 flex flex-col shadow-2xl overflow-hidden min-h-[260px]" >
             <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-3">
               <Trophy size={12} /> {t('top_champions')}
             </h3>
@@ -7436,7 +7565,7 @@ function ProfileView({ t, panelClass, currentUser, targetSummoner, onSearch, onC
           </div>
 
           {/* Preferred Roles Card */}
-          <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl shrink-0" >
+          <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-5 shadow-2xl shrink-0" >
             <h3 className="text-gray-600 dark:text-gray-400 text-xs font-bold uppercase flex items-center gap-2 mb-5">
               <Swords size={12} /> {t('preferred_roles')}
             </h3>
@@ -7534,14 +7663,11 @@ function LensCard({ data, t, rankedStats }) {
   };
 
   return (
-    <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden flex flex-col items-center group shadow-[0_20px_50px_rgba(0,0,0,0.5)] min-h-[420px] transition-all duration-500 hover:border-accent-primary/20">
-      {/* Decorative background glow */}
-      <div className="absolute -top-20 -right-20 w-40 h-40 bg-accent-primary/10 rounded-full blur-[80px] pointer-events-none"></div>
-
+    <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden flex flex-col items-center group shadow-[0_20px_50px_rgba(0,0,0,0.5)] min-h-[420px] transition-all duration-500 hover:border-accent-primary/20">
       <div className="w-full flex justify-between items-center mb-6 z-10">
         <div className="flex items-center gap-2.5">
           <div className="relative p-1.5 flex items-center justify-center">
-            <div className="absolute inset-0 bg-blue-400/30 blur-lg rounded-full animate-pulse-slow"></div>
+            <div className="absolute inset-0 bg-blue-400/20 rounded-full"></div>
             <ScanEye size={14} className="text-blue-400 relative z-10" />
           </div>
           <h3 className="text-gray-900 dark:text-gray-100 font-bold text-xs uppercase tracking-[0.1em]">Lens</h3>
@@ -7552,7 +7678,7 @@ function LensCard({ data, t, rankedStats }) {
       <div className="relative flex items-center justify-center mb-6" style={{ width: size, height: size }}>
         {/* Transparent background behind radar chart */}
 
-        <svg width={size} height={size} className="overflow-visible z-10 filter drop-shadow-[0_0_15px_rgb(var(--accent-primary)/0.15)]">
+        <svg width={size} height={size} className="overflow-visible z-10">
           {/* Grid circles */}
           {circles.map((r, i) => (
             <circle key={i} cx={center} cy={center} r={r} fill="none" stroke="currentColor" strokeWidth="1" className="text-blue-400/20" strokeDasharray={i % 2 === 0 ? "0" : "2 2"} />
@@ -7563,7 +7689,7 @@ function LensCard({ data, t, rankedStats }) {
             return <line key={i} x1={center} y1={center} x2={pt.x} y2={pt.y} stroke="currentColor" strokeWidth="1" className="text-blue-400/10" />;
           })}
           {/* Data Polygon */}
-          <polygon points={polyPoints} fill="rgba(59, 130, 246, 0.1)" stroke="#3b82f6" strokeWidth="2.5" strokeLinejoin="round" className="animate-pulse-slow" />
+          <polygon points={polyPoints} fill="rgba(59, 130, 246, 0.1)" stroke="#3b82f6" strokeWidth="2.5" strokeLinejoin="round" />
           {/* Nodes */}
           {points.map((p, i) => {
             const pt = getPoint(p.value, p.angle);
@@ -7658,7 +7784,7 @@ function LensCard({ data, t, rankedStats }) {
         return (
           <div className="flex flex-col items-center justify-center mb-4 z-10 gap-1 mt-1">
             <span className="text-[8px] text-gray-500 font-bold uppercase tracking-[0.2em]">{t('oracle_estimate')}</span>
-            <div className="flex items-center justify-center gap-2 bg-black/5 dark:bg-black/30 backdrop-blur-md px-4 py-1.5 rounded-lg border border-purple-500/20 shadow-[0_0_15px_rgba(168,85,247,0.15)] transition-colors">
+            <div className="flex items-center justify-center gap-2 bg-black/5 dark:bg-black/40 px-4 py-1.5 rounded-lg border border-purple-500/20 shadow-[0_0_15px_rgba(168,85,247,0.15)] transition-colors">
               <img
                 src={`https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-static-assets/global/default/images/ranked-mini-crests/${highestTier.toLowerCase() === 'emerald' ? 'platinum' : highestTier.toLowerCase()}.png`}
                 className={cn('w-5 h-5 drop-shadow-md object-contain', (highestTier || '').toUpperCase() === 'EMERALD' && 'hue-rotate-[-40deg] saturate-150 brightness-110')}
@@ -7673,13 +7799,11 @@ function LensCard({ data, t, rankedStats }) {
       })()}
 
       <div className="w-full grid grid-cols-2 gap-3 mt-auto z-10">
-        <div className="bg-white dark:bg-[#1e1e24]/60 backdrop-blur-md rounded-2xl p-4 border border-gray-200 dark:border-white/5 flex flex-col items-start gap-1 hover:bg-white border border-gray-200 dark:border-white/10 dark:bg-[#1e1e24] transition-all group/box overflow-hidden relative">
-          <div className="absolute top-0 left-0 w-8 h-full bg-blue-500/10 blur-xl"></div>
+        <div className="bg-white dark:bg-[#181a22]/85 rounded-2xl p-4 border border-gray-200 dark:border-white/10 flex flex-col items-start gap-1 hover:bg-white dark:hover:bg-[#1e1e24] transition-all group/box overflow-hidden relative">
           <span className="text-[8px] text-gray-500 font-bold uppercase tracking-[0.2em]">{t('playstyle')}</span>
           <span className="text-sm font-black text-blue-400 leading-tight uppercase tracking-tight">{t(getPlaystyleKey(data.playstyle))}</span>
         </div>
-        <div className="bg-white dark:bg-[#1e1e24]/60 backdrop-blur-md rounded-2xl p-4 border border-gray-200 dark:border-white/5 flex flex-col items-start gap-1 hover:bg-white border border-gray-200 dark:border-white/10 dark:bg-[#1e1e24] transition-all group/box overflow-hidden relative">
-          <div className="absolute top-0 left-0 w-8 h-full bg-yellow-500/10 blur-xl"></div>
+        <div className="bg-white dark:bg-[#181a22]/85 rounded-2xl p-4 border border-gray-200 dark:border-white/10 flex flex-col items-start gap-1 hover:bg-white dark:hover:bg-[#1e1e24] transition-all group/box overflow-hidden relative">
           <span className="text-[8px] text-gray-500 font-bold uppercase tracking-[0.2em]">{t('focus')}</span>
           <span className="text-sm font-black text-yellow-500 leading-tight uppercase tracking-tight">{t(getFocusKey(data.focus))}</span>
         </div>
@@ -7701,11 +7825,7 @@ function PlaystyleCurvesCard({ history = [], displayUser, t, ddragonVersion }) {
       const rawDur = g.gameDuration || 0;
       const durMin = Math.max(1, (rawDur > 10000 ? rawDur / 1000 : rawDur) / 60);
       if (durMin < 5) continue;
-      const id = g.participantIdentities?.find(i => i.player?.puuid === displayUser.puuid)?.participantId;
-      let p = g.participants?.find(pt => pt.participantId === id || pt.puuid === displayUser.puuid);
-      if (!p && cleanN) {
-        p = g.participants?.find(pt => String(pt.summonerName || pt.riotIdGameName || '').toLowerCase().replace(/\s+/g, '').split('#')[0] === cleanN);
-      }
+      const { participant: p } = findSelfIdentityAndParticipant(g, displayUser);
       if (!p?.stats) continue;
       const s = p.stats;
       const cs = (s.totalMinionsKilled || 0) + (s.neutralMinionsKilled || 0);
@@ -7761,7 +7881,7 @@ function PlaystyleCurvesCard({ history = [], displayUser, t, ddragonVersion }) {
   };
 
   return (
-    <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 shadow-2xl relative overflow-hidden">
+    <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-6 shadow-2xl relative overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
         <div>
           <h3 className="text-gray-900 dark:text-gray-100 font-bold text-xs uppercase tracking-[0.12em] flex items-center gap-2">
@@ -7928,11 +8048,11 @@ function BehavioralCard({ data, t }) {
   ];
 
   return (
-    <div className="bg-white dark:bg-black/20 backdrop-blur-xl rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden flex flex-col gap-6 group hover:border-purple-500/20 transition-all duration-500 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex-1">
+    <div className="bg-white dark:bg-[#0e121b]/90 rounded-3xl border border-gray-200 dark:border-white/10 p-6 relative overflow-hidden flex flex-col gap-6 group hover:border-purple-500/20 transition-all duration-500 shadow-[0_20px_50px_rgba(0,0,0,0.5)] flex-1">
       <div className="flex items-center justify-between w-full z-10">
         <div className="flex items-center gap-2.5">
           <div className="relative p-1.5 flex items-center justify-center">
-            <div className="absolute inset-0 bg-purple-400/30 blur-lg rounded-full animate-pulse-slow"></div>
+            <div className="absolute inset-0 bg-purple-400/20 rounded-full"></div>
             <Brain size={14} className="text-purple-400 relative z-10" />
           </div>
           <h3 className="text-gray-900 dark:text-gray-100 font-bold text-xs uppercase tracking-[0.1em]">{t('behavioral_analysis') || "Behavioral Analysis"}</h3>
@@ -7942,10 +8062,10 @@ function BehavioralCard({ data, t }) {
 
       <div className="grid grid-cols-2 gap-3 z-10 flex-1 h-full">
         {items.map((item, idx) => (
-          <div key={idx} className="relative flex flex-col justify-between p-3 bg-white dark:bg-[#1e1e24]/40 backdrop-blur-md rounded-2xl border border-gray-200 dark:border-white/10 transition-all duration-300 group/item overflow-hidden h-full">
+          <div key={idx} className="relative flex flex-col justify-between p-3 bg-white dark:bg-[#181a22]/85 rounded-2xl border border-gray-200 dark:border-white/10 transition-all duration-300 group/item overflow-hidden h-full">
             <div className="flex items-start justify-between mb-2">
               <div className="relative p-1.5 flex items-center justify-center">
-                <div className={cn("absolute inset-0 blur-md rounded-full opacity-40 animate-pulse-slow", item.bg.replace('/10', '/40'))}></div>
+                <div className={cn("absolute inset-0 rounded-full opacity-30", item.bg.replace('/10', '/40'))}></div>
                 <item.icon size={12} className={cn("relative z-10", item.color)} />
               </div>
               <div className={cn("text-xl font-black uppercase tracking-tighter", item.color)}>
@@ -7957,21 +8077,16 @@ function BehavioralCard({ data, t }) {
               <span className="text-sm text-gray-300 font-black uppercase tracking-wide group-hover/item:text-gray-900 dark:text-gray-100 transition-colors">{item.label}</span>
               <span className="text-[11px] text-gray-500 font-bold truncate">{item.sub}</span>
             </div>
-
-            <div className={cn("absolute -bottom-4 -right-4 w-12 h-12 rounded-full blur-xl opacity-0 group-hover/item:opacity-40 transition-opacity", item.bg.replace('/10', '/30'))}></div>
           </div>
         ))}
       </div>
-
-      {/* Background decoration */}
-      <div className="absolute -bottom-20 -left-20 w-48 h-48 bg-purple-600/10 rounded-full blur-[80px] pointer-events-none animate-pulse-slow"></div>
     </div>
   );
 }
 
 function RecordMiniItem({ icon: Icon, val, label, iconBg, color }) {
   return (
-    <div className="bg-white dark:bg-[#1e1e24]/40 backdrop-blur-sm rounded-2xl p-4 flex flex-col justify-between border border-gray-200 dark:border-white/5 hover:border-gray-200 dark:border-white/20 transition-all hover:-translate-y-1.5 group relative overflow-hidden">
+    <div className="bg-white dark:bg-[#181a22]/85 rounded-2xl p-4 flex flex-col justify-between border border-gray-200 dark:border-white/5 hover:border-gray-200 dark:border-white/20 transition-all hover:-translate-y-1.5 group relative overflow-hidden">
       <div className="absolute -top-2 -right-2 w-10 h-10 bg-white dark:bg-white/5 rounded-full blur-xl pointer-events-none group-hover:bg-white/10 transition-colors"></div>
 
       <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center shadow-lg transition-transform group-hover:scale-110 duration-500", iconBg)}>
@@ -7987,7 +8102,7 @@ function RecordMiniItem({ icon: Icon, val, label, iconBg, color }) {
 
 function StatBox({ label, value, trend, trendUp, graph, t }) {
   return (
-    <div className="bg-black/5 dark:bg-black/20 backdrop-blur-md rounded-xl p-3 border border-gray-200 dark:border-white/5 flex flex-col justify-between h-20 relative overflow-hidden group hover:border-gray-200 dark:border-white/10 hover:bg-black/5 dark:bg-black/30 transition-colors">
+    <div className="bg-black/5 dark:bg-[#10131c]/90 rounded-xl p-3 border border-gray-200 dark:border-white/5 flex flex-col justify-between h-20 relative overflow-hidden group hover:border-gray-200 dark:border-white/10 hover:bg-black/5 dark:bg-black/30 transition-colors">
       <div className="relative z-10 flex flex-col justify-between h-full">
         <div className="text-[10px] text-gray-600 dark:text-gray-400 font-bold uppercase">{label}</div>
         <div className="text-xl font-bold text-gray-900 dark:text-gray-100 shadow-black drop-shadow-md">{value}</div>
@@ -8838,22 +8953,19 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
     let totalTeamKills = 0;
 
     games.forEach(g => {
-      const identity = g.participantIdentities?.find(i => i.player.puuid === puuid);
-      if (identity) {
-        const part = g.participants?.find(p => p.participantId === identity.participantId);
-        if (part && part.stats) {
-          if (part.stats.win) w++; else l++;
-          kills += part.stats.kills || 0;
-          deaths += part.stats.deaths || 0;
-          assists += part.stats.assists || 0;
-          cs += (part.stats.totalMinionsKilled || 0) + (part.stats.neutralMinionsKilled || 0);
-          visionScore += part.stats.visionScore || 0;
-          duration += (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 0;
+      const { participant: part } = findSelfIdentityAndParticipant(g, puuid);
+      if (part && part.stats) {
+        if (part.stats.win) w++; else l++;
+        kills += part.stats.kills || 0;
+        deaths += part.stats.deaths || 0;
+        assists += part.stats.assists || 0;
+        cs += (part.stats.totalMinionsKilled || 0) + (part.stats.neutralMinionsKilled || 0);
+        visionScore += part.stats.visionScore || 0;
+        duration += (g.gameDuration > 10000 ? g.gameDuration / 1000 : g.gameDuration) || 0;
 
-          const myTeamId = part.teamId;
-          if (g.participants) {
-            totalTeamKills += g.participants.filter(p => p.teamId === myTeamId).reduce((acc, p) => acc + (p.stats?.kills || 0), 0);
-          }
+        const myTeamId = part.teamId;
+        if (g.participants) {
+          totalTeamKills += g.participants.filter(p => p.teamId === myTeamId).reduce((acc, p) => acc + (p.stats?.kills || 0), 0);
         }
       }
     });
@@ -8984,8 +9096,7 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
     if (relevantH.length > 0) {
       let w = 0, l = 0;
       relevantH.forEach(g => {
-        const iden = g.participantIdentities?.find(i => i.player.puuid === puuid);
-        const part = g.participants?.find(p => p.participantId === iden?.participantId);
+        const { participant: part } = findSelfIdentityAndParticipant(g, puuid);
         if (part?.stats?.win) w++; else l++;
       });
       trueWins = w;
@@ -9000,7 +9111,7 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
     <>
       <div
         onClick={() => setIsModalOpen(true)}
-        className={cn("p-6 rounded-3xl relative overflow-hidden group border border-gray-200 dark:border-white/10 bg-white dark:bg-black/20 backdrop-blur-xl hover:bg-black/5 dark:hover:bg-black/40 hover:border-accent-primary/40 transition-all duration-300 pointer-events-auto min-h-[165px] flex flex-col justify-center cursor-pointer", panelClass)}
+        className={cn("p-6 rounded-3xl relative overflow-hidden group border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0e121b]/90 hover:bg-black/5 dark:hover:bg-[#131826] hover:border-accent-primary/40 transition-all duration-300 pointer-events-auto min-h-[165px] flex flex-col justify-center cursor-pointer", panelClass)}
       >
         {/* Dynamic Glow */}
         <div className={cn(
@@ -9013,7 +9124,7 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
 
         {/* Dynamic border on estimated */}
         {data.isEstimated && (
-          <div className="absolute inset-0 border-2 border-purple-500/30 rounded-3xl animate-pulse pointer-events-none z-20"></div>
+          <div className="absolute inset-0 border-2 border-purple-500/30 rounded-3xl pointer-events-none z-20"></div>
         )}
 
         <div className="relative z-10 pointer-events-none mt-1">
@@ -9101,14 +9212,8 @@ function ModernRankCard({ rankedStats, history, puuid, summonerName, region, pan
 }
 
 
-function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }) {
-  const identity = game.participantIdentities?.find(i => 
-    i.player.puuid === puuid || 
-    (puuid?.startsWith('ext~') && i.player.puuid === "CURRENT_USER") ||
-    (game.isExternal && i.player.summonerName?.toLowerCase() === (puuid?.includes('~') ? decodeURIComponent(puuid.split('~')[1]).toLowerCase() : puuid?.toLowerCase()))
-  );
-  if (!identity) return null;
-  const part = game.participants?.find(p => p.participantId === identity.participantId);
+const HistoryRowV2 = React.memo(function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }) {
+  const { participant: part } = findSelfIdentityAndParticipant(game, puuid);
   if (!part || !part.stats) return null;
 
   const isTft = Boolean(game.isTft || String(game.gameMode || '').toUpperCase() === 'TFT');
@@ -9256,7 +9361,7 @@ function HistoryRowV2({ game, puuid, lpGains, onClick, t, ddragonVersion, isMe }
       </div>
     </div>
   )
-}
+});
 
 function PingStat({ iconUrl, value, avg, color }) {
   return (
@@ -13703,39 +13808,51 @@ function useCommonData() {
         }
       };
 
-      // 2. Fetch Background Data (Independent)
+      // 2. Fetch Background Data (HTTP-only fast endpoints; heavy browser-scraped Esports News & Twitch Streams load lazily on Esports tab)
       const fetchBackgroundData = async () => {
         if (!window.ipcRenderer) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
         try {
-          const [notes, schedule, news, topLives, topMeta] = await Promise.all([
-            window.ipcRenderer.invoke('scraper:get-patch-notes'),
+          const [schedule, topMeta] = await Promise.all([
             window.ipcRenderer.invoke('scraper:get-esports-schedule'),
-            window.ipcRenderer.invoke('scraper:get-esports-news'),
-            window.ipcRenderer.invoke('scraper:get-top-live-streams'),
             window.ipcRenderer.invoke('scraper:get-meta', 'top') // Priority meta
           ]);
 
-          const newData = {
-            patchNotes: notes,
-            esportsSchedule: schedule,
-            esportsNews: news,
-            topLives: topLives,
-            topMeta: topMeta,
-            timestamp: Date.now()
-          };
+          let notes = null;
+          try {
+            const cachedNotes = JSON.parse(localStorage.getItem('oracle_patch_notes') || '[]');
+            if (!Array.isArray(cachedNotes) || cachedNotes.length === 0) {
+              notes = await window.ipcRenderer.invoke('scraper:get-patch-notes');
+            } else {
+              notes = cachedNotes;
+            }
+          } catch {
+            notes = await window.ipcRenderer.invoke('scraper:get-patch-notes').catch(() => null);
+          }
 
-          if (notes) setPatchNotes(notes);
-          setPrefetchedData(newData);
-          localStorage.setItem('oracle_prefetched_data', JSON.stringify(newData));
-          localStorage.setItem('oracle_patch_notes', JSON.stringify(notes || []));
+          setPrefetchedData(prev => {
+            const newData = {
+              ...(prev || {}),
+              patchNotes: notes || prev?.patchNotes || [],
+              esportsSchedule: schedule || prev?.esportsSchedule || [],
+              topMeta: topMeta || prev?.topMeta || [],
+              timestamp: Date.now()
+            };
+            try { localStorage.setItem('oracle_prefetched_data', JSON.stringify(newData)); } catch {}
+            return newData;
+          });
+          if (notes) {
+            setPatchNotes(notes);
+            try { localStorage.setItem('oracle_patch_notes', JSON.stringify(notes || [])); } catch {}
+          }
         } catch (e) { console.error("Background data fetch failed", e); }
       };
 
       fetchDDragon();
-      const deferTimer = setTimeout(fetchBackgroundData, 3500);
+      const deferTimer = setTimeout(fetchBackgroundData, 5000);
 
-      // Auto-refresh background data every 15 minutes
-      const bgInterval = setInterval(fetchBackgroundData, 900000);
+      // Auto-refresh lightweight background data every 30 minutes
+      const bgInterval = setInterval(fetchBackgroundData, 1800000);
       return () => { clearTimeout(deferTimer); clearInterval(bgInterval); };
     }
 
@@ -16308,10 +16425,20 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
   const [loadingTeamProfile, setLoadingTeamProfile] = useState(false);
   const [teamProfileError, setTeamProfileError] = useState(null);
   const teamReqSeqRef = useRef(0);
+  const teamProfileCacheRef = useRef(new Map());
 
   const handleOpenTeamProfile = useCallback(async (teamSummary) => {
     if (!teamSummary?.name && !teamSummary?.fullName && !teamSummary?.slug) return;
     const reqId = ++teamReqSeqRef.current;
+    const teamCacheKey = `${String(teamSummary.slug || teamSummary.fullName || teamSummary.name).toLowerCase().trim()}`;
+    const cachedProf = teamProfileCacheRef.current.get(teamCacheKey);
+    if (cachedProf && (Date.now() - cachedProf.ts < 600000)) {
+      setSelectedTeam(teamSummary);
+      setTeamProfile(cachedProf.data);
+      setTeamProfileError(null);
+      setLoadingTeamProfile(false);
+      return;
+    }
     setSelectedTeam(teamSummary);
     setTeamProfile(null);
     setTeamProfileError(null);
@@ -16332,6 +16459,7 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
         });
         if (reqId !== teamReqSeqRef.current) return;
         if (res) {
+          teamProfileCacheRef.current.set(teamCacheKey, { data: res, ts: Date.now() });
           setTeamProfile(res);
         } else {
           setTeamProfileError("Impossible de charger le profil de l'équipe.");
@@ -16440,6 +16568,7 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
   }, [t, prefetchedData]);
 
   const [isDocHidden, setIsDocHidden] = useState(() => (typeof document !== 'undefined' ? document.hidden : false));
+  const [streamPlaying, setStreamPlaying] = useState(false);
   useEffect(() => {
     const onVis = () => setIsDocHidden(Boolean(document?.hidden));
     document?.addEventListener?.('visibilitychange', onVis);
@@ -16534,9 +16663,9 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
           </h2>
       <div className="grid grid-cols-12 gap-6 flex-1 min-h-0 overflow-hidden">
         <div className="col-span-8 flex flex-col gap-6 h-full overflow-y-auto custom-scrollbar pr-2 pb-6">
-          {/* Twitch Embed (pauses when window is minimized/hidden so background video never consumes CPU) */}
+          {/* Twitch Embed (click-to-play + auto-pauses when minimized/hidden to avoid 15-25% background video CPU) */}
           <div className="min-h-[500px] flex-1 bg-black rounded-2xl border border-gray-200 dark:border-white/10 overflow-hidden relative shadow-2xl group shrink-0">
-            {!isDocHidden ? (
+            {streamPlaying && !isDocHidden ? (
               <webview
                 key={activeChannel}
                 src={`https://player.twitch.tv/?channel=${activeChannel}&parent=localhost`}
@@ -16544,8 +16673,19 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
                 allowpopups="true"
               ></webview>
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-xs font-bold uppercase tracking-widest text-white/40">
-                Stream en pause (fenêtre réduite)
+              <div className="w-full h-full flex flex-col items-center justify-center gap-4 bg-[#0a0c12]">
+                <div className="text-xs font-bold uppercase tracking-widest text-white/50">
+                  {isDocHidden ? 'Stream en pause (fenêtre réduite)' : `Stream Twitch prêt — ${activeChannel}`}
+                </div>
+                {!isDocHidden && (
+                  <button
+                    type="button"
+                    onClick={() => setStreamPlaying(true)}
+                    className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-black uppercase tracking-wider shadow-lg transition-all cursor-pointer"
+                  >
+                    Lancer le live ({activeChannel})
+                  </button>
+                )}
               </div>
             )}
 
@@ -16568,7 +16708,7 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
             </div>
 
             <div className="absolute top-4 left-4 flex gap-2">
-              <div className="px-3 py-1 bg-red-600 text-gray-900 dark:text-gray-100 text-xs font-bold rounded animate-pulse flex items-center gap-2">
+              <div className="px-3 py-1 bg-red-600 text-gray-900 dark:text-gray-100 text-xs font-bold rounded flex items-center gap-2">
                 <span className="w-2 h-2 bg-white rounded-full"></span> LIVE
               </div>
               <div className="px-3 py-1 bg-black/5 dark:bg-black/60 text-gray-900 dark:text-gray-100 text-xs font-bold rounded border border-gray-200 dark:border-white/10 uppercase">{activeChannel}</div>
@@ -16924,6 +17064,27 @@ function EsportsView({ t, prefetchedData, onSelectPlayer }) {
   )
 }
 
+function ProMemberAvatar({ src, name, sizeClass = 'w-14 h-14', iconSize = 22 }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [src]);
+  return (
+    <div className={cn(sizeClass, "rounded-xl bg-gradient-to-b from-white/10 to-black/50 border border-white/15 overflow-hidden flex items-center justify-center shrink-0 shadow-md")}>
+      {src && !failed ? (
+        <img
+          src={src}
+          alt={name || ''}
+          className="w-full h-full object-cover object-top"
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <User size={iconSize} className="text-gray-400" />
+      )}
+    </div>
+  );
+}
+
 function EsportsTeamProfile({
   teamSummary,
   profile,
@@ -16978,10 +17139,11 @@ function EsportsTeamProfile({
             : null;
           if (best?.fullName) {
             onSelectPlayer(best.fullName, String(best.region || server).toUpperCase(), {
+              ...extraMeta,
               skipLcu: true,
               iconId: best.iconId,
-              tier: best.tier,
-              division: best.division
+              tier: best.tier || extraMeta.tier,
+              division: best.division || extraMeta.division
             });
             return;
           }
@@ -17241,18 +17403,7 @@ function EsportsTeamProfile({
                         className="group flex flex-col gap-2 p-3 rounded-xl bg-black/5 dark:bg-white/[0.03] hover:bg-accent-primary/10 border border-gray-200 dark:border-white/10 hover:border-accent-primary/40 transition-all text-left cursor-pointer"
                       >
                         <div className="flex items-center gap-3.5">
-                          <div className="w-12 h-12 rounded-xl bg-black/30 border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
-                            {player.image ? (
-                              <img
-                                src={player.image}
-                                alt={player.id}
-                                className="w-full h-full object-cover object-top"
-                                onError={(e) => { e.target.style.display = 'none'; }}
-                              />
-                            ) : (
-                              <User size={20} className="text-gray-400" />
-                            )}
-                          </div>
+                          <ProMemberAvatar src={player.image} name={player.id} />
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center flex-wrap gap-1.5">
@@ -17344,6 +17495,7 @@ function EsportsTeamProfile({
                   <div className="flex flex-wrap gap-2">
                     {staff.slice(0, 8).map((s, idx) => (
                       <div key={idx} className="px-2.5 py-1.5 rounded-lg bg-black/5 dark:bg-white/[0.03] border border-white/10 text-xs flex items-center gap-2">
+                        <ProMemberAvatar src={s.image} name={s.id} sizeClass="w-6 h-6 rounded-md" iconSize={12} />
                         <span className="font-bold text-gray-900 dark:text-gray-100">{s.id}</span>
                         <span className="text-[10px] text-gray-400">{s.role}</span>
                       </div>
@@ -18769,10 +18921,11 @@ function LoadingOverlay({ t, visualMode, theme, overlaySettings = null, inApp = 
 
   useEffect(() => {
     const iv = setInterval(() => {
+      if (!inApp && typeof document !== 'undefined' && document.hidden) return;
       setGameTimeSec(prev => (prev > 0 ? prev + 1 : prev));
     }, 1000);
     return () => clearInterval(iv);
-  }, []);
+  }, [inApp]);
 
   useEffect(() => {
     let interval;
@@ -19303,16 +19456,26 @@ function LoadingOverlay({ t, visualMode, theme, overlaySettings = null, inApp = 
       } catch (e) { console.error("Loading overlay error", e); }
     }
 
+    let isOverlayVisible = true;
+    const onVisMsg = (_e, vis) => {
+      isOverlayVisible = Boolean(vis);
+      if (isOverlayVisible) loadData();
+    };
     loadData();
-    interval = setInterval(loadData, 4000);
-    const onRefresh = () => loadData();
+    interval = setInterval(() => {
+      if (!inApp && (!isOverlayVisible || (typeof document !== 'undefined' && document.hidden))) return;
+      loadData();
+    }, 4000);
+    const onRefresh = () => { isOverlayVisible = true; loadData(); };
     window.ipcRenderer?.on?.('loading:refresh', onRefresh);
+    window.ipcRenderer?.on?.('overlay:visibility-changed', onVisMsg);
     return () => {
       isCancelled = true;
       clearInterval(interval);
       window.ipcRenderer?.removeListener?.('loading:refresh', onRefresh);
+      window.ipcRenderer?.removeListener?.('overlay:visibility-changed', onVisMsg);
     };
-  }, [t]);
+  }, [t, inApp]);
 
   const closeWindow = () => {
     if (inApp && onClose) onClose();

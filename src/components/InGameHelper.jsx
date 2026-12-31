@@ -298,23 +298,32 @@ export function InGameHelper({ ddragonVersion }) {
     // Report exact interactive bounding boxes to main process for reliable OS-level cursor hit-testing
     useEffect(() => {
         if (!window.ipcRenderer) return;
+        let lastRectsJson = '';
+        let rafId = null;
         const publishRects = () => {
+            rafId = null;
             const nodes = Array.from(document.querySelectorAll('.oracle-interactive-widget'));
             const rects = nodes
                 .map(el => el.getBoundingClientRect())
                 .filter(r => r.width > 4 && r.height > 4)
                 .map(r => ({ left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) }));
-            window.ipcRenderer.send('overlay:set-hit-rects', rects);
+            const nextJson = JSON.stringify(rects);
+            if (nextJson !== lastRectsJson) {
+                lastRectsJson = nextJson;
+                window.ipcRenderer.send('overlay:set-hit-rects', rects);
+            }
+        };
+        const schedulePublish = () => {
+            if (!rafId) rafId = requestAnimationFrame(publishRects);
         };
         publishRects();
-        const mo = new MutationObserver(() => publishRects());
+        const mo = new MutationObserver(schedulePublish);
         mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
-        const iv = setInterval(publishRects, 250);
-        window.addEventListener('resize', publishRects);
+        window.addEventListener('resize', schedulePublish);
         return () => {
             mo.disconnect();
-            clearInterval(iv);
-            window.removeEventListener('resize', publishRects);
+            if (rafId) cancelAnimationFrame(rafId);
+            window.removeEventListener('resize', schedulePublish);
             window.ipcRenderer.send('overlay:set-hit-rects', []);
         };
     }, []);
@@ -614,8 +623,15 @@ export function InGameHelper({ ddragonVersion }) {
             }
         }, 3000);
 
-        // Live API loop
+        let overlayVisible = true;
+        const onVisChanged = (_e, visible) => {
+            overlayVisible = Boolean(visible);
+        };
+        window.ipcRenderer.on('overlay:visibility-changed', onVisChanged);
+
+        // Live API loop (paused automatically when overlay is hidden outside a game)
         const interval = setInterval(async () => {
+            if (!overlayVisible && !stateRefs.current.settings?.testMode) return;
             if (stateRefs.current.isFetching) return;
             stateRefs.current.isFetching = true;
             try {
@@ -906,6 +922,7 @@ export function InGameHelper({ ddragonVersion }) {
             window.ipcRenderer.removeListener('ingame:update', handleUpdate);
             window.ipcRenderer.removeListener('skills:update', handleUpdate);
             window.ipcRenderer.removeListener('shortcut:force-winrate', handleShortcut);
+            window.ipcRenderer.removeListener('overlay:visibility-changed', onVisChanged);
         };
     }, []);
 
@@ -1145,7 +1162,7 @@ export function InGameHelper({ ddragonVersion }) {
                 <DraggableWidget id="timers_hud_v1" defaultPosition={{ x: Math.max(24, Math.round(window.innerWidth / 2 - 220)), y: 16 }} className="pointer-events-auto">
                     <div
                         style={cardSurfaceStyle}
-                        className="backdrop-blur-md border border-white/15 rounded-2xl px-4 py-2 flex items-center gap-4 shadow-none"
+                        className="border border-white/15 rounded-2xl px-4 py-2 flex items-center gap-4 shadow-none"
                     >
                         <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-white/60">
                             <Timer className="w-3.5 h-3.5 text-amber-400" />
@@ -1160,7 +1177,7 @@ export function InGameHelper({ ddragonVersion }) {
                                 return (
                                     <div key={tm.label} className="flex items-center gap-1.5">
                                         <span className="text-[10px] font-bold text-white/65 uppercase">{tm.label}</span>
-                                        <span className={`text-[11px] font-black tabular-nums ${tm.rem <= 0 ? tm.accent : (tm.rem <= 30 ? 'text-amber-300 animate-pulse' : 'text-white')}`}>
+                                        <span className={`text-[11px] font-black tabular-nums ${tm.rem <= 0 ? tm.accent : (tm.rem <= 30 ? 'text-amber-300' : 'text-white')}`}>
                                             {str}
                                         </span>
                                     </div>
@@ -1175,7 +1192,7 @@ export function InGameHelper({ ddragonVersion }) {
                 {showBuild && (
                     <div
                         style={cardSurfaceStyle}
-                        className="w-[360px] backdrop-blur-md border border-white/15 rounded-[28px] p-5 flex flex-col gap-4 shadow-none relative overflow-hidden animate-in slide-in-from-left-8 fade-in duration-500"
+                        className="w-[360px] border border-white/15 rounded-[28px] p-5 flex flex-col gap-4 shadow-none relative overflow-hidden animate-in slide-in-from-left-8 fade-in duration-500"
                     >
                         {/* Light Reflections */}
                         <div className="absolute top-0 left-[10%] right-[10%] h-[1px] bg-gradient-to-r from-transparent via-white/20 to-transparent" />
@@ -1285,7 +1302,7 @@ export function InGameHelper({ ddragonVersion }) {
                                     <div
                                         key={toast.id}
                                         style={cardSurfaceStyle}
-                                        className={`w-[380px] backdrop-blur-md border border-white/15 rounded-[28px] p-6 flex flex-col gap-5 relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
+                                        className={`w-[380px] border border-white/15 rounded-[28px] p-6 flex flex-col gap-5 relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
                                     >
                                         <div className="absolute top-0 left-[20%] right-[20%] h-[1px] bg-gradient-to-r from-transparent via-white/35 to-transparent" />
                                         <img src={MainLogo} alt="Background Logo" className="absolute -top-6 -left-6 w-48 h-48 object-contain opacity-20 pointer-events-none" />
@@ -1343,7 +1360,7 @@ export function InGameHelper({ ddragonVersion }) {
                                 <div
                                     key={toast.id}
                                     style={cardSurfaceStyle}
-                                    className={`w-[320px] backdrop-blur-md border border-white/15 rounded-[22px] p-4 flex items-center gap-4 relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
+                                    className={`w-[320px] border border-white/15 rounded-[22px] p-4 flex items-center gap-4 relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
                                 >
                                     <div className={`relative shrink-0 w-12 h-12 rounded-[16px] flex items-center justify-center ring-1 ring-white/15 overflow-hidden ${toast.imageUrl ? 'bg-transparent' : toast.iconColor}`}>
                                         {toast.imageUrl ? (
@@ -1387,7 +1404,7 @@ export function InGameHelper({ ddragonVersion }) {
                         <div
                             key={toast.id}
                             style={cardSurfaceStyle}
-                            className={`w-[320px] backdrop-blur-md border border-white/15 rounded-[22px] p-4 pt-5 pl-14 flex flex-col relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
+                            className={`w-[320px] border border-white/15 rounded-[22px] p-4 pt-5 pl-14 flex flex-col relative overflow-hidden shadow-none transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 -translate-x-8 scale-95' : 'animate-in slide-in-from-left-8 fade-in'}`}
                         >
                             {toast.imageUrl && (
                                 <img src={toast.imageUrl} alt="Objective" className="absolute -top-3 -left-3 w-20 h-20 object-contain opacity-45 pointer-events-none" />
@@ -1425,7 +1442,7 @@ export function InGameHelper({ ddragonVersion }) {
                             <div
                                 key={toast.id}
                                 style={cardSurfaceStyle}
-                                className={`w-[320px] backdrop-blur-md border border-white/15 rounded-[22px] p-4 flex items-center gap-4 relative overflow-hidden shadow-none flex-row-reverse transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 translate-x-8 scale-95' : 'animate-in slide-in-from-right-8 fade-in'}`}
+                                className={`w-[320px] border border-white/15 rounded-[22px] p-4 flex items-center gap-4 relative overflow-hidden shadow-none flex-row-reverse transition-all duration-500 ease-out ${toast.isLeaving ? 'opacity-0 translate-x-8 scale-95' : 'animate-in slide-in-from-right-8 fade-in'}`}
                             >
                                 <div className={`relative shrink-0 w-12 h-12 rounded-[16px] flex items-center justify-center ring-1 ring-white/15 overflow-hidden pointer-events-none ${toast.imageUrl ? 'bg-transparent' : toast.iconColor}`}>
                                     {toast.imageUrl ? (
@@ -1465,7 +1482,7 @@ export function InGameHelper({ ddragonVersion }) {
                 <DraggableWidget id="stats_hud_v8" defaultPosition={{ x: window.innerWidth - 570 > 0 ? window.innerWidth - 570 : 800, y: window.innerHeight - 350 > 0 ? window.innerHeight - 350 : 500 }} className="flex flex-col items-end gap-5 transition-opacity pointer-events-auto">
                     <div
                         style={cardSurfaceStyle}
-                        className="backdrop-blur-md border border-white/15 shadow-none rounded-[26px] p-5 flex flex-col gap-3.5 select-none relative overflow-hidden w-[220px]"
+                        className="border border-white/15 shadow-none rounded-[26px] p-5 flex flex-col gap-3.5 select-none relative overflow-hidden w-[220px]"
                     >
                         <div className="absolute top-0 left-[20%] right-[20%] h-[1px] bg-gradient-to-r from-transparent via-white/30 to-transparent pointer-events-none" />
                         <div className="absolute bottom-0 left-[20%] right-[20%] h-[1px] bg-gradient-to-r from-transparent via-white/10 to-transparent pointer-events-none" />

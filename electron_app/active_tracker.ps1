@@ -31,6 +31,7 @@ $lastSentStatus = ""
 $bWasDown = $false
 $wWasDown = $false
 $lmbWasDown = $false
+$sb = New-Object System.Text.StringBuilder(256)
 
 while ($true) {
     $lmbState = [Win32]::GetAsyncKeyState(0x01)
@@ -42,12 +43,12 @@ while ($true) {
         [Console]::WriteLine("MOUSE|UP")
         [Console]::Out.Flush()
     }
-    if ($ParentPid -gt 0 -and ($tick % 25 -eq 0)) {
+    if ($ParentPid -gt 0 -and ($tick % 35 -eq 0)) {
         $parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
         if (-not $parent) { Exit }
     }
 
-    if ($tick % 20 -eq 0) {
+    if ($tick % 35 -eq 0) {
         $lolProcs = [System.Diagnostics.Process]::GetProcessesByName("League of Legends")
         $cachedHasLol = if ($lolProcs -and $lolProcs.Length -gt 0) { "1" } else { "0" }
         $clientProcs = [System.Diagnostics.Process]::GetProcessesByName("LeagueClientUx")
@@ -55,6 +56,15 @@ while ($true) {
         if ($hasClient -ne $lastHasClient) {
             $lastHasClient = $hasClient
             [Console]::WriteLine("CLIENT|" + $hasClient)
+            if ($hasClient -eq "1") {
+                try {
+                    $exePath = $clientProcs[0].MainModule.FileName
+                    if ($exePath) {
+                        $lfDir = Split-Path -Parent $exePath
+                        if ($lfDir) { [Console]::WriteLine("LOCKFILE|" + (Join-Path $lfDir "lockfile")) }
+                    }
+                } catch {}
+            }
             [Console]::Out.Flush()
         }
     }
@@ -64,7 +74,7 @@ while ($true) {
     $procName = ""
     $title = ""
     if ($hwnd -ne [IntPtr]::Zero) {
-        $sb = New-Object System.Text.StringBuilder(256)
+        $sb.Clear() | Out-Null
         [Win32]::GetWindowText($hwnd, $sb, $sb.Capacity) | Out-Null
         $title = $sb.ToString()
         
@@ -134,6 +144,6 @@ while ($true) {
         $wWasDown = $false
     }
     
-    $sleepMs = if ($lmbWasDown -or $cachedHasLol -eq "1") { 65 } else { 140 }
+    $sleepMs = if ($lmbWasDown -or $cachedHasLol -eq "1") { 65 } else { 220 }
     Start-Sleep -Milliseconds $sleepMs
 }

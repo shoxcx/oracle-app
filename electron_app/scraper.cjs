@@ -49,6 +49,8 @@ class Scraper {
         this.searchPromises = new Map();
         this.deepResolvePromises = new Map();
         this.deepPuuidCache = new Map();
+        this.proDeepPuuidFallback = new Map();
+        this._lolEsportsKeyPromise = null;
         this.opggHtmlCache = new Map();
         this.opggHtmlPromises = new Map();
         this.rankHistPromises = new Map();
@@ -396,8 +398,8 @@ class Scraper {
 
     async processQueue() {
         if (this.taskQueue.length === 0) return;
-        // Limit to 3 concurrent browser tasks
-        const maxConcurrent = 3;
+        // Keep a single shared hidden browser window to avoid parallel offscreen software-rasterized Chromium spikes
+        const maxConcurrent = 1;
         if ((this.currentConcurrent || 0) >= maxConcurrent) return;
 
         this.currentConcurrent = (this.currentConcurrent || 0) + 1;
@@ -425,15 +427,38 @@ class Scraper {
         } catch (e) { console.error("Log failed", e); }
     }
 
-    async searchSummoner(nameQuery, region = 'EUW') {
-        let query = String(nameQuery || '').trim();
-        let targetRegion = region;
-        if (query.startsWith('ext~')) {
-            const parts = query.split('~');
-            query = decodeURIComponent(parts[1] || '');
-            targetRegion = parts[2] || targetRegion;
+    parseExtPuuid(rawInput, fallbackRegion = 'EUW') {
+        const str = String(rawInput || '').trim();
+        if (!str.startsWith('ext~')) {
+            return { name: str, region: fallbackRegion, isExt: false };
         }
-        const normRegion = this.normalizeRegion(targetRegion);
+        const parts = str.split('~');
+        const region = parts.length >= 3 ? (parts[parts.length - 1] || fallbackRegion) : fallbackRegion;
+        const rawName = parts.length >= 3 ? parts.slice(1, -1).join('~') : (parts[1] || '');
+        let name = rawName;
+        try { name = decodeURIComponent(rawName); } catch { name = rawName; }
+        return { name: String(name || '').trim(), region, isExt: true };
+    }
+
+    buildExtPuuid(name, region = 'EUW') {
+        const normRegion = this.normalizeRegion(region);
+        return `ext~${encodeURIComponent(String(name || '').trim()).replace(/~/g, '%7E')}~${normRegion}`;
+    }
+
+    async getLoLEsportsHeaders() {
+        const envKey = String(process.env.LOLESPORTS_API_KEY || '').trim();
+        if (!envKey) return null;
+        return {
+            'x-api-key': envKey,
+            Origin: 'https://lolesports.com',
+            Referer: 'https://lolesports.com/'
+        };
+    }
+
+    async searchSummoner(nameQuery, region = 'EUW') {
+        const parsedExt = this.parseExtPuuid(nameQuery, region);
+        const query = parsedExt.name;
+        const normRegion = this.normalizeRegion(parsedExt.region);
         const profileCacheKey = `profile_v2_${normRegion}_${query.toLowerCase().replace(/\s+/g, '')}`;
         const cachedProfile = this.getCachedData(profileCacheKey, 600000); // 10 min instant cache
         if (cachedProfile) return cachedProfile;
@@ -488,7 +513,13 @@ class Scraper {
             this.fetchJson(aiUrl, {}, 8000).catch(() => null),
             this.fetchOpggHtmlCached(nameQuery, normRegion, 7000)
         ]);
-        if (!aiRes?.identity?.gameName && !pageHtml) return null;
+        if (!aiRes?.identity?.gameName) {
+            if (!pageHtml) return null;
+            const isNotFound = /summoner is not registered|not registered at op\.gg|summoner not found|404\s*not\s*found/i.test(pageHtml);
+            const hasRealSummoner = /"summoner_id"\s*:|"puuid"\s*:\s*"[A-Za-z0-9_-]{20,}"/.test(pageHtml)
+                || (/profileIcon\d+\./i.test(pageHtml) && /"level"\s*:\s*[1-9]\d*/.test(pageHtml));
+            if (isNotFound || !hasRealSummoner) return null;
+        }
 
         let iconId = 29;
         let level = 0;
@@ -769,14 +800,9 @@ class Scraper {
 
     // --- DEEPLOL B2C API IMPLEMENTATION ---
     async resolveDeepSummoner(nameQuery, region = 'EUW') {
-        let rawQuery = String(nameQuery || '').trim();
-        let reqRegion = region;
-        if (rawQuery.startsWith('ext~')) {
-            const parts = rawQuery.split('~');
-            rawQuery = decodeURIComponent(parts[1] || '');
-            reqRegion = parts[2] || reqRegion;
-        }
-        const normRegion = this.normalizeRegion(reqRegion);
+        const parsedExt = this.parseExtPuuid(nameQuery, region);
+        const rawQuery = parsedExt.name;
+        const normRegion = this.normalizeRegion(parsedExt.region);
         const platformId = this.toDeepPlatform(normRegion);
         const { gameName, tagLine, hasExplicitTag } = this.parseName(rawQuery, null);
         if (!gameName) return null;
@@ -831,7 +857,14 @@ class Scraper {
                 }
             }
 
-            if (!info?.puu_id) return null;
+            if (!info?.puu_id) {
+                const proFallback = this.proDeepPuuidFallback.get(cacheKey);
+                if (proFallback?.puuid) {
+                    this.deepPuuidCache.set(cacheKey, proFallback);
+                    return proFallback;
+                }
+                return null;
+            }
 
             const resolved = {
                 puuid: info.puu_id,
@@ -1137,7 +1170,7 @@ class Scraper {
                     try { this.workerWindow.destroy(); } catch (e) {}
                     this.workerWindow = null;
                 }
-            }, 45000);
+            }, 6000);
         });
 
         this.browserTaskPromises.set(dedupeKey, taskPromise);
@@ -1173,7 +1206,7 @@ class Scraper {
     formatResult(data, region) {
         const normRegion = this.normalizeRegion(region);
         const fullIdentifier = data.tag ? `${data.name}#${data.tag}` : data.name;
-        const fakePuuid = `ext~${encodeURIComponent(fullIdentifier)}~${normRegion}`;
+        const fakePuuid = this.buildExtPuuid(fullIdentifier, normRegion);
 
         const final = {
             displayName: fullIdentifier,
@@ -3147,27 +3180,49 @@ class Scraper {
         }
     }
 
-    async getMatchHistory(puuid_or_name, regionOverride = 'EUW', queueType = 'all', maxPages = 5, startPage = 0, includeTimeline = false) {
-        let name = puuid_or_name;
-        let region = regionOverride;
-        const rawInput = String(puuid_or_name || '');
-
-        if (rawInput.startsWith('ext~')) {
-            const parts = rawInput.split('~');
-            name = decodeURIComponent(parts[1] || '');
-            region = parts[2] || region;
+    _retagGamesSelfPuuid(out, targetPuuid, expectedName = '') {
+        const games = out?.games?.games;
+        if (!Array.isArray(games) || !targetPuuid) return out;
+        const cleanExpected = String(expectedName || '').replace(/\s+/g, '').toLowerCase();
+        const expectedBase = cleanExpected.split('#')[0];
+        for (const g of games) {
+            if (!Array.isArray(g?.participants) || !Array.isArray(g?.participantIdentities)) continue;
+            if (g.participantIdentities.some(i => i?.player?.puuid === targetPuuid)) continue;
+            let matchId = g.participantIdentities.find(i => {
+                const p = String(i?.player?.puuid || '');
+                if (p === 'CURRENT_USER') return true;
+                if (p.startsWith('ext~')) {
+                    const parsed = this.parseExtPuuid(p);
+                    const normP = parsed.name.replace(/\s+/g, '').toLowerCase();
+                    if (cleanExpected && normP === cleanExpected) return true;
+                }
+                const sName = String(i?.player?.summonerName || '').replace(/\s+/g, '').toLowerCase();
+                return Boolean(cleanExpected && (sName === cleanExpected || (expectedBase && sName.split('#')[0] === expectedBase)));
+            });
+            if (!matchId && g.participants.length === 1) {
+                matchId = g.participantIdentities[0];
+            }
+            if (matchId?.player) {
+                matchId.player.puuid = targetPuuid;
+                const part = g.participants.find(p => p.participantId === matchId.participantId);
+                if (part) part.puuid = targetPuuid;
+            }
         }
-        const normRegion = this.normalizeRegion(region);
-        const expectedUserPuuid = rawInput.startsWith('ext~')
-            ? rawInput
-            : `ext~${encodeURIComponent(name)}~${normRegion}`;
+        return out;
+    }
+
+    async getMatchHistory(puuid_or_name, regionOverride = 'EUW', queueType = 'all', maxPages = 5, startPage = 0, includeTimeline = false) {
+        const parsedExt = this.parseExtPuuid(puuid_or_name, regionOverride);
+        const name = parsedExt.name;
+        const normRegion = this.normalizeRegion(parsedExt.region);
+        const expectedUserPuuid = this.buildExtPuuid(name, normRegion);
 
         const pageCount = Math.min(8, Math.max(1, Number(maxPages) || 5));
         const pageOffset = Math.max(0, Number(startPage) || 0);
         const qLower = String(queueType || 'all').toLowerCase();
-        const cacheKey = `match_hist_v7_${normRegion}_${name.toLowerCase()}_${qLower}_s${pageOffset}_p${pageCount}_${includeTimeline ? 1 : 0}`;
+        const cacheKey = `match_hist_v8_${normRegion}_${name.replace(/\s+/g, '').toLowerCase()}_${qLower}_s${pageOffset}_p${pageCount}_${includeTimeline ? 1 : 0}`;
         const cached = this.getCachedData(cacheKey, 180000); // 3 min instant cache
-        if (cached) return cached;
+        if (cached) return this._retagGamesSelfPuuid(cached, expectedUserPuuid, name);
 
         try {
             const [resolved, maps] = await Promise.all([
@@ -3374,13 +3429,43 @@ class Scraper {
                 }
             }
 
-            // Fallback: OP.GG ai.json recentGames (important for LAN/LAS/OCE/RU)
-            const opReg = this.toOpggRegion(normRegion);
-            const { gameName, tagLine } = this.parseName(name, normRegion);
-            const aiUrl = `https://op.gg/lol/summoners/${opReg}/${encodeURIComponent(gameName)}-${encodeURIComponent(tagLine || normRegion)}/ai.json`;
-            const ai = await this.fetchJson(aiUrl, {}, 8000).catch(() => null);
-            const opGames = Array.isArray(ai?.recentGames) ? ai.recentGames : [];
-            if (opGames.length > 0) {
+            // Fallback: OP.GG ai.json recentGames (only on page 0 so Stage 2 pagination doesn't duplicate page-0 games)
+            if (pageOffset === 0) {
+                const opReg = this.toOpggRegion(normRegion);
+                const parsedRaw = this.parseName(name, normRegion);
+                const candidates = [];
+                if (resolved?.name && resolved?.tag) {
+                    candidates.push({ gName: resolved.name, tLine: resolved.tag });
+                }
+                if (parsedRaw.gameName) {
+                    const already = candidates.some(c =>
+                        c.gName.toLowerCase() === parsedRaw.gameName.toLowerCase() &&
+                        c.tLine.toLowerCase() === String(parsedRaw.tagLine || normRegion).toLowerCase()
+                    );
+                    if (!already) candidates.push({ gName: parsedRaw.gameName, tLine: parsedRaw.tagLine || normRegion });
+                }
+
+                let opGames = [];
+                let canonicalOpName = name;
+                for (const cand of candidates) {
+                    const memRecentKey = `opgg_recent_${normRegion}_${cand.gName}#${cand.tLine}`.toLowerCase();
+                    const cachedRecent = this.getCachedData(memRecentKey, 300000);
+                    if (Array.isArray(cachedRecent) && cachedRecent.length > 0) {
+                        opGames = cachedRecent;
+                        canonicalOpName = `${cand.gName}#${cand.tLine}`;
+                        break;
+                    }
+                    const aiUrl = `https://op.gg/lol/summoners/${opReg}/${encodeURIComponent(cand.gName)}-${encodeURIComponent(cand.tLine || normRegion)}/ai.json`;
+                    const ai = await this.fetchJson(aiUrl, {}, 8000).catch(() => null);
+                    if (Array.isArray(ai?.recentGames) && ai.recentGames.length > 0) {
+                        opGames = ai.recentGames;
+                        canonicalOpName = ai?.identity?.gameName
+                            ? `${ai.identity.gameName}#${ai.identity.tagLine || cand.tLine}`
+                            : `${cand.gName}#${cand.tLine}`;
+                        break;
+                    }
+                }
+                if (opGames.length > 0) {
                 const maps2 = await this.getDDragonMaps();
                 const posMapOp = { TOP: 'TOP', JUNGLE: 'JUNGLE', MID: 'MIDDLE', ADC: 'BOTTOM', SUPPORT: 'UTILITY' };
                 const qMapOp = {
@@ -3424,7 +3509,7 @@ class Scraper {
                         championId: parseInt(champ.key, 10) || 0,
                         championName: champ.id,
                         puuid: expectedUserPuuid,
-                        summonerName: name,
+                        summonerName: canonicalOpName,
                         teamPosition: pos,
                         timeline: { lane: pos || 'NONE', role: pos === 'UTILITY' ? 'DUO_SUPPORT' : 'NONE' },
                         spell1Id: 4,
@@ -3451,12 +3536,13 @@ class Scraper {
                         gameMode: String(g.queueType || g.queue_type || '').toUpperCase(),
                         isExternal: true,
                         participants: [part],
-                        participantIdentities: [{ participantId: 1, player: { puuid: expectedUserPuuid, summonerName: name } }]
+                        participantIdentities: [{ participantId: 1, player: { puuid: expectedUserPuuid, summonerName: canonicalOpName } }]
                     };
                 });
                 const out = { games: { games: mappedOp } };
                 this.setCachedData(cacheKey, out);
                 return out;
+                }
             }
         } catch (e) {
             console.error('[Scraper] Match history HTTP failed:', e.message);
@@ -3589,14 +3675,9 @@ class Scraper {
     }
 
     async getRecentLPGains(nameQuery, region = 'EUW', queueType = null, liveRanks = null) {
-        let name = String(nameQuery || '').trim();
-        let reqRegion = region;
-        if (name.startsWith('ext~')) {
-            const parts = name.split('~');
-            name = decodeURIComponent(parts[1] || '');
-            reqRegion = parts[2] || reqRegion;
-        }
-        const normRegion = this.normalizeRegion(reqRegion);
+        const parsedExt = this.parseExtPuuid(nameQuery, region);
+        const name = parsedExt.name;
+        const normRegion = this.normalizeRegion(parsedExt.region);
         const soloLpKey = liveRanks?.solo?.tier ? `${liveRanks.solo.tier}_${liveRanks.solo.division || ''}_${liveRanks.solo.leaguePoints ?? liveRanks.solo.lp ?? 0}` : 'ext';
         const cacheKey = `lp_gains_v5_${normRegion}_${name.toLowerCase()}_${queueType || 'all'}_${soloLpKey}`;
         const cached = this.getCachedData(cacheKey, 180000); // 3 min
@@ -3909,7 +3990,7 @@ class Scraper {
 
     async getTopLiveStreams() {
         const cacheKey = 'top_live_streams';
-        const cached = this.getCachedData(cacheKey, 600000); // 10 min
+        const cached = this.getCachedData(cacheKey, 1800000); // 30 min
         if (cached) return cached;
 
         const url = 'https://www.twitch.tv/directory/category/league-of-legends';
@@ -4151,19 +4232,15 @@ class Scraper {
         const cached = this.getCachedData(cacheKey, 6 * 3600 * 1000);
         if (cached) return cached;
 
-        const apiHeaders = {
-            'x-api-key': '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z',
-            Origin: 'https://lolesports.com',
-            Referer: 'https://lolesports.com/'
-        };
+        const apiHeaders = await this.getLoLEsportsHeaders();
 
         const teamLogos = {};
         const leagueLogos = {};
 
         try {
             const [teamsJson, leaguesJson, lpLeaguesJson] = await Promise.all([
-                this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getTeams?hl=en-GB', { headers: apiHeaders }, 10000).catch(() => null),
-                this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getLeagues?hl=en-GB', { headers: apiHeaders }, 10000).catch(() => null),
+                apiHeaders ? this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getTeams?hl=en-GB', { headers: apiHeaders }, 10000).catch(() => null) : Promise.resolve(null),
+                apiHeaders ? this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getLeagues?hl=en-GB', { headers: apiHeaders }, 10000).catch(() => null) : Promise.resolve(null),
                 this.fetchJson('https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=200&tables=Leagues&fields=League,League_Short,Image&where=' + encodeURIComponent('Image IS NOT NULL'), { headers: { 'User-Agent': 'OracleCompanionApp/1.0' } }, 8000).catch(() => null)
             ]);
 
@@ -4297,11 +4374,7 @@ class Scraper {
             { id: '98767991332355509', name: 'CBLOL' }
         ];
         const primaryMap = new Map(primaryLeagues.map(lg => [lg.name.toLowerCase(), lg.name]));
-        const apiHeaders = {
-            'x-api-key': '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z',
-            Origin: 'https://lolesports.com',
-            Referer: 'https://lolesports.com/'
-        };
+        const apiHeaders = await this.getLoLEsportsHeaders();
 
         const pushLoLEvent = (e, forcedPrimaryName = null) => {
             const t1 = e.match?.teams?.[0];
@@ -4341,8 +4414,8 @@ class Scraper {
             });
         };
 
-        // 1. Official Tier-1 LoLEsports API (General + explicit Worlds, LCK, LEC, LPL, LCP, LCS, CBLOL)
-        try {
+        // 1. Official Tier-1 LoLEsports API (only when LOLESPORTS_API_KEY is configured)
+        if (apiHeaders) try {
             const [generalApi, ...primaryApis] = await Promise.all([
                 this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getSchedule?hl=en-GB', { headers: apiHeaders }, 8000).catch(() => null),
                 ...primaryLeagues.map(lg =>
@@ -4596,8 +4669,10 @@ class Scraper {
         }
 
         try {
+            const apiHeaders = await this.getLoLEsportsHeaders();
+            if (!apiHeaders) return [];
             const apiData = await this.fetchJson('https://esports-api.lolesports.com/persisted/gw/getRankings?hl=en-GB', {
-                headers: { 'x-api-key': '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z', Origin: 'https://lolesports.com', Referer: 'https://lolesports.com/' }
+                headers: apiHeaders
             }, 8000).catch(() => null);
             const nodes = apiData?.data?.powerRankings?.[0]?.rankings || [];
             if (nodes.length > 0) {
@@ -4632,11 +4707,7 @@ class Scraper {
         if (cached) return cached;
 
         const { teamLogos, leagueLogos } = await this.getEsportsAssetIndexes();
-        const apiHeaders = {
-            'x-api-key': '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z',
-            Origin: 'https://lolesports.com',
-            Referer: 'https://lolesports.com/'
-        };
+        const apiHeaders = await this.getLoLEsportsHeaders();
 
         const eventDefs = [
             { id: 'worlds', title: 'Worlds 2026', leagueId: '98767975604431411', lpSearch: 'World Championship 2026', fallbackYear: '2025 Season World Championship', logoKey: 'worlds' },
@@ -4837,29 +4908,180 @@ class Scraper {
         if (cached && (Date.now() - cached.ts < 15 * 60 * 1000)) {
             return cached.data;
         }
-        if (!this._lolProsQueue) this._lolProsQueue = Promise.resolve();
-        const task = this._lolProsQueue.then(async () => {
+        if (!this._lolProsInFlight) this._lolProsInFlight = new Map();
+        if (this._lolProsInFlight.has(key)) return this._lolProsInFlight.get(key);
+
+        if (!this._lolProsLanes) this._lolProsLanes = [Promise.resolve(), Promise.resolve()];
+        const laneIdx = (this._lolProsLaneCursor = ((this._lolProsLaneCursor || 0) + 1) % this._lolProsLanes.length);
+
+        const task = this._lolProsLanes[laneIdx].then(async () => {
             const headers = {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
                 'Accept': 'application/json',
                 Origin: 'https://lolpros.gg',
                 Referer: 'https://lolpros.gg/'
             };
-            let res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 5000).catch((e) => ({ _err: e?.message || 'err' }));
+            let res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 4500).catch((e) => ({ _err: e?.message || 'err' }));
             if (res?._err && String(res._err).includes('429')) {
-                await new Promise(r => setTimeout(r, 950));
-                res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 5000).catch(() => null);
+                await new Promise(r => setTimeout(r, 700));
+                res = await this.fetchJson(`https://api.lolpros.gg/es/profiles/${encodeURIComponent(key)}`, { headers }, 4500).catch(() => null);
             }
             const clean = (res && !res._err && res.name) ? res : null;
             if (this._lolProsMemCache.size > 250) {
                 this._lolProsMemCache.delete(this._lolProsMemCache.keys().next().value);
             }
             if (clean) this._lolProsMemCache.set(key, { data: clean, ts: Date.now() });
-            await new Promise(r => setTimeout(r, 260));
+            await new Promise(r => setTimeout(r, 45));
             return clean;
+        }).finally(() => {
+            this._lolProsInFlight.delete(key);
         });
-        this._lolProsQueue = task.catch(() => null);
+        this._lolProsLanes[laneIdx] = task.catch(() => null);
+        this._lolProsInFlight.set(key, task);
         return task;
+    }
+
+    _toThumbFandomUrl(url, width = 256) {
+        if (!url) return null;
+        const safe = String(url).replace('http://', 'https://');
+        if (safe.includes('static.wikia.nocookie.net') && !safe.includes('/scale-to-width-down/')) {
+            const revIdx = safe.indexOf('/revision/latest');
+            if (revIdx !== -1) {
+                return `${safe.slice(0, revIdx)}/revision/latest/scale-to-width-down/${width}${safe.slice(revIdx + 16)}`;
+            }
+        }
+        return safe;
+    }
+
+    async _fetchProPlayerPhotos(members = [], shortCode = '') {
+        if (!Array.isArray(members) || members.length === 0) return {};
+        const lpHeaders = { 'User-Agent': 'OracleDesktopApp/1.0' };
+        const cleanTeamCode = String(shortCode || '').trim().toLowerCase();
+
+        // Map every member's possible lookup keys (wiki page title + player ID) back to canonical member key
+        const linkKeys = new Set();
+        const pageTitles = new Set();
+        const aliasToMember = new Map();
+
+        for (const m of members) {
+            const id = String(m?.id || '').trim();
+            if (!id) continue;
+            const memberKey = id.toLowerCase();
+            aliasToMember.set(memberKey, memberKey);
+            linkKeys.add(id);
+            pageTitles.add(id);
+
+            const rawSlug = String(m?.wikiSlug || '').trim();
+            if (rawSlug) {
+                let decoded = rawSlug;
+                try { decoded = decodeURIComponent(rawSlug); } catch { }
+                const spaced = decoded.replace(/^\/?wiki\//i, '').replace(/_/g, ' ').trim();
+                if (spaced) {
+                    linkKeys.add(spaced);
+                    pageTitles.add(spaced);
+                    aliasToMember.set(spaced.toLowerCase(), memberKey);
+                }
+            }
+        }
+
+        const linkArr = Array.from(linkKeys).slice(0, 35);
+        const titleArr = Array.from(pageTitles).slice(0, 35);
+        const inClause = linkArr.map(v => `"${v.replace(/"/g, '')}"`).join(',');
+
+        // Run Leaguepedia PlayerImages (recent 2024-2026 jersey portraits only, compact + 429-resilient) + MediaWiki pageimages (100% fallback) in parallel
+        const cargoPiUrl = inClause
+            ? `https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=100&tables=PlayerImages&fields=Link,FileName,Team,SortDate&where=${encodeURIComponent(`Link IN (${inClause}) AND (FileName LIKE "%2026%" OR FileName LIKE "%2025%" OR FileName LIKE "%2024%")`)}`
+            : null;
+        const fetchCargoPi = async () => {
+            if (!cargoPiUrl) return null;
+            let res = await this.fetchJson(cargoPiUrl, { headers: lpHeaders }, 5500).catch((e) => ({ _err: e?.message || 'err' }));
+            if (res?._err && String(res._err).includes('429')) {
+                await new Promise(r => setTimeout(r, 450));
+                res = await this.fetchJson(cargoPiUrl, { headers: lpHeaders }, 5500).catch(() => null);
+            }
+            return (res && !res._err) ? res : null;
+        };
+        const [cargoPi, mwPi] = await Promise.all([
+            fetchCargoPi(),
+            titleArr.length > 0
+                ? this.fetchJson(
+                    `https://lol.fandom.com/api.php?action=query&format=json&redirects=1&prop=pageimages&piprop=thumbnail&pithumbsize=256&titles=${encodeURIComponent(titleArr.join('|'))}`,
+                    { headers: lpHeaders },
+                    5500
+                ).catch(() => null)
+                : Promise.resolve(null)
+        ]);
+
+        const scorePortraitFile = (fileName, sortDate = '') => {
+            const f = String(fileName || '').trim();
+            const low = f.toLowerCase();
+            if (!f || /\b(logo|icon|trophy|banner|flag|jersey)\b/.test(low)) return -99999;
+            let score = 0;
+            const yearMatches = f.match(/\b(20\d{2})\b/g);
+            const yr = yearMatches ? Math.max(...yearMatches.map(Number)) : 0;
+            if (yr) score += yr * 100;
+            const sortYr = parseInt(String(sortDate || '').slice(0, 4), 10);
+            if (sortYr && sortYr > yr) score += (sortYr - yr) * 90;
+            if (cleanTeamCode && cleanTeamCode.length >= 2 && (low.startsWith(`${cleanTeamCode} `) || low.startsWith(`${cleanTeamCode}_`))) {
+                score += 45;
+            }
+            if (/split\s*3|summer|worlds/i.test(low)) score += 18;
+            else if (/split\s*2|msi/i.test(low)) score += 12;
+            else if (/split\s*1|winter|spring|cup/i.test(low)) score += 6;
+            return score;
+        };
+
+        const bestFileByMember = new Map();
+        for (const item of (cargoPi?.cargoquery || [])) {
+            const row = item?.title;
+            if (!row?.Link || !row?.FileName) continue;
+            const mKey = aliasToMember.get(String(row.Link).trim().toLowerCase());
+            if (!mKey) continue;
+            const sc = scorePortraitFile(row.FileName, row.SortDate);
+            if (sc < 0) continue;
+            const prev = bestFileByMember.get(mKey);
+            if (!prev || sc > prev.score) {
+                bestFileByMember.set(mKey, { fileName: row.FileName, score: sc });
+            }
+        }
+
+        const photoByMember = {};
+
+        // Resolve best PlayerImages files in ONE batched MediaWiki imageinfo call
+        const selectedFiles = Array.from(bestFileByMember.values()).map(v => v.fileName);
+        if (selectedFiles.length > 0) {
+            const resolved = await this.resolveFandomImageUrls(selectedFiles);
+            for (const [mKey, entry] of bestFileByMember.entries()) {
+                const rawK = String(entry.fileName).trim().toLowerCase();
+                const url = resolved[rawK] || resolved[rawK.replace(/ /g, '_')];
+                if (url) photoByMember[mKey] = this._toThumbFandomUrl(url, 256);
+            }
+        }
+
+        // Fill any remaining members from MediaWiki pageimages (instant 256px fallback)
+        const q = mwPi?.query;
+        if (q?.pages) {
+            const backMap = new Map();
+            (q.normalized || []).forEach(n => {
+                if (n?.from && n?.to) backMap.set(String(n.to).toLowerCase(), String(n.from).toLowerCase());
+            });
+            (q.redirects || []).forEach(r => {
+                if (r?.from && r?.to) backMap.set(String(r.to).toLowerCase(), String(r.from).toLowerCase());
+            });
+            for (const pg of Object.values(q.pages)) {
+                const thumb = pg?.thumbnail?.source;
+                if (!thumb || /\b(logo|icon|flag)\b/i.test(thumb)) continue;
+                const tLow = String(pg.title || '').toLowerCase();
+                const orig1 = backMap.get(tLow) || tLow;
+                const orig2 = backMap.get(orig1) || orig1;
+                const mKey = aliasToMember.get(tLow) || aliasToMember.get(orig1) || aliasToMember.get(orig2);
+                if (mKey && !photoByMember[mKey]) {
+                    photoByMember[mKey] = thumb.replace('http://', 'https://');
+                }
+            }
+        }
+
+        return photoByMember;
     }
 
     _scoreSoloqAccount(acc, homeServer = 'EUW') {
@@ -4882,13 +5104,23 @@ class Scraper {
         const isApex = base >= 70000;
         const div = isApex ? 0 : (divWeights[String(acc?.division || '').toUpperCase().trim()] ?? (base > 0 ? 350 : 0));
         const lp = Math.max(0, Number(acc?.lp) || 0);
-        const homeBonus = (base > 0 && String(acc?.region || '').toUpperCase() === String(homeServer || '').toUpperCase()) ? 2500 : 0;
-        const playedBonus = ((Number(acc?.wins) || 0) + (Number(acc?.losses) || 0) > 0) ? 150 : 0;
+        const homeBonus = (base > 0 && String(acc?.region || '').toUpperCase() === String(homeServer || '').toUpperCase()) ? 4500 : 0;
+        const totalGames = (Number(acc?.wins) || 0) + (Number(acc?.losses) || 0);
+        const playedBonus = totalGames > 0 ? (4000 + Math.min(2000, totalGames * 15)) : 0;
         const latestActivity = Math.max(Number(acc?.lastGameTs) || 0, Number(acc?.rankUpdatedAt) || 0);
         const ageDays = latestActivity > 0 ? (Date.now() - latestActivity) / 86400000 : 999;
-        const recencyBonus = (base > 0 && ageDays <= 5) ? 650 : (base > 0 && ageDays <= 14 ? 250 : 0);
+        const recencyBonus = (base > 0 && ageDays <= 5) ? 2500 : (base > 0 && ageDays <= 14 ? 1200 : (base > 0 && ageDays <= 30 ? 450 : 0));
+        const stalenessPenalty = (latestActivity > 0 && ageDays > 120)
+            ? -65000
+            : (latestActivity > 0 && ageDays > 60 ? -35000 : 0);
+        const isOffRegion = Boolean(homeServer && String(acc?.region || '').toUpperCase() !== String(homeServer || '').toUpperCase());
+        const looksDecayedBootcamp = isOffRegion && (
+            (latestActivity > 0 && ageDays > 45)
+            || (totalGames === 0 && latestActivity === 0 && ['DIAMOND', 'EMERALD'].includes(tier) && lp === 75)
+        );
+        const bootcampPenalty = looksDecayedBootcamp ? -40000 : 0;
         const tagBonus = acc?.hasTag ? 100 : 0;
-        return base + div + lp + homeBonus + playedBonus + recencyBonus + tagBonus;
+        return base + div + lp + homeBonus + playedBonus + recencyBonus + stalenessPenalty + bootcampPenalty + tagBonus;
     }
 
     async _fetchLiveProAccounts(playerId, { wikiSlug = '', teamTokens = [], homeServer = 'EUW', playerCountry = '' } = {}) {
@@ -4939,17 +5171,43 @@ class Scraper {
                 const rawTierStr = String(a.tier || 'UNRANKED').trim();
                 const parts = rawTierStr.split(/\s+/);
                 const normRank = this.normalizeRankObj(parts[0], parts[1] || '', Number(a.lp) || 0, 0, 0);
-                const rawTs = Number(a.last_game_date) || 0;
-                const lastGameTs = rawTs > 0 && rawTs < 1e11 ? rawTs * 1000 : rawTs;
+                const rawDate = a.last_game_date;
+                let lastGameTs = 0;
+                if (typeof rawDate === 'number' && Number.isFinite(rawDate)) {
+                    lastGameTs = rawDate > 0 && rawDate < 1e11 ? rawDate * 1000 : rawDate;
+                } else if (typeof rawDate === 'string' && rawDate.trim()) {
+                    const asNum = Number(rawDate.trim());
+                    if (Number.isFinite(asNum) && asNum > 0) {
+                        lastGameTs = asNum < 1e11 ? asNum * 1000 : asNum;
+                    } else {
+                        const parsedDate = Date.parse(rawDate.trim());
+                        if (Number.isFinite(parsedDate)) lastGameTs = parsedDate;
+                    }
+                }
+                const deepPuuId = String(a.puu_id || a.puuid || '').trim() || null;
+                if (deepPuuId) {
+                    const deepPlat = this.toDeepPlatform(region);
+                    const fbKey = `${deepPlat}:${riotIdName.replace(/\s+/g, '').toLowerCase()}#${riotTag.toLowerCase()}`;
+                    this.proDeepPuuidFallback.set(fbKey, {
+                        puuid: deepPuuId,
+                        platformId: deepPlat,
+                        region,
+                        name: riotIdName,
+                        tag: riotTag,
+                        level: Number(a.level) || 0,
+                        iconId: Number(a.profile_id || a.profile_icon) || 29
+                    });
+                }
                 collected.push({
                     region,
                     riotId: `${riotIdName}#${riotTag}`,
                     hasTag: true,
+                    deepPuuId,
                     tier: normRank.tier,
                     division: normRank.division,
                     lp: normRank.lp,
-                    wins: 0,
-                    losses: 0,
+                    wins: Number(a.wins) || 0,
+                    losses: Number(a.losses) || 0,
                     lastGameTs,
                     rankUpdatedAt: 0,
                     source: 'DeepLoL'
@@ -5026,6 +5284,7 @@ class Scraper {
                     region,
                     riotId: raw.riotId,
                     hasTag: Boolean(raw.hasTag ?? String(raw.riotId).includes('#')),
+                    deepPuuId: raw.deepPuuId || null,
                     tier: raw.tier || 'UNRANKED',
                     division: raw.division || '',
                     lp: Number(raw.lp) || 0,
@@ -5040,6 +5299,9 @@ class Scraper {
                 const incomingMixed = raw.riotId !== raw.riotId.toLowerCase();
                 if ((raw.source === 'LoLPros' || raw.source === 'Leaguepedia') && existingLower && incomingMixed) {
                     existing.riotId = raw.riotId;
+                }
+                if (!existing.deepPuuId && raw.deepPuuId) {
+                    existing.deepPuuId = raw.deepPuuId;
                 }
                 if (existing.tier === 'UNRANKED' && raw.tier && raw.tier !== 'UNRANKED') {
                     existing.tier = raw.tier;
@@ -5063,6 +5325,16 @@ class Scraper {
         if (hasActiveOrRanked) {
             list = list.filter(a => a.tier !== 'UNRANKED' || a.lp > 0 || (a.wins + a.losses) > 0);
         }
+        // Drop archived/dead accounts (>150 days inactive) when fresh active accounts exist
+        const nowTs = Date.now();
+        const freshAccounts = list.filter(a => {
+            const latest = Math.max(Number(a.lastGameTs) || 0, Number(a.rankUpdatedAt) || 0);
+            if (latest > 0 && (nowTs - latest) > 150 * 86400000) return false;
+            return true;
+        });
+        if (freshAccounts.length > 0) {
+            list = freshAccounts;
+        }
 
         list.sort((a, b) => this._scoreSoloqAccount(b, homeServer) - this._scoreSoloqAccount(a, homeServer));
         return {
@@ -5077,28 +5349,38 @@ class Scraper {
         const rawCode = String(teamInfo?.name && teamInfo.name.length <= 6 ? teamInfo.name : '').trim();
         if (!rawName && !rawSlug) return null;
 
-        const cacheKey = `esports_team_profile_v10_${(rawSlug || rawName).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+        const cacheKey = `esports_team_profile_v12_${(rawSlug || rawName).toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
         const cached = this.getCachedData(cacheKey, 900 * 1000);
-        if (cached) return cached;
+        if (cached) {
+            if (Array.isArray(cached.roster)) {
+                for (const pl of cached.roster) {
+                    for (const acc of (pl?.soloqAccounts || [])) {
+                        if (acc?.deepPuuId && acc?.riotId && acc.riotId.includes('#')) {
+                            const [rn, rt] = acc.riotId.split('#');
+                            const reg = this.normalizeRegion(acc.region || cached.homeServer || 'EUW');
+                            const plat = this.toDeepPlatform(reg);
+                            const fbKey = `${plat}:${rn.replace(/\s+/g, '').toLowerCase()}#${rt.toLowerCase()}`;
+                            if (!this.proDeepPuuidFallback.has(fbKey)) {
+                                this.proDeepPuuidFallback.set(fbKey, { puuid: acc.deepPuuId, platformId: plat, region: reg, name: rn, tag: rt, level: 0, iconId: 29 });
+                            }
+                        }
+                    }
+                }
+            }
+            return cached;
+        }
 
-        const { leagueLogos, teamLogos } = await this.getEsportsAssetIndexes();
         const lpHeaders = { 'User-Agent': 'OracleDesktopApp/1.0' };
-        if (!this._lpQueue) this._lpQueue = Promise.resolve();
-        const fetchLpSafe = (url) => {
-            const next = this._lpQueue.then(async () => {
-                const res = await this.fetchJson(url, { headers: lpHeaders }, 7500).catch(() => null);
-                await new Promise(r => setTimeout(r, 220));
-                if (res && !res.error) return res;
-                return null;
-            });
-            this._lpQueue = next.catch(() => null);
-            return next;
+        const fetchLpFast = async (url) => {
+            let res = await this.fetchJson(url, { headers: lpHeaders }, 7000).catch((e) => ({ _err: e?.message || 'err' }));
+            if (res?._err && String(res._err).includes('429')) {
+                await new Promise(r => setTimeout(r, 450));
+                res = await this.fetchJson(url, { headers: lpHeaders }, 7000).catch(() => null);
+            }
+            if (res && !res._err && !res.error) return res;
+            return null;
         };
-        const apiHeaders = {
-            'x-api-key': '0TvQnueqKa5mxJntVWt0w4LpLfEkrV1Ta8rQBb9Z',
-            Origin: 'https://lolesports.com',
-            Referer: 'https://lolesports.com/'
-        };
+        const apiHeaders = await this.getLoLEsportsHeaders();
 
         const slugCandidates = [...new Set([
             rawSlug,
@@ -5165,24 +5447,27 @@ class Scraper {
         };
 
         const pageCandidates = [...new Set([
-            ...(leagueHint === 'LPL' ? [`${cleanedFull}.CN`, `${spacedFull}.CN`] : []),
-            cleanedFull,
-            cleanedNoEsports,
+            ...(leagueHint === 'LPL' ? [`${spacedFull}.CN`, `${cleanedFull}.CN`] : []),
             spacedFull,
             teamInfo?.fullName,
             rawName,
+            cleanedNoEsports,
+            cleanedFull,
             teamInfo?.name
         ].filter(Boolean))];
 
-        const [esportsTeam, wikiParse] = await Promise.all([
-            (async () => {
-                for (const s of slugCandidates) {
-                    const data = await this.fetchJson(`https://esports-api.lolesports.com/persisted/gw/getTeams?hl=en-GB&id=${encodeURIComponent(s)}`, { headers: apiHeaders }, 6500).catch(() => null);
-                    const tm = data?.data?.teams?.[0];
-                    if (tm && (tm.players?.length || tm.name)) return tm;
-                }
-                return null;
-            })(),
+        const [assetsIdx, esportsTeam, wikiParse] = await Promise.all([
+            this.getEsportsAssetIndexes(),
+            apiHeaders
+                ? (async () => {
+                    for (const s of slugCandidates) {
+                        const data = await this.fetchJson(`https://esports-api.lolesports.com/persisted/gw/getTeams?hl=en-GB&id=${encodeURIComponent(s)}`, { headers: apiHeaders }, 5500).catch(() => null);
+                        const tm = data?.data?.teams?.[0];
+                        if (tm && (tm.players?.length || tm.name)) return tm;
+                    }
+                    return null;
+                })()
+                : Promise.resolve(null),
             (async () => {
                 for (const pg of pageCandidates) {
                     const valid = await parseValidWikiTeamPage(pg);
@@ -5191,6 +5476,7 @@ class Scraper {
                 return null;
             })()
         ]);
+        const { leagueLogos, teamLogos } = assetsIdx || { leagueLogos: {}, teamLogos: {} };
 
         let parsedPage = wikiParse;
         if (!parsedPage && esportsTeam?.name) {
@@ -5304,12 +5590,14 @@ class Scraper {
             }
         });
 
-        // 2. Fetch at most 2 lightweight Cargo queries sequentially (Players for SoloQ IDs, MatchSchedule for series scores)
+        // 2. Fetch Players + MatchSchedule Cargo in parallel (no artificial sleep)
         const sqlTeamNames = [...new Set([canonicalName, displayName, rawName].filter(Boolean))];
         const teamOrList = (col) => sqlTeamNames.map(n => `${col}="${n.replace(/"/g, '')}"`).join(' OR ');
 
-        const lpPlayersRes = await fetchLpSafe(`https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=25&tables=Players&fields=ID,Name,NativeName,Country,Age,Role,Team,SoloqueueIds,Image,IsSubstitute,Residency&where=${encodeURIComponent(teamOrList('Team'))}`);
-        const lpMatchesRes = await fetchLpSafe(`https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=25&tables=MatchSchedule&fields=Team1,Team2,Team1Score,Team2Score,Winner,DateTime_UTC,OverviewPage,ShownName,BestOf&where=${encodeURIComponent(`(${teamOrList('Team1')} OR ${teamOrList('Team2')}) AND Winner IS NOT NULL`)}&order_by=${encodeURIComponent('DateTime_UTC DESC')}`);
+        const [lpPlayersRes, lpMatchesRes] = await Promise.all([
+            fetchLpFast(`https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=25&tables=Players&fields=ID,Name,NativeName,Country,Age,Role,Team,SoloqueueIds,Image,IsSubstitute,Residency&where=${encodeURIComponent(teamOrList('Team'))}`),
+            fetchLpFast(`https://lol.fandom.com/api.php?action=cargoquery&format=json&limit=25&tables=MatchSchedule&fields=Team1,Team2,Team1Score,Team2Score,Winner,DateTime_UTC,OverviewPage,ShownName,BestOf&where=${encodeURIComponent(`(${teamOrList('Team1')} OR ${teamOrList('Team2')}) AND Winner IS NOT NULL`)}&order_by=${encodeURIComponent('DateTime_UTC DESC')}`)
+        ]);
 
         // Fallback if MatchSchedule Cargo hit rate-limit: parse `<Team>/Match_History` (0 Cargo quota!)
         const htmlMatchRows = [];
@@ -5476,25 +5764,35 @@ class Scraper {
             addRosterEntry(pid, lp, officialById[pid.toLowerCase()] || {}, {});
         });
 
-        // 3. Enrich every active roster player in parallel from live pro SoloQ trackers (DeepLoL Pro + LoLPros + wiki parse fallback)
+        // 3. Enrich roster SoloQ accounts AND fetch pro player/staff portraits IN PARALLEL
         const teamTokens = [...new Set([canonicalName, displayName, rawName, shortCode, rawCode, esportsTeam?.name, esportsTeam?.code].filter(Boolean))];
-        await Promise.all(roster.map(async (player) => {
-            const liveAccounts = await this._fetchLiveProAccounts(player.id, {
-                wikiSlug: player.wikiSlug || '',
-                teamTokens,
-                homeServer,
-                playerCountry: player.country || ''
-            }).catch(() => []);
-            const legacyAccounts = Array.isArray(player.soloqAccounts)
-                ? player.soloqAccounts.filter(a => a?.hasTag).map(a => ({ ...a, source: 'Leaguepedia' }))
-                : [];
-            const { accounts, primary } = this._mergePlayerSoloqAccounts([...liveAccounts, ...legacyAccounts], homeServer);
-            if (accounts.length > 0) {
-                player.soloqAccounts = accounts;
-                player.primarySoloq = primary;
-                player.searchFallback = { name: primary?.riotId || player.id, region: primary?.region || homeServer };
-            }
-        }));
+        const [proPhotoMap] = await Promise.all([
+            this._fetchProPlayerPhotos([...roster, ...staff], shortCode).catch(() => ({})),
+            Promise.all(roster.map(async (player) => {
+                const liveAccounts = await this._fetchLiveProAccounts(player.id, {
+                    wikiSlug: player.wikiSlug || '',
+                    teamTokens,
+                    homeServer,
+                    playerCountry: player.country || ''
+                }).catch(() => []);
+                const legacyAccounts = Array.isArray(player.soloqAccounts)
+                    ? player.soloqAccounts.filter(a => a?.hasTag).map(a => ({ ...a, source: 'Leaguepedia' }))
+                    : [];
+                const { accounts, primary } = this._mergePlayerSoloqAccounts([...liveAccounts, ...legacyAccounts], homeServer);
+                if (accounts.length > 0) {
+                    player.soloqAccounts = accounts;
+                    player.primarySoloq = primary;
+                    player.searchFallback = { name: primary?.riotId || player.id, region: primary?.region || homeServer };
+                }
+            }))
+        ]);
+
+        // Attach crisp 2025/2026 pro portraits (preferring Leaguepedia PlayerImages current jersey -> existing -> pageimages fallback)
+        for (const m of [...roster, ...staff]) {
+            const pUrl = proPhotoMap[String(m.id || '').toLowerCase()];
+            if (pUrl) m.image = pUrl;
+            else if (m.image) m.image = this._toThumbFandomUrl(m.image, 256);
+        }
 
         roster.sort((a, b) => {
             if (a.isSubstitute !== b.isSubstitute) return a.isSubstitute ? 1 : -1;

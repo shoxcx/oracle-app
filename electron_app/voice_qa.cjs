@@ -1,3 +1,34 @@
+const fs = require('fs');
+const path = require('path');
+
+function getVoiceQaDiskCachePath() {
+    try {
+        const { app } = require('electron');
+        if (app && typeof app.getPath === 'function') {
+            return path.join(app.getPath('userData'), 'voice_qa_ddragon_cache.json');
+        }
+    } catch { }
+    return path.join(__dirname, 'voice_qa_ddragon_cache.json');
+}
+
+function readVoiceQaDiskCache() {
+    try {
+        const p = getVoiceQaDiskCachePath();
+        if (fs.existsSync(p)) {
+            return JSON.parse(fs.readFileSync(p, 'utf8'));
+        }
+    } catch { }
+    return null;
+}
+
+function writeVoiceQaDiskCache(partial) {
+    try {
+        const p = getVoiceQaDiskCachePath();
+        const prev = readVoiceQaDiskCache() || {};
+        fs.writeFileSync(p, JSON.stringify({ ...prev, ...partial, updatedAt: Date.now() }), 'utf8');
+    } catch { }
+}
+
 function resolveDDragonVersion(scraper) {
     return scraper?.ddVersion || scraper?.version || '16.23.1';
 }
@@ -597,6 +628,13 @@ async function getChampionFullData(scraper) {
     if (json?.data) {
         championFullCache = json.data;
         championFullFetchedAt = now;
+        writeVoiceQaDiskCache({ championFull: json.data });
+    } else if (!championFullCache) {
+        const disk = readVoiceQaDiskCache();
+        if (disk?.championFull && Object.keys(disk.championFull).length > 0) {
+            championFullCache = disk.championFull;
+            championFullFetchedAt = now - 3000 * 1000;
+        }
     }
     return championFullCache || {};
 }
@@ -631,6 +669,13 @@ async function getFrenchItemAndRuneMaps(scraper) {
 
     if (Object.keys(itemMap).length > 0) frItemMapCache = itemMap;
     if (Object.keys(runeMap).length > 0) frRuneMapCache = runeMap;
+    if (Object.keys(itemMap).length > 0 || Object.keys(runeMap).length > 0) {
+        writeVoiceQaDiskCache({ itemMap: frItemMapCache || {}, runeMap: frRuneMapCache || {} });
+    } else if (!frItemMapCache || !frRuneMapCache) {
+        const disk = readVoiceQaDiskCache();
+        if (disk?.itemMap) frItemMapCache = disk.itemMap;
+        if (disk?.runeMap) frRuneMapCache = disk.runeMap;
+    }
     frDictFetchedAt = now;
     return { itemMap: frItemMapCache || {}, runeMap: frRuneMapCache || {} };
 }
@@ -1478,8 +1523,8 @@ function resolveVoicePreset(settings = {}) {
     return 'fr-FR-DeniseNeural';
 }
 
-function resetPersistentEdgeClient() {
-    if (persistentEdge.client) {
+function resetPersistentEdgeClient(expectedClient = null) {
+    if (persistentEdge.client && (!expectedClient || persistentEdge.client === expectedClient)) {
         try { persistentEdge.client.close(); } catch { }
         persistentEdge.client = null;
         persistentEdge.voiceName = null;
@@ -1493,7 +1538,7 @@ async function getEdgeClient(voiceName, forceNew = false) {
     const wsOpen = persistentEdge.client?._ws?.readyState === 1;
     if (forceNew || !persistentEdge.client || persistentEdge.voiceName !== voiceName || !wsOpen || stale) {
         resetPersistentEdgeClient();
-        const client = new MsEdgeTTS({ connectionTimeoutMs: 2500, synthesisTimeoutMs: 5500 });
+        const client = new MsEdgeTTS({ connectionTimeoutMs: 4000, synthesisTimeoutMs: 7500 });
         await client.setMetadata(voiceName, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
         persistentEdge.client = client;
         persistentEdge.voiceName = voiceName;
@@ -1517,11 +1562,12 @@ async function streamWithEdgeClient(client, cleanText) {
 
 async function synthesizeEdgeNeuralMp3(cleanText, voiceName = 'fr-FR-DeniseNeural') {
     const hadCachedClient = Boolean(persistentEdge.client);
+    let activeClient = null;
     try {
-        const client = await getEdgeClient(voiceName, false);
-        return await streamWithEdgeClient(client, cleanText);
+        activeClient = await getEdgeClient(voiceName, false);
+        return await streamWithEdgeClient(activeClient, cleanText);
     } catch (err) {
-        resetPersistentEdgeClient();
+        resetPersistentEdgeClient(activeClient);
         const isTimeout = /timed out/i.test(err?.message || '');
         if (!hadCachedClient || isTimeout) throw err;
         // One quick reconnect only when a previously open socket dropped fast
@@ -1605,8 +1651,10 @@ async function streamFrenchSpeechMp3(rawText, settings = {}, { onChunk, isCancel
     if (!clean) return { ok: false, error: 'Texte vide' };
     const voiceName = resolveVoicePreset(settings);
 
+    let activeClient = null;
     const runStream = async (forceNew) => {
         const client = await getEdgeClient(voiceName, forceNew);
+        activeClient = client;
         const { audioStream } = client.toStream(clean);
         let total = 0;
         for await (const chunk of audioStream) {
@@ -1627,7 +1675,7 @@ async function streamFrenchSpeechMp3(rawText, settings = {}, { onChunk, isCancel
     try {
         return await runStream(false);
     } catch (err) {
-        resetPersistentEdgeClient();
+        resetPersistentEdgeClient(activeClient);
         if (!hadCached || /timed out/i.test(err?.message || '')) throw err;
         return await runStream(true);
     }

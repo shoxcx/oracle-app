@@ -417,12 +417,20 @@ let voiceSttProcess = null;
 let voiceSttReady = false;
 let voiceSttEngine = null;
 let voiceSttError = null;
+let voiceSttRestartCount = 0;
+let voiceSttRestartTimer = null;
 const pendingSttJobs = new Map();
 
 function stopVoiceSttWorker() {
+    if (voiceSttRestartTimer) {
+        clearTimeout(voiceSttRestartTimer);
+        voiceSttRestartTimer = null;
+    }
+    voiceSttRestartCount = 0;
     if (voiceSttProcess) {
-        try { voiceSttProcess.kill(); } catch { }
+        const procToKill = voiceSttProcess;
         voiceSttProcess = null;
+        try { procToKill.kill(); } catch { }
     }
     voiceSttReady = false;
     voiceSttEngine = null;
@@ -450,15 +458,9 @@ function ensureVoiceSttWorker() {
             voiceSttReady = true;
             voiceSttEngine = msg.engine || 'whisper';
             voiceSttError = null;
+            voiceSttRestartCount = 0;
             if (voiceWindow && !voiceWindow.isDestroyed()) {
                 try { voiceWindow.webContents.send('voice:stt-ready', { engine: voiceSttEngine }); } catch { }
-            }
-            if (voiceSttEngine === 'sherpa') {
-                getVoiceChampionNames(scraper).then((championNames) => {
-                    if (Array.isArray(championNames) && championNames.length && voiceSttProcess === proc) {
-                        try { proc.postMessage({ type: 'update_hotwords', cacheDir, championNames }); } catch { }
-                    }
-                }).catch(() => { });
             }
             return;
         }
@@ -489,8 +491,9 @@ function ensureVoiceSttWorker() {
         }
     });
 
-    proc.on('exit', () => {
-        if (voiceSttProcess === proc) {
+    proc.on('exit', (code) => {
+        const wasActive = voiceSttProcess === proc;
+        if (wasActive) {
             voiceSttProcess = null;
             voiceSttReady = false;
             voiceSttEngine = null;
@@ -500,6 +503,23 @@ function ensureVoiceSttWorker() {
             pending.resolve({ ok: false, error: 'STT process exited' });
         }
         pendingSttJobs.clear();
+
+        if (wasActive && !isAppQuitting && voiceWindow && !voiceWindow.isDestroyed()) {
+            console.warn(`[VoiceSTT] Worker exited unexpectedly (code=${code}); restart attempt ${voiceSttRestartCount + 1}/3`);
+            if (voiceSttRestartCount < 3) {
+                voiceSttRestartCount += 1;
+                if (voiceSttRestartTimer) clearTimeout(voiceSttRestartTimer);
+                voiceSttRestartTimer = setTimeout(() => {
+                    voiceSttRestartTimer = null;
+                    if (!isAppQuitting && voiceWindow && !voiceWindow.isDestroyed() && !voiceSttProcess) {
+                        ensureVoiceSttWorker();
+                    }
+                }, 1500);
+            } else {
+                voiceSttError = `STT worker crashed (${code})`;
+                try { voiceWindow.webContents.send('voice:stt-error', voiceSttError); } catch { }
+            }
+        }
     });
 
     proc.postMessage({ type: 'init', cacheDir });
@@ -527,7 +547,9 @@ ipcMain.on('voice:stt-stream-chunk', (_e, payload) => {
                 ? Buffer.from(audioBytes.buffer, audioBytes.byteOffset, audioBytes.byteLength)
                 : Buffer.from(audioBytes));
         voiceSttProcess.postMessage({ type: 'stream_audio', audioBytes: u8 });
-    } catch { }
+    } catch (err) {
+        console.warn('[VoiceSTT] stream chunk relay failed:', err?.message || err);
+    }
 });
 
 ipcMain.on('voice:stt-stream-reset', () => {
@@ -1009,6 +1031,21 @@ ipcMain.on('voice:drag-end', () => {
 
 let overlayHitTestInterval = null;
 let lastHitTestCursorKey = '';
+const overlayBoundsCache = new Map();
+function getCachedOverlayBounds(win) {
+    let b = overlayBoundsCache.get(win.id);
+    if (!b) {
+        b = win.getBounds();
+        overlayBoundsCache.set(win.id, b);
+        const refresh = () => {
+            if (!win.isDestroyed()) overlayBoundsCache.set(win.id, win.getBounds());
+        };
+        win.on('moved', refresh);
+        win.on('resized', refresh);
+        win.once('closed', () => overlayBoundsCache.delete(win.id));
+    }
+    return b;
+}
 function startOverlayHitTestLoop() {
     if (overlayHitTestInterval) return;
     overlayHitTestInterval = setInterval(() => {
@@ -1031,7 +1068,7 @@ function startOverlayHitTestLoop() {
                 if (lastIgnoreStateByWinId.get(win.id) !== false) applyWindowIgnoreMouse(win, false);
                 continue;
             }
-            const b = win.getBounds();
+            const b = getCachedOverlayBounds(win);
             const lx = pt.x - b.x;
             const ly = pt.y - b.y;
             const inWindow = lx >= 0 && ly >= 0 && lx <= b.width && ly <= b.height;
@@ -1052,7 +1089,7 @@ function startOverlayHitTestLoop() {
                 applyWindowIgnoreMouse(win, nextIgnore, { forward: true });
             }
         }
-    }, 85);
+    }, 180);
 }
 
 ipcMain.handle('window:set-ignore-mouse-events', (event, ignore, options) => {
@@ -1136,8 +1173,8 @@ ipcMain.handle('scraper:autocomplete-summoners', async (_, query, region) => {
 ipcMain.handle('lcu:search-summoner', async (_, name, region, skipLcu, puuid, skipScraper) => {
     let effectiveRegion = region;
     if (puuid && String(puuid).startsWith('ext~')) {
-        const extReg = String(puuid).split('~')[2];
-        if (extReg) effectiveRegion = extReg;
+        const parsedExt = scraper.parseExtPuuid(puuid, region);
+        if (parsedExt.region) effectiveRegion = parsedExt.region;
     }
     console.log(`[IPC] search-summoner: name=${name}, region=${effectiveRegion}, skip=${skipLcu}, puuid=${puuid}, skipScraper=${skipScraper}`);
     if (!skipLcu) {
@@ -2184,6 +2221,8 @@ function startActiveWindowTracker() {
                     lcu.setClientDetected(true);
                 } else if (trimmed === 'CLIENT|0') {
                     lcu.setClientDetected(false);
+                } else if (trimmed.startsWith('LOCKFILE|')) {
+                    lcu.setLockfileHint(trimmed.slice(9));
                 } else if (trimmed === 'KEY|LOADING' || trimmed === 'KEY|B') {
                     handleToggleLoadingOverlay();
                 } else if (trimmed === 'KEY|WINRATE') {
@@ -2260,12 +2299,15 @@ function startActiveWindowTracker() {
                         if (!isVisible) {
                             loadingWindow.showInactive();
                             loadingWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+                            try { loadingWindow.webContents.send('overlay:visibility-changed', true); } catch { }
                         }
                     } else if (isVisible) {
                         loadingWindow.hide();
+                        try { loadingWindow.webContents.send('overlay:visibility-changed', false); } catch { }
                     }
                 } else if (isVisible) {
                     loadingWindow.hide();
+                    try { loadingWindow.webContents.send('overlay:visibility-changed', false); } catch { }
                 }
             }
 
@@ -2276,12 +2318,15 @@ function startActiveWindowTracker() {
                         if (!isVisible) {
                             ingameWindow.showInactive();
                             ingameWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+                            try { ingameWindow.webContents.send('overlay:visibility-changed', true); } catch { }
                         }
                     } else if (!shouldShow && isVisible) {
                         ingameWindow.hide();
+                        try { ingameWindow.webContents.send('overlay:visibility-changed', false); } catch { }
                     }
                 } else if (isVisible) {
                     ingameWindow.hide();
+                    try { ingameWindow.webContents.send('overlay:visibility-changed', false); } catch { }
                 }
             }
 
@@ -2303,19 +2348,22 @@ function startActiveWindowTracker() {
         console.error('Failed to init active tracker', err);
     }
 
-    // --- AUTO SHOW ON LOL START ---
-    setInterval(async () => {
-        const settings = getSettings();
-        if (settings.autoShowOnLolStart === false) return;
-        if (!mainWindow || mainWindow.isVisible() || isAppQuitting) return;
+    // --- AUTO SHOW ON LOL START (singleton interval so restarts of tracker never leak timers) ---
+    if (!global.__oracleAutoShowInterval) {
+        global.__oracleAutoShowInterval = setInterval(async () => {
+            const settings = getSettings();
+            if (settings.autoShowOnLolStart === false) return;
+            if (!mainWindow || mainWindow.isVisible() || isAppQuitting) return;
+            if (!lcu.credentials && !lcu.clientProcessHint) return;
 
-        const isLcuConnected = Boolean(lcu.credentials) || await lcu.connect();
-        if (isLcuConnected && mainWindow && !mainWindow.isVisible() && !isAppQuitting) {
-            console.log("[Main] LoL detected and app hidden. Showing app...");
-            mainWindow.show();
-            mainWindow.focus();
-        }
-    }, 5000);
+            const isLcuConnected = Boolean(lcu.credentials) || await lcu.connect();
+            if (isLcuConnected && mainWindow && !mainWindow.isVisible() && !isAppQuitting) {
+                console.log("[Main] LoL detected and app hidden. Showing app...");
+                mainWindow.show();
+                mainWindow.focus();
+            }
+        }, 5000);
+    }
 }
 
 setInterval(monitorSocialLoop, 8000);

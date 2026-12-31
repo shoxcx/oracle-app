@@ -39,6 +39,7 @@ let sherpaInitPromise = null;
 let sherpaLoadFailed = false;
 let activeStream = null;
 let activeSpeech = false;
+let activeSpeechChunks = [];
 let preRollRing = [];
 let vadLeftover = new Float32Array(0);
 let lastPartialEmitAt = 0;
@@ -47,6 +48,8 @@ let currentChampionNames = [];
 
 let baseTranscriber = null;
 let baseLoadPromise = null;
+let smallTranscriber = null;
+let smallLoadPromise = null;
 let tinyTranscriber = null;
 let tinyLoadPromise = null;
 
@@ -142,8 +145,10 @@ function writeHotwordsFile(modelDir, extraChamps = []) {
     return hotwordsPath;
 }
 
-function createSherpaRecognizer(sherpa, modelDir, hotwordsPath) {
-    const cfg = {
+function createSherpaRecognizer(sherpa, modelDir) {
+    // numThreads: 1 avoids ONNX Runtime thread-pool spin-wait (~3x less CPU than numThreads: 2).
+    // greedy_search avoids BPE standalone-space hotword corruption while Whisper handles high-accuracy LoL Q&A.
+    return new sherpa.OnlineRecognizer({
         featConfig: { sampleRate: 16000, featureDim: 80 },
         modelConfig: {
             transducer: {
@@ -152,20 +157,15 @@ function createSherpaRecognizer(sherpa, modelDir, hotwordsPath) {
                 joiner: path.join(modelDir, 'joiner.onnx')
             },
             tokens: path.join(modelDir, 'tokens.txt'),
-            numThreads: 2,
+            numThreads: 1,
             provider: 'cpu',
             debug: 0,
             modelType: 'zipformer2'
         },
-        decodingMethod: hotwordsPath ? 'modified_beam_search' : 'greedy_search',
+        decodingMethod: 'greedy_search',
         maxActivePaths: 4,
         enableEndpoint: 0
-    };
-    if (hotwordsPath && fs.existsSync(hotwordsPath)) {
-        cfg.hotwordsFile = hotwordsPath;
-        cfg.hotwordsScore = 1.0;
-    }
-    return new sherpa.OnlineRecognizer(cfg);
+    });
 }
 
 async function ensureSherpaEngine(cacheDir) {
@@ -192,14 +192,13 @@ async function ensureSherpaEngine(cacheDir) {
                 downloadFileAtomic(SILERO_VAD_URL, vadPath)
             ]);
 
-            const hotwordsPath = writeHotwordsFile(modelDir, currentChampionNames);
-            sherpaRecognizer = createSherpaRecognizer(sherpa, modelDir, hotwordsPath);
+            sherpaRecognizer = createSherpaRecognizer(sherpa, modelDir);
             sherpaVad = new sherpa.Vad({
                 sileroVad: {
                     model: vadPath,
-                    threshold: 0.42,
-                    minSilenceDuration: 0.22,
-                    minSpeechDuration: 0.10,
+                    threshold: 0.30,
+                    minSilenceDuration: 0.55,
+                    minSpeechDuration: 0.12,
                     windowSize: 512,
                     maxSpeechDuration: 9.5
                 },
@@ -209,7 +208,7 @@ async function ensureSherpaEngine(cacheDir) {
                 debug: 0
             }, 30);
 
-            console.log('[VoiceSTT] Sherpa-ONNX Kroko-FR + Silero VAD ready');
+            console.log('[VoiceSTT] Sherpa-ONNX Kroko-FR (1t greedy) + Silero VAD ready');
             return { recognizer: sherpaRecognizer, vad: sherpaVad };
         } catch (err) {
             console.warn('[VoiceSTT] Sherpa-ONNX init unavailable, falling back:', err?.message || err);
@@ -226,6 +225,7 @@ function resetStreamingState() {
     }
     activeStream = null;
     activeSpeech = false;
+    activeSpeechChunks = [];
     preRollRing = [];
     vadLeftover = new Float32Array(0);
     lastPartialEmitAt = 0;
@@ -368,8 +368,8 @@ async function loadWhisperModel(modelName, cacheDir) {
     env.allowLocalModels = true;
     const pipe = await pipeline('automatic-speech-recognition', modelName, {
         quantized: true,
-        // Cap ONNX thread pool to 2 threads so fallback Whisper never spikes CPU across all cores
-        session_options: { intraOpNumThreads: 2, interOpNumThreads: 1 }
+        // Cap ONNX thread pool to 1 thread to prevent ORT spin-wait CPU spikes
+        session_options: { intraOpNumThreads: 1, interOpNumThreads: 1 }
     });
     pipe._oraclePrompt = buildWhisperPromptConfig(pipe);
     return pipe;
@@ -382,6 +382,15 @@ async function ensureBaseModel(cacheDir) {
         .then((p) => { baseTranscriber = p; return p; })
         .catch((err) => { baseLoadPromise = null; throw err; });
     return baseLoadPromise;
+}
+
+async function ensureSmallModel(cacheDir) {
+    if (smallTranscriber) return smallTranscriber;
+    if (smallLoadPromise) return smallLoadPromise;
+    smallLoadPromise = loadWhisperModel('Xenova/whisper-small', cacheDir)
+        .then((p) => { smallTranscriber = p; return p; })
+        .catch((err) => { smallLoadPromise = null; throw err; });
+    return smallLoadPromise;
 }
 
 async function ensureTinyModel(cacheDir) {
@@ -433,7 +442,21 @@ function decodeAudioBytes(msg) {
     return msg.audio instanceof Float32Array ? msg.audio : new Float32Array(msg.audio);
 }
 
-const STREAM_TAIL_PAD = new Float32Array(13600);
+const STREAM_HEAD_PAD = new Float32Array(4800);
+const STREAM_TAIL_PAD = new Float32Array(18000);
+
+function concatChunks(chunks) {
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    if (total === 0) return new Float32Array(0);
+    const out = new Float32Array(total);
+    let off = 0;
+    for (const c of chunks) {
+        out.set(c, off);
+        off += c.length;
+    }
+    return out;
+}
 
 function handleStreamChunk(chunkFloat32) {
     if (!sherpaVad || !sherpaRecognizer) return;
@@ -452,8 +475,13 @@ function handleStreamChunk(chunkFloat32) {
             lastPartialText = '';
             lastPartialEmitAt = 0;
             activeStream = sherpaRecognizer.createStream();
+            activeSpeechChunks = [];
+            if (preRollRing.length < 6) {
+                activeStream.acceptWaveform({ sampleRate: 16000, samples: STREAM_HEAD_PAD });
+            }
             for (const pr of preRollRing) {
                 activeStream.acceptWaveform({ sampleRate: 16000, samples: pr });
+                activeSpeechChunks.push(pr);
             }
             preRollRing = [];
             process.parentPort.postMessage({ type: 'vad', active: true });
@@ -461,11 +489,12 @@ function handleStreamChunk(chunkFloat32) {
 
         if (activeSpeech && activeStream) {
             activeStream.acceptWaveform({ sampleRate: 16000, samples: winCopy });
+            if (activeSpeechChunks.length < 320) activeSpeechChunks.push(winCopy);
             while (sherpaRecognizer.isReady(activeStream)) {
                 sherpaRecognizer.decode(activeStream);
             }
             const now = Date.now();
-            if (now - lastPartialEmitAt >= 120) {
+            if (now - lastPartialEmitAt >= 140) {
                 lastPartialEmitAt = now;
                 const partial = String(sherpaRecognizer.getResult(activeStream)?.text || '').trim();
                 if (partial && partial !== lastPartialText) {
@@ -479,7 +508,9 @@ function handleStreamChunk(chunkFloat32) {
         }
 
         while (!sherpaVad.isEmpty()) {
-            const seg = sherpaVad.front();
+            // Pass false to front() and copy samples BEFORE pop() to avoid C++ external-buffer use-after-free
+            const seg = sherpaVad.front(false);
+            const segCopy = seg?.samples?.length ? new Float32Array(seg.samples) : null;
             sherpaVad.pop();
             let finalText = '';
             if (activeStream) {
@@ -492,16 +523,26 @@ function handleStreamChunk(chunkFloat32) {
                     sherpaRecognizer.decode(activeStream);
                 }
                 finalText = String(sherpaRecognizer.getResult(activeStream)?.text || '').trim();
-            } else if (seg?.samples?.length) {
-                finalText = transcribeWithSherpaOneShot(sherpaRecognizer, seg.samples);
+            } else if (segCopy && segCopy.length) {
+                finalText = transcribeWithSherpaOneShot(sherpaRecognizer, segCopy);
             }
+            const capturedAudio = activeSpeechChunks.length > 0 ? concatChunks(activeSpeechChunks) : segCopy;
             activeStream = null;
             activeSpeech = false;
+            activeSpeechChunks = [];
             lastPartialText = '';
             if (process.parentPort) {
                 process.parentPort.postMessage({ type: 'vad', active: false });
-                if (finalText) {
-                    process.parentPort.postMessage({ type: 'final', text: finalText });
+                if (finalText || (capturedAudio && capturedAudio.length >= 4400)) {
+                    const audioBytes = capturedAudio && capturedAudio.length
+                        ? Buffer.from(capturedAudio.buffer, capturedAudio.byteOffset, capturedAudio.byteLength)
+                        : null;
+                    process.parentPort.postMessage({
+                        type: 'final',
+                        text: finalText,
+                        audioBytes,
+                        durationMs: capturedAudio ? Math.round((capturedAudio.length / 16000) * 1000) : 0
+                    });
                 }
             }
         }
@@ -530,17 +571,8 @@ if (process.parentPort) {
         }
 
         if (msg.type === 'update_hotwords' && Array.isArray(msg.championNames) && msg.championNames.length) {
-            try {
-                currentChampionNames = msg.championNames;
-                const sherpa = resolveSherpaPkg();
-                const modelDir = path.join(getSherpaDir(msg.cacheDir), 'fr-kroko');
-                if (sherpa && sherpaRecognizer && fs.existsSync(path.join(modelDir, 'tokens.txt'))) {
-                    const hwPath = writeHotwordsFile(modelDir, currentChampionNames);
-                    if (hwPath) {
-                        sherpaRecognizer = createSherpaRecognizer(sherpa, modelDir, hwPath);
-                    }
-                }
-            } catch { }
+            // Keep champion list in memory only; never hot-swap Sherpa recognizer mid-stream (prevents native C++ crash & duplicate 70MB model)
+            currentChampionNames = msg.championNames;
             return;
         }
 
@@ -555,7 +587,9 @@ if (process.parentPort) {
                 if (sherpaVad && sherpaRecognizer) {
                     handleStreamChunk(chunk);
                 }
-            } catch { }
+            } catch (err) {
+                console.error('[VoiceSTT] stream_audio error:', err?.message || err);
+            }
             return;
         }
 
@@ -563,21 +597,33 @@ if (process.parentPort) {
             try {
                 const mode = ['stop', 'wake', 'question', 'question_hq'].includes(msg.mode) ? msg.mode : 'question';
                 const raw = decodeAudioBytes(msg);
+                // Use Whisper + LoL French prompt for question/wake rescue accuracy; fall back to Sherpa only if Whisper fails
+                try {
+                    const normalized = normalizeSpeechAudio(raw);
+                    if (!normalized) {
+                        process.parentPort.postMessage({ type: 'transcript', id: msg.id, text: '' });
+                        return;
+                    }
+                    let pipe = null;
+                    if (mode === 'question_hq') {
+                        pipe = await ensureSmallModel(msg.cacheDir).catch(() => ensureWhisperFallback(msg.cacheDir));
+                    } else {
+                        pipe = await ensureWhisperFallback(msg.cacheDir);
+                    }
+                    const maxTokens = mode === 'stop' ? 14 : (mode === 'wake' ? 20 : 52);
+                    const text = await transcribeWithPrompt(pipe, normalized, maxTokens, mode);
+                    process.parentPort.postMessage({ type: 'transcript', id: msg.id, text });
+                    return;
+                } catch (whisperErr) {
+                    console.warn('[VoiceSTT] Whisper transcribe unavailable, falling back to Sherpa:', whisperErr?.message || whisperErr);
+                }
                 const sherpaReady = await ensureSherpaEngine(msg.cacheDir);
                 if (sherpaReady?.recognizer) {
                     const text = transcribeWithSherpaOneShot(sherpaReady.recognizer, raw);
                     process.parentPort.postMessage({ type: 'transcript', id: msg.id, text });
                     return;
                 }
-                const pipe = await ensureWhisperFallback(msg.cacheDir);
-                const normalized = normalizeSpeechAudio(raw);
-                if (!normalized) {
-                    process.parentPort.postMessage({ type: 'transcript', id: msg.id, text: '' });
-                    return;
-                }
-                const maxTokens = mode === 'stop' ? 14 : (mode === 'wake' ? 24 : 52);
-                const text = await transcribeWithPrompt(pipe, normalized, maxTokens, mode);
-                process.parentPort.postMessage({ type: 'transcript', id: msg.id, text });
+                process.parentPort.postMessage({ type: 'transcript', id: msg.id, text: '' });
             } catch (err) {
                 process.parentPort.postMessage({ type: 'transcript_error', id: msg.id, message: err?.message || String(err) });
             }
